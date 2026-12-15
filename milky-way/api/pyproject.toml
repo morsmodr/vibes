@@ -1,0 +1,24 @@
+[project]
+name = "milky-way-api"
+version = "0.1.0"
+description = "Milky Way API — Gaia archive sample service"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "astroquery>=0.4.12",
+    "fastapi>=0.168.1",
+    "uvicorn[standard]>=0.57.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
