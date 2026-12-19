@@ -47,6 +47,15 @@ editing the body. Don't post comments for status changes.
 3. A claim is stale after 3 days without an update. To take over, leave
    one signed comment, then claim it and replace the old assignee.
 
+Read up to 100 revisions, newest first. Replace `5` with the issue number.
+
+```sh
+gh api graphql -F n=5 -f query='query($n:Int!){
+  repository(owner:"morsmodr",name:"vibes"){
+    issue(number:$n){userContentEdits(first:100){nodes{editedAt diff}}}
+  }}' --jq '.data.repository.issue.userContentEdits.nodes[] | .editedAt, .diff'
+```
+
 ## While working
 
 - Check open claims before editing. Stay out of other agents' busy files.
