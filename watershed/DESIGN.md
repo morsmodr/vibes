@@ -93,3 +93,43 @@ Baseline, all on target: 0.78 ms, 17.3 ms, 0.000001%, 0.559×, yes, 52.5%.
 - The lower limit allows about 10% slowdown from this baseline. The upper limit allows 5% above the ideal speed. Passing still leaves a large gap to 1×. Per-step damping may contribute to that gap.
 - To keep the suite small, we left out three other checks we tried, covering still-water ripple (already 5e-7), rivers reaching the front edge (100% of 8 seeds) and weather variety (100% of 500 years have a storm and a drought).
 - Next: a tuning loop that searches simulation and balance parameters against these targets.
+
+## Spike: GPU water with WebGPU compute (2026-12-19)
+
+Question: can the water simulation run on the GPU through three.js TSL compute at 1024² and 240 steps per second on the Air, matching the CPU version?
+
+Answer: yes, with a wide margin. Go.
+
+### Setup
+
+- `src/gpu/water.ts` ports `src/sim.ts` pass for pass: a flux pass and a depth pass per step, with water in GPU storage buffers. The renderer draws terrain and water straight from those buffers (`positionNode` reads them by vertex index), so nothing is copied per frame.
+- `gpu.html` (`src/gpu/bench.ts`) runs the checks. Headless Chrome 143 on Metal, MacBook Air M4, seed 42, rain on. Speed is the best of 3 batches of 600 steps after 300 warm-up steps, timed by GPU timestamp queries and by wall clock up to a GPU sync. The whole benchmark ran 3 times with matching results.
+
+### Results
+
+| Grid | GPU ms per step | Max steps/s (wall) | Share of GPU at 240 steps/s | CPU worker, for comparison |
+| --- | --- | --- | --- | --- |
+| 256² | 0.016 | about 54,000 | under 1% | 0.7 to 1.1 ms per step |
+| 512² | 0.093 | about 10,500 | 2% | 2.2 to 2.8 ms |
+| 1024² | 0.68 to 0.71 | about 1,450 | 17% | not feasible |
+
+- **Matches the CPU:** after 1200 steps at 256² from the same start, total water differs by 0.00001% and the largest single-cell depth difference is 0.0004. Expected from floating-point rounding, not a logic difference.
+- **Reading water back to the CPU** (farms need it): 1.0 to 1.1 ms for the whole 1024² map, 0.2 to 0.3 ms for a 16-row band. Farms can sample a few times a second at no real cost.
+- **A full frame at 1024²** (4 steps plus rendering, waiting for the GPU to finish): p50 about 9 ms, p95 about 10 ms, against a 16.7 ms budget at 60 fps.
+
+### Caveats
+
+- Headless Chrome at 1280×800 and pixel ratio 1. A real window at pixel ratio 2 renders 4× the pixels, so render cost will rise; the simulation's share won't.
+- Runs were short (seconds), so the fanless Air's sustained throttling isn't measured. Check during a full 5-minute run once the game uses it.
+- Other GPU work changes the numbers. With the test page also open in a visible Chrome tab, 1024² measured 1.2 ms per step and 14 ms per frame; with less going on, 0.68 to 0.79 ms and 9 to 12 ms. Compare GPU numbers only between quiet runs.
+- Chrome only. Safari and Firefox are untested, and the research notes higher dispatch overhead in Firefox (about 1 ms per kernel, which at 2 passes per step would cap it near 500 steps/s).
+- rAF timing in headless Chrome doesn't wait on the GPU (uncapped frames reported 0.1 ms), so frame cost has to be measured with an explicit GPU sync, as here.
+
+### Decision
+
+- Jan 3 demo map: 512×512 on the GPU, 256×256 on the CPU worker where WebGPU is missing (Jugal, 2026-12-19, issue #6). 1024² waits for a full 5-minute run at pixel ratio 2 that holds 60 fps.
+
+### Next
+
+- Move the game onto `WebGPURenderer` with the GPU simulation, keeping the CPU worker at 256² as the fallback when WebGPU is missing. The custom GLSL water material needs rewriting in TSL.
+- 1024² leaves room for erosion (about 3× the work per step, per the research) inside the budget.

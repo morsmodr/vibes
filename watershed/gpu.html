@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Watershed · GPU water spike</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe3ea; font: 12px/1.5 ui-monospace, Menlo, monospace; color: #26343a; }
+      canvas { display: block; width: 100%; height: 100%; }
+      button { position: fixed; bottom: 12px; left: 12px; font: 13px system-ui, sans-serif; padding: 5px 12px; border: 1px solid rgb(38 52 58 / 0.25); border-radius: 6px; background: rgb(255 255 255 / 0.7); cursor: pointer; }
+      #out { position: fixed; top: 10px; left: 10px; white-space: pre; background: rgb(255 255 255 / 0.7); padding: 8px 10px; border-radius: 6px; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="out"></div>
+    <script type="module" src="/src/gpu/bench.ts"></script>
+  </body>
+</html>
