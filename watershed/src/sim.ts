@@ -8,6 +8,14 @@
 const GRAVITY = 9.81;
 const DAMPING = 0.995; // bleeds energy so the surface settles instead of sloshing forever
 
+/** A rectangle of cells, used to send only the part of the map that changed. */
+export interface Rect {
+  x0: number;
+  y0: number;
+  w: number;
+  h: number;
+}
+
 export interface Spring {
   index: number;
   rate: number; // depth units per sim second
@@ -93,6 +101,47 @@ export class WaterSim {
       }
     }
     for (const sp of this.springs) d[sp.index] += sp.rate * dt;
+  }
+
+  /** Raises (amount > 0) or lowers the ground in a disc with a soft edge. */
+  brush(cx: number, cy: number, radius: number, amount: number, maxHeight: number): Rect {
+    const { n, terrain: b } = this;
+    const rect = this.rectAround(cx, cy, radius);
+    for (let y = rect.y0; y < rect.y0 + rect.h; y++) {
+      for (let x = rect.x0; x < rect.x0 + rect.w; x++) {
+        const d2 = ((x - cx) ** 2 + (y - cy) ** 2) / (radius * radius);
+        if (d2 >= 1) continue;
+        const i = y * n + x;
+        b[i] = Math.min(maxHeight, Math.max(0, b[i] + amount * (1 - d2) ** 2));
+      }
+    }
+    return rect;
+  }
+
+  /** Levels a disc to its mean height, blending back to the natural ground by the outer radius. */
+  flatten(cx: number, cy: number, inner: number, outer: number): Rect {
+    const { n, terrain: b } = this;
+    const rect = this.rectAround(cx, cy, outer);
+    let sum = 0, count = 0;
+    for (let y = rect.y0; y < rect.y0 + rect.h; y++)
+      for (let x = rect.x0; x < rect.x0 + rect.w; x++)
+        if ((x - cx) ** 2 + (y - cy) ** 2 <= inner * inner) { sum += b[y * n + x]; count++; }
+    const level = sum / count;
+    for (let y = rect.y0; y < rect.y0 + rect.h; y++) {
+      for (let x = rect.x0; x < rect.x0 + rect.w; x++) {
+        const t = Math.min(1, Math.max(0, (Math.hypot(x - cx, y - cy) - inner) / (outer - inner)));
+        const keep = t * t * (3 - 2 * t);
+        const i = y * n + x;
+        b[i] = level + (b[i] - level) * keep;
+      }
+    }
+    return rect;
+  }
+
+  private rectAround(cx: number, cy: number, r: number): Rect {
+    const x0 = Math.max(0, Math.floor(cx - r)), y0 = Math.max(0, Math.floor(cy - r));
+    const x1 = Math.min(this.n - 1, Math.ceil(cx + r)), y1 = Math.min(this.n - 1, Math.ceil(cy + r));
+    return { x0, y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
   }
 
   volume(): number {

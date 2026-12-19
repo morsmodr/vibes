@@ -1,0 +1,257 @@
+// Watershed metrics: five numbers that say whether the game is good, each checked against a
+// target, compared with the last run and appended to metrics/history.jsonl.
+//
+//   Performance  frame interval p95 while playing; sim time per step
+//   Accuracy     water neither created nor lost; same seed gives the same result
+//   Experience   untended farms neither all live nor all die, so the player's choices matter
+//
+//   npm run metrics            all five (about 2 minutes)
+//   npm run metrics -- --quick the three that run in seconds
+
+import { execSync, spawn } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { cpus, loadavg } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { WaterSim } from "../src/sim.ts";
+import { generateTerrain } from "../src/terrain.ts";
+import { advance, createWorld, DT, placeFarm } from "../src/game.ts";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const HISTORY = join(ROOT, "metrics", "history.jsonl");
+const VISIBLE = 0.35; // water depth that reads as water on screen
+const CHROME = `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
+
+interface Metric {
+  key: string;
+  group: "performance" | "accuracy" | "experience";
+  label: string;
+  value: number;
+  unit: string;
+  target: [number, number]; // inclusive range
+  better: "lower" | "higher" | "closer"; // for the trend arrow; "closer" means closer to the target
+}
+
+const results: Metric[] = [];
+let loadAtStart = 0; // one-minute load average; timing is unreliable on a busy machine
+const record = (m: Metric) => {
+  results.push(m);
+  process.stderr.write(`  ${m.label}: ${fmt(m.value)} ${m.unit}\n`);
+};
+const fmt = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toPrecision(3));
+const SEEDS = [1, 2, 3, 5, 8, 13, 42, 777];
+
+// --- Performance ---
+
+function simStepMs(n: number) {
+  const sim = new WaterSim(n, generateTerrain(n, 42));
+  sim.rain = 0.004;
+  for (let s = 0; s < 300; s++) sim.step(DT); // warm the JIT and fill the map
+  let best = Infinity;
+  for (let r = 0; r < 5; r++) {
+    const t0 = performance.now();
+    for (let s = 0; s < 300; s++) sim.step(DT);
+    best = Math.min(best, (performance.now() - t0) / 300);
+  }
+  return best;
+}
+
+function performanceMetrics() {
+  // 240 steps per second must fit in a fraction of one core: 1 ms per step is a quarter.
+  record({ key: "sim_ms_256", group: "performance", label: "Sim step at 256² (Node, best of 5)", value: simStepMs(256), unit: "ms", target: [0, 1.0], better: "lower" });
+}
+
+// --- Accuracy ---
+
+/** A basin with a high rim so no water can leave: interior from seeded terrain, rim at 60. */
+function basin(n: number) {
+  const h = generateTerrain(n, 7);
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      h[i] = Math.min(x, y, n - 1 - x, n - 1 - y) < 4 ? 60 : h[i] * 0.5;
+    }
+  return h;
+}
+
+function accuracyMetrics() {
+  const n = 256;
+
+  // Conservation: springs pour into a closed basin. Every drop added should still be there.
+  // (Rain would also land on the rim and run off the map, so it is left out.)
+  {
+    const sim = new WaterSim(n, basin(n));
+    sim.evaporation = 0;
+    const rate = 40;
+    sim.springs = [[64, 64], [192, 80], [96, 180], [170, 170]].map(([x, y]) => ({ index: y * n + x, rate }));
+    const steps = 4800;
+    for (let s = 0; s < steps; s++) sim.step(DT);
+    const added = rate * sim.springs.length * DT * steps;
+    record({ key: "mass_drift_pct", group: "accuracy", label: "Water created (+) or lost (−) in a closed basin, 20 min of sim time", value: ((sim.volume() - added) / added) * 100, unit: "%", target: [-0.1, 0.1], better: "closer" });
+  }
+
+  // Determinism: the same seed and inputs give bit-identical water. Replays and forecast training need it.
+  {
+    const hash = () => {
+      const w = createWorld(n, 42);
+      for (let k = 0; k < 300; k++) advance(w, 4);
+      let h = 2166136261;
+      const bytes = new Uint8Array(w.sim.depth.buffer);
+      for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 16777619);
+      return h >>> 0;
+    };
+    record({ key: "deterministic", group: "accuracy", label: "Same seed gives identical water (1 = yes)", value: hash() === hash() ? 1 : 0, unit: "", target: [1, 1], better: "higher" });
+  }
+}
+
+// --- Experience ---
+
+/** One untended run: farms at set distances from water, nobody touches anything. */
+function untendedRun(seed: number) {
+  const n = 256;
+  const world = createWorld(n, seed);
+  const { sim } = world;
+  const distWater = (x: number, y: number) => {
+    let best = 99;
+    for (let yy = Math.max(0, y - 24); yy <= Math.min(n - 1, y + 24); yy++)
+      for (let xx = Math.max(0, x - 24); xx <= Math.min(n - 1, x + 24); xx++)
+        if (sim.depth[yy * n + xx] > VISIBLE) best = Math.min(best, Math.hypot(xx - x, yy - y));
+    return best;
+  };
+  let r = seed;
+  const rand = () => (r = (Math.imul(r, 1103515245) + 12345) >>> 0) / 4294967296;
+  for (const want of [4, 6, 8, 14, 22]) {
+    for (let tries = 0; tries < 20000; tries++) {
+      const x = Math.floor(10 + rand() * (n - 20)), y = Math.floor(n * 0.4 + rand() * n * 0.55);
+      if (Math.abs(distWater(x, y) - want) <= 1 && "rect" in placeFarm(world, x, y)) break;
+    }
+  }
+  while (!world.game.ended) advance(world, 4);
+  return { placed: world.game.farms.length, alive: world.game.farms.filter((f) => f.state !== "dead").length, harvest: world.game.harvest };
+}
+
+async function untendedMetrics() {
+  // One child process per seed, in parallel; each is a full 5-minute run (about 45 s in Node).
+  const self = fileURLToPath(import.meta.url);
+  const runs = await Promise.all(
+    SEEDS.map(
+      (seed) =>
+        new Promise<ReturnType<typeof untendedRun>>((resolve, reject) => {
+          const child = spawn(process.execPath, [...process.execArgv, self, "--untended", String(seed)], { stdio: ["ignore", "pipe", "inherit"] });
+          let out = "";
+          child.stdout.on("data", (d) => (out += d));
+          child.on("exit", (code) => (code === 0 ? resolve(JSON.parse(out)) : reject(new Error(`untended run ${seed} failed`))));
+        }),
+    ),
+  );
+  const placed = runs.reduce((a, r) => a + r.placed, 0), alive = runs.reduce((a, r) => a + r.alive, 0);
+  // Neither safe nor hopeless without the player: a proxy for "choices change the outcome".
+  record({ key: "untended_survival_pct", group: "experience", label: "Untended farms alive at the end of the year (8 seeds)", value: (alive / placed) * 100, unit: "%", target: [20, 60], better: "closer" });
+}
+
+// --- Browser: a production build in headless Chrome on the real GPU ---
+
+async function browserMetrics() {
+  const { build, preview } = await import("vite");
+  await build({ root: ROOT, logLevel: "error" });
+  const server = await preview({ root: ROOT, logLevel: "error", preview: { port: 0, host: "127.0.0.1" } });
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({ executablePath: CHROME, args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const url = `${server.resolvedUrls!.local[0]}?seed=42`;
+    await page.goto(url);
+    await page.waitForFunction(() => (window as any).watershed?.game);
+    await page.waitForTimeout(3000);
+    // Brush for 5 s while recording every frame interval.
+    await page.evaluate(() => {
+      const w = window as any;
+      w.frameLog = [];
+      let last = performance.now();
+      const loop = (t: number) => { w.frameLog.push(t - last); last = t; if (w.frameLog.length < 100000) requestAnimationFrame(loop); };
+      requestAnimationFrame(loop);
+    });
+    await page.keyboard.press("2");
+    await page.mouse.move(500, 450);
+    await page.mouse.down();
+    for (let k = 0; k < 100; k++) {
+      await page.mouse.move(500 + (k % 50) * 6, 450 + Math.sin(k / 6) * 40);
+      await page.waitForTimeout(50);
+    }
+    await page.mouse.up();
+    const frames: number[] = await page.evaluate(() => (window as any).frameLog.slice(5));
+    const sorted = [...frames].sort((a, b) => a - b);
+    // Headless Chrome caps at 60 fps and doesn't wait on the GPU, so this measures main-thread
+    // cost; GPU cost needs its own measurement when the simulation moves to the GPU.
+    record({ key: "frame_p95_ms", group: "performance", label: "Frame interval p95 while brushing (headless Chrome, 60 fps = 16.7)", value: sorted[Math.floor(sorted.length * 0.95)], unit: "ms", target: [0, 18], better: "lower" });
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+}
+
+// --- Report ---
+
+function lastRun(): Record<string, number> | null {
+  if (!existsSync(HISTORY)) return null;
+  const lines = readFileSync(HISTORY, "utf8").trim().split("\n").filter(Boolean);
+  return lines.length ? JSON.parse(lines[lines.length - 1]).values : null;
+}
+
+function report(previous: Record<string, number> | null, quick: boolean) {
+  const git = (cmd: string) => { try { return execSync(cmd, { cwd: ROOT }).toString().trim(); } catch { return ""; } };
+  const entry = {
+    date: new Date().toISOString(),
+    commit: git("git rev-parse --short HEAD"),
+    dirty: git("git status --porcelain -- .") !== "",
+    machine: `${cpus()[0].model}, ${cpus().length} cores, Node ${process.version}`,
+    load: Number(loadAtStart.toFixed(1)),
+    quick,
+    values: Object.fromEntries(results.map((m) => [m.key, Number(m.value.toPrecision(4))])),
+  };
+  appendFileSync(HISTORY, JSON.stringify(entry) + "\n");
+
+  let failed = 0;
+  for (const group of ["performance", "accuracy", "experience"] as const) {
+    const metrics = results.filter((r) => r.group === group);
+    if (metrics.length) console.log(`\n${group.toUpperCase()}`);
+    for (const m of metrics) {
+      const ok = m.value >= m.target[0] && m.value <= m.target[1];
+      if (!ok) failed++;
+      const target = m.target[0] === m.target[1] ? `${m.target[0]}` : m.target[1] === Infinity ? `≥ ${m.target[0]}` : m.target[0] === 0 ? `≤ ${m.target[1]}` : `${m.target[0]}–${m.target[1]}`;
+      let trend = "";
+      const before = previous?.[m.key];
+      if (before !== undefined && before !== entry.values[m.key]) {
+        const miss = (v: number) => Math.max(0, m.target[0] - v, v - m.target[1]); // distance outside the target
+        const improved = m.better === "lower" ? m.value < before : m.better === "higher" ? m.value > before : miss(m.value) < miss(before);
+        trend = `  (${improved ? "better" : "worse"} than ${fmt(before)})`;
+      }
+      console.log(`  ${ok ? "PASS" : "MISS"}  ${m.label}: ${fmt(m.value)} ${m.unit}  [target ${target}]${trend}`);
+    }
+  }
+  console.log(`\n${results.length - failed} of ${results.length} on target. Logged to metrics/history.jsonl.`);
+  if (loadAtStart > cpus().length / 2)
+    console.log(`Load average was ${loadAtStart.toFixed(1)} at the start, so the timing numbers are less reliable. Rerun on a quieter machine before comparing them.`);
+}
+
+// --- Main ---
+
+const args = process.argv.slice(2);
+if (args[0] === "--untended") {
+  process.stdout.write(JSON.stringify(untendedRun(Number(args[1]))));
+} else {
+  const quick = args.includes("--quick");
+  loadAtStart = loadavg()[0];
+  const previous = lastRun();
+  process.stderr.write("Performance\n");
+  performanceMetrics();
+  process.stderr.write("Accuracy\n");
+  accuracyMetrics();
+  if (!quick) {
+    process.stderr.write("Experience\n");
+    await untendedMetrics();
+    process.stderr.write("Browser\n");
+    await browserMetrics();
+  }
+  report(previous, quick);
+}

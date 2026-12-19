@@ -52,7 +52,127 @@ body {
 }
 
 #readout {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
   font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
   opacity: 0.75;
+}
+
+#forecast {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  width: min(460px, 46vw);
+  transform: translateX(-50%);
+  display: grid;
+  gap: 5px;
+  pointer-events: none;
+}
+
+#phase {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+#bar {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.4);
+}
+
+#segments .seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.seg.calm { background: rgb(255 255 255 / 0.55); }
+.seg.rain { background: #7fb3c8; }
+.seg.storm { background: #2f5a75; }
+.seg.drought { background: #d9a85b; }
+
+#playhead {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: -1px;
+  width: 2px;
+  background: #26343a;
+  will-change: transform;
+}
+
+#seasons {
+  display: flex;
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+#seasons span {
+  text-align: center;
+}
+
+#score {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+#notice {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translate(-50%, 6px);
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgb(38 52 58 / 0.85);
+  color: #fff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+#notice.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+#end {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 340px;
+  padding: 16px 18px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.85);
+  display: grid;
+  gap: 10px;
+}
+
+#end[hidden] {
+  display: none;
+}
+
+#end p {
+  margin: 0;
+}
+
+#end .row {
+  display: flex;
+  gap: 6px;
+}
+
+#end button {
+  font: inherit;
+  color: inherit;
+  padding: 5px 12px;
+  border: 1px solid rgb(38 52 58 / 0.25);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.55);
+  cursor: pointer;
 }

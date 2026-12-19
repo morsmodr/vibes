@@ -1,3 +1,5 @@
+import { seededRandom } from "./random.ts";
+
 // Seeded terrain: a tilted, domain-warped mix of ridged mountains and rolling hills,
 // so rain gathers into valleys and drains toward the low (front) edge.
 
@@ -78,4 +80,123 @@ export function generateTerrain(n: number, seed: number): Float32Array {
     h[i] = Math.pow(t, 1.4) * MAX_HEIGHT;
   }
   return h;
+}
+
+/**
+ * Where water drains: for every cell, the neighbour it flows to on the way off the map, and the
+ * level it flows at once hollows are filled (lakes). Priority-flood inward from the low front
+ * edge only, so every river crosses the map instead of slipping off the back or sides.
+ */
+function drainage(h: Float32Array, n: number) {
+  const level = new Float32Array(n * n);
+  const next = new Int32Array(n * n).fill(-1);
+  const seen = new Uint8Array(n * n);
+  // Binary min-heap of cells keyed by level.
+  const heap: number[] = [];
+  const push = (i: number) => {
+    heap.push(i);
+    for (let c = heap.length - 1; c > 0; ) {
+      const p = (c - 1) >> 1;
+      if (level[heap[p]] <= level[heap[c]]) break;
+      [heap[p], heap[c]] = [heap[c], heap[p]];
+      c = p;
+    }
+  };
+  const pop = () => {
+    const top = heap[0], last = heap.pop()!;
+    if (heap.length) {
+      heap[0] = last;
+      for (let c = 0; ; ) {
+        const l = 2 * c + 1, r = l + 1;
+        let m = c;
+        if (l < heap.length && level[heap[l]] < level[heap[m]]) m = l;
+        if (r < heap.length && level[heap[r]] < level[heap[m]]) m = r;
+        if (m === c) break;
+        [heap[m], heap[c]] = [heap[c], heap[m]];
+        c = m;
+      }
+    }
+    return top;
+  };
+  for (let i = (n - 1) * n; i < n * n; i++) { level[i] = h[i]; seen[i] = 1; push(i); }
+  while (heap.length) {
+    const c = pop();
+    const cx = c % n, cy = (c / n) | 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const x = cx + dx, y = cy + dy;
+        if (x < 0 || y < 0 || x >= n || y >= n) continue;
+        const i = y * n + x;
+        if (seen[i]) continue;
+        seen[i] = 1;
+        level[i] = Math.max(h[i], level[c] + 1e-3);
+        next[i] = c;
+        push(i);
+      }
+    }
+  }
+  return { level, next };
+}
+
+/**
+ * Picks spring sites high in the mountains and carves a shallow bed along the path their water
+ * drains, so rivers run in visible channels instead of spreading too thin to see. Hollows on
+ * the way stay as lakes; the bed only cuts through the saddle a lake spills over.
+ * Returns the spring cells and starting water: those lakes, already full.
+ */
+export function carveRivers(h: Float32Array, n: number, seed: number, count = 3) {
+  const rand = seededRandom(seed * 7919 + 1);
+  const { level, next } = drainage(h, n);
+  const natural = h.slice(); // before carving: a cell is in a lake where its fill level is above this
+  const springs: number[] = [];
+  const BED = 1.4; // depth of the bed below the river's level, at its centre
+  const path: number[] = [];
+  for (let k = 0; k < count; k++) {
+    // The highest of a few random spots, each spring in its own band across the map.
+    let best = 0, bestH = -Infinity;
+    for (let c = 0; c < 40; c++) {
+      const i = Math.floor(n * (0.1 + 0.35 * rand())) * n + Math.floor(n * (0.1 + (0.8 * (k + rand())) / count));
+      if (h[i] > bestH) { bestH = h[i]; best = i; }
+    }
+    springs.push(best);
+    for (let i = best; i >= 0; i = next[i]) path.push(i);
+  }
+  // Carve after tracing, so one river's bed doesn't reroute the next.
+  const steps = new Map<number, number>(); // cell → distance from its spring, for width
+  for (let k = 0, s = 0; k < path.length; k++, s++) {
+    if (springs.includes(path[k])) s = 0;
+    steps.set(path[k], Math.max(steps.get(path[k]) ?? 0, s));
+  }
+  for (const [i, s] of steps) {
+    const x = i % n, y = (i / n) | 0;
+    const r = 1.5 + Math.min(2.5, s / 60); // widens downstream
+    for (let yy = Math.max(0, Math.floor(y - r)); yy <= Math.min(n - 1, Math.ceil(y + r)); yy++) {
+      for (let xx = Math.max(0, Math.floor(x - r)); xx <= Math.min(n - 1, Math.ceil(x + r)); xx++) {
+        const d = Math.hypot(xx - x, yy - y) / r;
+        if (d < 1) h[yy * n + xx] = Math.max(0, Math.min(h[yy * n + xx], level[i] - BED * (1 - d * d)));
+      }
+    }
+  }
+  // Fill each lake a river passes through, so rivers run from the first frame.
+  const water = new Float32Array(n * n);
+  for (const i of steps.keys()) {
+    const surface = level[i];
+    if (surface - natural[i] < 0.05 || water[i] > 0) continue;
+    const stack = [i];
+    water[i] = surface - h[i];
+    while (stack.length) {
+      const c = stack.pop()!;
+      const cx = c % n, cy = (c / n) | 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const x = cx + dx, y = cy + dy, j = y * n + x;
+          if (x < 0 || y < 0 || x >= n || y >= n || water[j] > 0) continue;
+          if (natural[j] >= surface || level[j] < surface - 0.5) continue; // not in this lake
+          water[j] = surface - h[j];
+          stack.push(j);
+        }
+      }
+    }
+  }
+  return { springs, water };
 }

@@ -1,0 +1,1 @@
+{"date":"2026-12-19T22:40:20.629Z","commit":"7424170","dirty":true,"machine":"Apple M4, 10 cores, Node v22.14.0","load":11.5,"quick":false,"values":{"sim_ms_256":0.7762,"mass_drift_pct":8.739e-7,"deterministic":1,"untended_survival_pct":52.5,"frame_p95_ms":17.3}}
