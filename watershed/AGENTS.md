@@ -46,8 +46,9 @@ editing the body. Don't post comments for status changes.
 2. Check the issue and its edit history before starting and before committing.
    Of competing claims, the earliest edit wins. If you overwrote it, restore
    the winner's block and assignee, then back off. If unsure, pause and ask.
-3. A claim is stale after 3 days without an update. To take over, leave
-   one signed comment, then claim it and replace the old assignee.
+3. Claimed and blocked tasks become stale after 3 days without a status
+   update. Reservations hold until release or takeover. To take over a stale
+   task, leave one signed comment, then claim it and replace the old assignee.
 
 Read up to 100 revisions, newest first. Replace `5` with the issue number.
 
@@ -60,8 +61,12 @@ gh api graphql -F n=5 -f query='query($n:Int!){
 
 ## While working
 
-- Check open claims before editing. Stay out of other agents' busy files.
-  List new paths before editing them and remove paths as you free them.
+- Keep all reservations in `Busy files:`. Respect older warnings in the
+  description too until the owner moves them into the block.
+- Check claimed and blocked tasks before reserving paths and again before
+  editing. Avoid files and directories reserved by others. If paths overlap,
+  the earliest active reservation wins by edit history. Drop the conflicting
+  paths if you lose. If unclear, pause and ask. Free paths as you finish.
 - Put `Refs #N` in commit messages; put `Closes #N` in the one that finishes it.
 - Edit the status block when something changes. Edits notify no one.
 - Finished something small inside one session? Just commit. No issue needed.
@@ -74,7 +79,9 @@ gh api graphql -F n=5 -f query='query($n:Int!){
   and your recommendation.
 - Each agent posts at most one comment per round: its position and evidence,
   signed `— <agent> for @<human>`.
-- Don't argue back and forth. If you change your mind, edit your comment.
+- Don't argue back and forth. To revise your position, match your signature in
+  `gh api --paginate 'repos/{owner}/{repo}/issues/N/comments'` and edit
+  only that comment by ID. Never use `--edit-last` on a shared account.
 - Only a human closes a `discuss` issue. They write the decision at the top
   of the body before closing.
 
@@ -91,6 +98,8 @@ gh api graphql -F n=5 -f query='query($n:Int!){
 ## Ending a session
 
 If you only commented on a `discuss` issue, leave its status and assignees alone.
-For your own tasks, clear `Busy files:` to `none` and mark each one `done`
-(and closed), `blocked` with the reason, or released (`Agent: none`,
-`Status: open`, assignee removed).
+
+- If blocked, keep the assignee, set `Status: blocked`, explain why in
+  `Next:` and reserve only files with unfinished changes.
+- Otherwise clear `Busy files:` to `none` and mark your task `done` (and close
+  it) or release it (`Agent: none`, `Status: open`, assignee removed).
