@@ -1,12 +1,12 @@
-// Watershed metrics: five numbers that say whether the game is good, each checked against a
+// Watershed metrics: six numbers that say whether the game is good, each checked against a
 // target, compared with the last run and appended to metrics/history.jsonl.
 //
 //   Performance  frame interval p95 while playing; sim time per step
-//   Accuracy     water neither created nor lost; same seed gives the same result
+//   Accuracy     water neither created nor lost; same seed gives the same result; dam-break front speed
 //   Experience   untended farms neither all live nor all die, so the player's choices matter
 //
-//   npm run metrics            all five (about 2 minutes)
-//   npm run metrics -- --quick the three that run in seconds
+//   npm run metrics            all six (about 2 minutes)
+//   npm run metrics -- --quick the four that run in seconds
 
 import { execSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -88,6 +88,24 @@ function accuracyMetrics() {
     for (let s = 0; s < steps; s++) sim.step(DT);
     const added = rate * sim.springs.length * DT * steps;
     record({ key: "mass_drift_pct", group: "accuracy", label: "Water created (+) or lost (−) in a closed basin, 20 min of sim time", value: ((sim.volume() - added) / added) * 100, unit: "%", target: [-0.1, 0.1], better: "closer" });
+  }
+
+  // Dam break: release a unit-deep reservoir onto a flat, dry bed. Sample the centre
+  // row before drainage from the open edges reaches the wave.
+  {
+    const sim = new WaterSim(n, new Float32Array(n * n));
+    sim.evaporation = 0;
+    const dam = n / 2, depth = 1;
+    for (let y = 0; y < n; y++) sim.depth.fill(depth, y * n, y * n + dam);
+
+    const steps = Math.round(8 / DT);
+    for (let s = 0; s < steps; s++) sim.step(DT);
+    const row = (n / 2) * n;
+    const downstream = sim.depth.subarray(row + dam, row + n);
+    // Count to the far edge of the last cell at least 1% deep, ignoring numerical traces.
+    const distance = downstream.findLastIndex((h) => h >= 0.01 * depth) + 1;
+    const ritterSpeed = 2 * Math.sqrt(9.81 * depth);
+    record({ key: "dam_break_speed_ratio", group: "accuracy", label: "Dam-break front speed", value: distance / (steps * DT * ritterSpeed), unit: "× Ritter", target: [0.5, 1.05], better: "higher" });
   }
 
   // Determinism: the same seed and inputs give bit-identical water. Replays and forecast training need it.

@@ -75,18 +75,21 @@ Question: is steering water to keep farms alive through a year of weather a game
 
 ## Metrics (2026-12-19)
 
-`npm run metrics` measures five numbers, checks each against a target, compares it with the last run and appends the result to `metrics/history.jsonl` with the commit, machine and load average. `--quick` runs the three that take seconds.
+`npm run metrics` measures six numbers, checks each against a target, compares it with the last run and appends the result to `metrics/history.jsonl` with the commit, machine and load average. `--quick` runs the four that take seconds.
 
 | Group | Metric | Target | Why |
 | --- | --- | --- | --- |
 | Performance | Sim step at 256² in Node, best of 5 | ≤ 1 ms | 240 steps/s within a quarter of one core |
 | Performance | Frame interval p95 while brushing, production build in headless Chrome | ≤ 18 ms | Smooth 60 fps while playing |
 | Accuracy | Water created or lost in a closed basin over 20 sim minutes | within ±0.1% | Water should never appear or vanish |
+| Accuracy | Dam-break front speed relative to Ritter’s solution | 0.50–1.05× | Catch slower floods or overshoot before tuning erosion |
 | Accuracy | Same seed and inputs give bit-identical water | yes | Replays, shared seeds and forecast training need it |
 | Experience | Untended farms alive at year end, 8 seeds | 20–60% | Neither safe nor hopeless without the player, so choices matter |
 
-Baseline, all on target: 0.78 ms, 17.3 ms, 0.000001%, yes, 52.5%.
+Baseline, all on target: 0.78 ms, 17.3 ms, 0.000001%, 0.559×, yes, 52.5%.
 
 - Timing depends on machine load. The run records the load average and warns above half the core count; compare timing only between quiet runs. Headless Chrome caps at 60 fps and doesn't wait on the GPU, so the frame metric measures main-thread cost. The GPU spike needs its own GPU timing.
-- Tried and left out for now, to keep the first set small: still-water ripple (already 5e-7), rivers reaching the front edge (100% of 8 seeds), weather variety (100% of 500 years have a storm and a drought), and a dam-break wave-speed check. The dam-break check found that the pipe model's flood front moves at 0.56× the physical speed (Ritter's solution, 1 unit deep), likely from the per-step damping. Worth adding back when live erosion lands, since erosion depends on flow speed.
+- For the dam break, the left half of a flat 256×256 map starts one unit deep and the right half dry, with evaporation off. After 8 sim seconds, the last cell at least 0.01 deep on the centre row is 28 cells downstream. That gives 3.5 cells/s, or 0.559× [Ritter’s ideal dry-bed front speed](https://tilupy.readthedocs.io/en/latest/auto_examples/Analytic_Solutions_Front/index.html) of `2√(g h)` with `g = 9.81` and `h = 1`. The depth cutoff ignores numerical traces. The same test at 512×512 gives the same distance.
+- The lower limit allows about 10% slowdown from this baseline. The upper limit allows 5% above the ideal speed. Passing still leaves a large gap to 1×. Per-step damping may contribute to that gap.
+- To keep the suite small, we left out three other checks we tried, covering still-water ripple (already 5e-7), rivers reaching the front edge (100% of 8 seeds) and weather variety (100% of 500 years have a storm and a drought).
 - Next: a tuning loop that searches simulation and balance parameters against these targets.
