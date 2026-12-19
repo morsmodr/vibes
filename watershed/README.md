@@ -2,7 +2,16 @@
 
 A sandbox builder about water. Rain falls on sculptable terrain and really flows downhill. You dig channels, raise dams and place farms, and settlements thrive or wither depending on where the water goes.
 
-Status: concept. Nothing to run yet.
+Status: spike done. Water flows over generated terrain; nothing to build or play with yet. Results are in [DESIGN.md](DESIGN.md).
+
+## Run
+
+```bash
+npm install
+npm run dev
+```
+
+Open the printed URL. Drag to orbit, scroll to zoom. URL options: `?seed=123` for a given map, `?n=512` for a bigger grid. The readout shows simulation time per step.
 
 ## Pillars
 
@@ -28,7 +37,7 @@ Status: concept. Nothing to run yet.
 
 ## Plan
 
-1. Spike: water flowing over a 256×256 terrain in a worker, with timing per simulation step.
+1. ~~Spike: water flowing over a 256×256 terrain in a worker, with timing per simulation step.~~ Done: TypeScript is fast enough.
 2. Playable slice: terrain, camera, a raise/lower tool and rain.
 3. Core loop: settlements, seasons, drafts and run goals.
 4. Beauty pass: water rendering, sky, lighting, sound.

@@ -1,0 +1,52 @@
+# Design notes
+
+## Spike: water simulation in a Web Worker (2026-12-19)
+
+Question: can TypeScript in a Web Worker run the water simulation fast enough, or do we need Rust/WASM?
+
+Answer: TypeScript is enough. Keep it.
+
+### Setup
+
+- Shallow-water "virtual pipes" model on an n×n grid (`src/sim.ts`), 0.05 sim seconds per step, 240 steps per real second.
+- Runs in a Web Worker (`src/sim.worker.ts`). Each frame it sends one float per cell (water depth) to the main thread, which uploads it as a texture. The water surface is displaced on the GPU.
+- Timing is measured inside the worker over batches of steps, since worker timers are coarsened to about 0.1 ms.
+
+### Results
+
+MacBook Air M4, headless Chrome 143 on Metal (real GPU), seed 42, rain on, 15 s per run with the first third dropped as warm-up. Median of the worker's 500 ms windows.
+
+| Grid | ms per step | Steps/s achieved (target 240) | Render fps |
+| --- | --- | --- | --- |
+| 256×256, first version | 1.16 | 240 | 60 |
+| 512×512, first version | 3.95 | 193 (worker saturated) | 60 |
+| 256×256, ghost-ring version | 1.11 | 240 | 60 |
+| 512×512, ghost-ring version | 2.21 | 240 | 60 |
+
+The same two versions in Node 22, best of 3 × 200 steps after 300 warm-up steps:
+
+| Grid | First version | Ghost-ring version |
+| --- | --- | --- |
+| 256×256 | 0.80 ms | 0.69 ms |
+| 512×512 | 3.96 ms | 2.75 ms |
+
+Both versions end with identical water volume, so the speedup changes nothing about the physics.
+
+The browser's 256×256 figure is higher than Node's and barely moved with the optimization. A likely cause is macOS scheduling the lightly loaded worker on an efficiency core. That is a guess, not measured.
+
+### Decisions
+
+- **TypeScript plus Web Workers, no Rust/WASM.** At 256×256 the simulation uses about a quarter of one core. At 512×512 it holds 240 steps/s with room to spare.
+- **Ghost ring around the grid** instead of edge checks in the inner loop: 31% faster at 512×512 in Node.
+- **Water drawn on the GPU** from a depth texture, so the main thread does one 256 KB copy per frame.
+- **Map size stays at 256×256 for now.** 512×512 is affordable if we want bigger maps later.
+
+### Headroom if we need it later
+
+- Split the grid into bands across several workers with SharedArrayBuffer. This needs cross-origin isolation headers, which GitHub Pages cannot set.
+- Move the simulation into WebGPU compute shaders.
+
+### Open for the playable slice
+
+- Springs make rivers too thin to see once rain stops. Tune spring rate and evaporation, or carve river beds.
+- Rain is a plain on/off switch. It should become storms with a forecast.
