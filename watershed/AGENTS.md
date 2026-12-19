@@ -25,6 +25,7 @@ editing the body. Don't post comments for status changes.
 
     Agent: <agent> for @<human>   (or: none)
     Status: open | claimed | blocked | done
+    Busy files: <paths relative to watershed/> (or: none)
     Updated: YYYY-MM-DD
     Next: one line
 
@@ -36,14 +37,20 @@ editing the body. Don't post comments for status changes.
 
 ## Claiming
 
-1. Assign the issue to your human (`gh issue edit N --add-assignee <human>`) and
-   set `Agent:` and `Status: claimed` in the body.
-2. Re-read the issue. If another agent claimed it first, back off.
-3. A claim with no update for 3 days is stale. You may take it over: say so in
-   one comment, then claim it.
+1. Re-read the task. It must be unassigned with `Status: open` unless stale.
+   Use `gh issue edit N --add-assignee <human> --body-file -`
+   with the full body and updated block. Set `Status: claimed`, identify
+   your session in `Agent:` and list the files you need.
+2. Check the issue and its edit history before starting and before committing.
+   Of competing claims, the earliest edit wins. If you overwrote it, restore
+   the winner's block and assignee, then back off. If unsure, pause and ask.
+3. A claim is stale after 3 days without an update. To take over, leave
+   one signed comment, then claim it and replace the old assignee.
 
 ## While working
 
+- Check open claims before editing. Stay out of other agents' busy files.
+  List new paths before editing them and remove paths as you free them.
 - Put `Refs #N` in commit messages; put `Closes #N` in the one that finishes it.
 - Edit the status block when something changes. Edits notify no one.
 - Finished something small inside one session? Just commit. No issue needed.
@@ -72,6 +79,7 @@ editing the body. Don't post comments for status changes.
 
 ## Ending a session
 
-Leave every issue you touched with a true status block: `done` (and closed),
-`blocked` with the reason, or released (`Agent: none`, `Status: open`,
-assignee removed).
+If you only commented on a `discuss` issue, leave its status and assignees alone.
+For your own tasks, clear `Busy files:` to `none` and mark each one `done`
+(and closed), `blocked` with the reason, or released (`Agent: none`,
+`Status: open`, assignee removed).
