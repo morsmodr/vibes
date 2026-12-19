@@ -169,7 +169,7 @@ export function carveRivers(h: Float32Array, n: number, seed: number, count = 3)
   }
   for (const [i, s] of steps) {
     const x = i % n, y = (i / n) | 0;
-    const r = 1.5 + Math.min(2.5, s / 60); // widens downstream
+    const r = (1.5 + Math.min(2.5, s / (60 * n / 256))) * (n / 256); // widens downstream; world units → cells
     for (let yy = Math.max(0, Math.floor(y - r)); yy <= Math.min(n - 1, Math.ceil(y + r)); yy++) {
       for (let xx = Math.max(0, Math.floor(x - r)); xx <= Math.min(n - 1, Math.ceil(x + r)); xx++) {
         const d = Math.hypot(xx - x, yy - y) / r;
@@ -199,4 +199,52 @@ export function carveRivers(h: Float32Array, n: number, seed: number, count = 3)
     }
   }
   return { springs, water };
+}
+
+/** A rectangle of cells, used to send only the part of the map that changed. */
+export interface Rect {
+  x0: number;
+  y0: number;
+  w: number;
+  h: number;
+}
+
+function rectAround(n: number, cx: number, cy: number, r: number): Rect {
+  const x0 = Math.max(0, Math.floor(cx - r)), y0 = Math.max(0, Math.floor(cy - r));
+  const x1 = Math.min(n - 1, Math.ceil(cx + r)), y1 = Math.min(n - 1, Math.ceil(cy + r));
+  return { x0, y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+
+/** Raises (amount > 0) or lowers the ground in a disc with a soft edge. */
+export function brush(h: Float32Array, n: number, cx: number, cy: number, radius: number, amount: number): Rect {
+  const rect = rectAround(n, cx, cy, radius);
+  const top = MAX_HEIGHT * 1.2;
+  for (let y = rect.y0; y < rect.y0 + rect.h; y++) {
+    for (let x = rect.x0; x < rect.x0 + rect.w; x++) {
+      const d2 = ((x - cx) ** 2 + (y - cy) ** 2) / (radius * radius);
+      if (d2 >= 1) continue;
+      const i = y * n + x;
+      h[i] = Math.min(top, Math.max(0, h[i] + amount * (1 - d2) ** 2));
+    }
+  }
+  return rect;
+}
+
+/** Levels a disc to its mean height, blending back to the natural ground by the outer radius. */
+export function flatten(h: Float32Array, n: number, cx: number, cy: number, inner: number, outer: number): Rect {
+  const rect = rectAround(n, cx, cy, outer);
+  let sum = 0, count = 0;
+  for (let y = rect.y0; y < rect.y0 + rect.h; y++)
+    for (let x = rect.x0; x < rect.x0 + rect.w; x++)
+      if ((x - cx) ** 2 + (y - cy) ** 2 <= inner * inner) { sum += h[y * n + x]; count++; }
+  const level = sum / count;
+  for (let y = rect.y0; y < rect.y0 + rect.h; y++) {
+    for (let x = rect.x0; x < rect.x0 + rect.w; x++) {
+      const t = Math.min(1, Math.max(0, (Math.hypot(x - cx, y - cy) - inner) / (outer - inner)));
+      const keep = t * t * (3 - 2 * t);
+      const i = y * n + x;
+      h[i] = level + (h[i] - level) * keep;
+    }
+  }
+  return rect;
 }

@@ -2,19 +2,15 @@
 // neighbours through pipes whose flow accelerates with the difference in water
 // surface height. Map edges are open, so rivers can drain off the map.
 //
+// The map is always 256 world units across, so a cell is 256/n units wide. Fluxes are volumes
+// per sim second and a cell's depth changes by its net flux over its area, which keeps waves at
+// the same world speed at any grid size (they cross 1/cellSize more cells per second).
+//
 // Surface heights and fluxes live on an (n+2)² grid with a ghost ring around the map,
 // so the inner loops need no edge checks (about 30% faster at 512² than with them).
 
 const GRAVITY = 9.81;
 const DAMPING = 0.995; // bleeds energy so the surface settles instead of sloshing forever
-
-/** A rectangle of cells, used to send only the part of the map that changed. */
-export interface Rect {
-  x0: number;
-  y0: number;
-  w: number;
-  h: number;
-}
 
 export interface Spring {
   index: number;
@@ -23,6 +19,7 @@ export interface Spring {
 
 export class WaterSim {
   readonly n: number;
+  readonly cellArea: number; // in world units², (256/n)²
   readonly terrain: Float32Array; // n×n
   readonly depth: Float32Array; // n×n
   private readonly surface: Float32Array; // padded
@@ -34,10 +31,11 @@ export class WaterSim {
   rain = 0; // depth units per sim second, on every cell
   evaporation = 0.0004; // depth units per sim second
 
-  constructor(n: number, terrain: Float32Array) {
+  constructor(n: number, terrain: Float32Array, depth: Float32Array = new Float32Array(n * n)) {
     this.n = n;
+    this.cellArea = (256 / n) ** 2;
     this.terrain = terrain;
-    this.depth = new Float32Array(n * n);
+    this.depth = depth;
     const padded = (n + 2) * (n + 2);
     this.surface = new Float32Array(padded);
     this.fluxL = new Float32Array(padded);
@@ -46,7 +44,11 @@ export class WaterSim {
     this.fluxB = new Float32Array(padded);
   }
 
-  step(dt: number): void {
+  step(dt: number, count = 1): void {
+    for (let c = 0; c < count; c++) this.stepOnce(dt);
+  }
+
+  private stepOnce(dt: number): void {
     const { n, terrain: b, depth: d, surface: s, fluxL: fl, fluxR: fr, fluxT: ft, fluxB: fb } = this;
     const w = n + 2;
     const k = dt * GRAVITY;
@@ -80,7 +82,7 @@ export class WaterSim {
         const r = Math.max(0, fr[p] * DAMPING + k * (h - s[p + 1]));
         const t = Math.max(0, ft[p] * DAMPING + k * (h - s[p - w]));
         const bo = Math.max(0, fb[p] * DAMPING + k * (h - s[p + w]));
-        const out = (l + r + t + bo) * dt;
+        const out = ((l + r + t + bo) * dt) / this.cellArea;
         const scale = out > di ? di / out : 1;
         fl[p] = l * scale;
         fr[p] = r * scale;
@@ -91,57 +93,17 @@ export class WaterSim {
 
     // 3. Move water: inflow from neighbours' pipes minus own outflow, plus rain, minus evaporation.
     const gain = (this.rain - this.evaporation) * dt;
+    const area = this.cellArea;
     for (let y = 0; y < n; y++) {
       const row = y * n, prow = (y + 1) * w + 1;
       for (let x = 0; x < n; x++) {
         const p = prow + x;
         const inflow = fr[p - 1] + fl[p + 1] + fb[p - w] + ft[p + w];
-        const v = d[row + x] + dt * (inflow - fl[p] - fr[p] - ft[p] - fb[p]) + gain;
+        const v = d[row + x] + (dt * (inflow - fl[p] - fr[p] - ft[p] - fb[p])) / area + gain;
         d[row + x] = v > 0 ? v : 0;
       }
     }
     for (const sp of this.springs) d[sp.index] += sp.rate * dt;
-  }
-
-  /** Raises (amount > 0) or lowers the ground in a disc with a soft edge. */
-  brush(cx: number, cy: number, radius: number, amount: number, maxHeight: number): Rect {
-    const { n, terrain: b } = this;
-    const rect = this.rectAround(cx, cy, radius);
-    for (let y = rect.y0; y < rect.y0 + rect.h; y++) {
-      for (let x = rect.x0; x < rect.x0 + rect.w; x++) {
-        const d2 = ((x - cx) ** 2 + (y - cy) ** 2) / (radius * radius);
-        if (d2 >= 1) continue;
-        const i = y * n + x;
-        b[i] = Math.min(maxHeight, Math.max(0, b[i] + amount * (1 - d2) ** 2));
-      }
-    }
-    return rect;
-  }
-
-  /** Levels a disc to its mean height, blending back to the natural ground by the outer radius. */
-  flatten(cx: number, cy: number, inner: number, outer: number): Rect {
-    const { n, terrain: b } = this;
-    const rect = this.rectAround(cx, cy, outer);
-    let sum = 0, count = 0;
-    for (let y = rect.y0; y < rect.y0 + rect.h; y++)
-      for (let x = rect.x0; x < rect.x0 + rect.w; x++)
-        if ((x - cx) ** 2 + (y - cy) ** 2 <= inner * inner) { sum += b[y * n + x]; count++; }
-    const level = sum / count;
-    for (let y = rect.y0; y < rect.y0 + rect.h; y++) {
-      for (let x = rect.x0; x < rect.x0 + rect.w; x++) {
-        const t = Math.min(1, Math.max(0, (Math.hypot(x - cx, y - cy) - inner) / (outer - inner)));
-        const keep = t * t * (3 - 2 * t);
-        const i = y * n + x;
-        b[i] = level + (b[i] - level) * keep;
-      }
-    }
-    return rect;
-  }
-
-  private rectAround(cx: number, cy: number, r: number): Rect {
-    const x0 = Math.max(0, Math.floor(cx - r)), y0 = Math.max(0, Math.floor(cy - r));
-    const x1 = Math.min(this.n - 1, Math.ceil(cx + r)), y1 = Math.min(this.n - 1, Math.ceil(cy + r));
-    return { x0, y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
   }
 
   volume(): number {

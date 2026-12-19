@@ -131,5 +131,8 @@ Answer: yes, with a wide margin. Go.
 
 ### Next
 
-- Move the game onto `WebGPURenderer` with the GPU simulation, keeping the CPU worker at 256² as the fallback when WebGPU is missing. The custom GLSL water material needs rewriting in TSL.
+- Done (issue #9): the game runs on `WebGPURenderer`. With WebGPU, the water runs on the GPU at 512² and the rules (`game.ts`) on the main thread, which reads the depth back ten times a second for farms. Without it, or with `?cpu`, the worker runs everything at 256² and the same renderer draws it through WebGL2. The water material is TSL now.
+- The map is 256 world units across at any grid size. Fluxes are scaled by cell area so waves keep their world speed, and farm, brush and river radii are in world units. At 256² every result is unchanged.
+- Measured headless (M4 Air, Chrome with Metal): both paths hold 60 fps and 240 steps/s; a full 5-minute run on the GPU held 60 fps through a storm. The frame-time metric now runs on the GPU path and still gives 17.3 ms p95.
+- The same seed plays differently at 512² and 256² (more lakes and river water at 512²; Codex found 25% of farm sites differ in moisture on seed 42, issue #10). Daily Valley's scored runs should use one grid for everyone, 256² on the CPU, with 512² for sandbox play.
 - 1024² leaves room for erosion (about 3× the work per step, per the research) inside the budget.

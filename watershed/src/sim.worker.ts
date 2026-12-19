@@ -2,13 +2,12 @@
 // buffer in flight, so a slow renderer never queues frames), sends back only the terrain cells
 // an edit changed, and reports timing.
 //
-// The simulation is used only through WaterSim's fields and methods, so it can be swapped
-// for another model without touching the renderer.
+// This is the fallback where WebGPU is missing; with WebGPU, main.ts runs the same rules
+// (game.ts) on the main thread and the water on the GPU.
 
-import { MAX_HEIGHT } from "./terrain.ts";
-import type { Rect } from "./sim.ts";
+import type { Rect } from "./terrain.ts";
 import type { Phase } from "./weather.ts";
-import { advance, createWorld, placeFarm, STEPS_PER_SECOND, type GameState, type World } from "./game.ts";
+import { advance, brushAt, createWorld, placeFarm, STEPS_PER_SECOND, type GameState, type World } from "./game.ts";
 
 export type { GameState };
 
@@ -121,7 +120,7 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
   } else if (msg.type === "buffer") {
     spare = new Float32Array(msg.buffer);
   } else if (msg.type === "brush" && world) {
-    sendPatch(world, world.sim.brush(msg.x, msg.y, msg.radius, msg.amount, MAX_HEIGHT * 1.2));
+    sendPatch(world, brushAt(world, msg.x, msg.y, msg.radius, msg.amount));
   } else if (msg.type === "farm" && world) {
     const result = placeFarm(world, msg.x, msg.y);
     if ("problem" in result) {

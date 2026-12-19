@@ -7,7 +7,7 @@ import { positionLocal, uniform, vec3, vertexIndex, mix, smoothstep } from "thre
 import { WaterSim } from "../sim.ts";
 import { carveRivers, generateTerrain, MAX_HEIGHT } from "../terrain.ts";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { WaterSimGPU } from "./water.ts";
+import { GpuWater } from "./water.ts";
 
 const out = document.querySelector<HTMLDivElement>("#out")!;
 const log: string[] = ["GPU water test: measuring for about 10 seconds…"];
@@ -28,7 +28,7 @@ results.backend = backend;
 function world(n: number, seed = 42) {
   const terrain = generateTerrain(n, seed);
   const { springs, water } = carveRivers(terrain, n, seed);
-  return { terrain, springs: springs.map((index) => ({ index, rate: 6 * (256 / n) ** 2 })), water };
+  return { terrain, springs: springs.map((index) => ({ index, rate: 6 * (n / 256) ** 2 })), water };
 }
 
 const DT = 0.05;
@@ -41,12 +41,13 @@ const DT = 0.05;
   cpu.depth.set(w.water);
   cpu.springs = w.springs;
   cpu.rain = 0.004;
-  const gpu = new WaterSimGPU(n, w.terrain, w.water);
-  gpu.setSprings(w.springs);
-  gpu.rain.value = 0.004;
+  const gpu = new GpuWater(renderer, n, w.terrain, w.water);
+  gpu.springs = w.springs;
+  gpu.rain = 0.004;
   for (let s = 0; s < steps; s++) cpu.step(DT);
-  for (let k = 0; k < steps / 100; k++) await renderer.computeAsync(gpu.steps(100, DT));
-  const g = await gpu.readDepth(renderer);
+  for (let k = 0; k < steps / 100; k++) await renderer.computeAsync(gpu.passes(100, DT));
+  await gpu.sync();
+  const g = gpu.depth;
   let vc = 0, vg = 0, maxDiff = 0, sumDiff = 0;
   for (let i = 0; i < n * n; i++) {
     vc += cpu.depth[i];
@@ -63,18 +64,18 @@ const DT = 0.05;
 const speed: Record<number, unknown> = {};
 for (const n of [256, 512, 1024]) {
   const w = world(n);
-  const gpu = new WaterSimGPU(n, w.terrain, w.water);
-  gpu.setSprings(w.springs);
-  gpu.rain.value = 0.004;
+  const gpu = new GpuWater(renderer, n, w.terrain, w.water);
+  gpu.springs = w.springs;
+  gpu.rain = 0.004;
   const K = 600;
-  for (let k = 0; k < 3; k++) await renderer.computeAsync(gpu.steps(100, DT)); // warm up
-  await gpu.readDepth(renderer, 0, 1);
+  for (let k = 0; k < 3; k++) await renderer.computeAsync(gpu.passes(100, DT)); // warm up
+  await gpu.sync(0, 1);
   await renderer.resolveTimestampsAsync(THREE.TimestampQuery.COMPUTE);
   let bestGpu = Infinity, bestWall = Infinity;
   for (let trial = 0; trial < 3; trial++) {
     const t0 = performance.now();
-    await renderer.computeAsync(gpu.steps(K, DT));
-    await gpu.readDepth(renderer, 0, 1); // wait for the GPU to finish
+    await renderer.computeAsync(gpu.passes(K, DT));
+    await gpu.sync(0, 1); // wait for the GPU to finish
     const wall = (performance.now() - t0) / K;
     const gpuMs = ((await renderer.resolveTimestampsAsync(THREE.TimestampQuery.COMPUTE)) ?? NaN) / K;
     bestGpu = Math.min(bestGpu, gpuMs);
@@ -84,10 +85,10 @@ for (const n of [256, 512, 1024]) {
   let full = Infinity, band = Infinity;
   for (let r = 0; r < 5; r++) {
     let t0 = performance.now();
-    await gpu.readDepth(renderer);
+    await gpu.sync();
     full = Math.min(full, performance.now() - t0);
     t0 = performance.now();
-    await gpu.readDepth(renderer, n >> 1, 16);
+    await gpu.sync(n >> 1, 16);
     band = Math.min(band, performance.now() - t0);
   }
   speed[n] = { gpuMsPerStep: bestGpu, wallMsPerStep: bestWall, maxStepsPerSecondWall: 1000 / bestWall, readbackFullMs: full, readbackBandMs: band };
@@ -99,9 +100,9 @@ results.speed = speed;
 {
   const n = Number(new URLSearchParams(location.search).get("n")) || 1024;
   const w = world(n);
-  const gpu = new WaterSimGPU(n, w.terrain, w.water);
-  gpu.setSprings(w.springs);
-  gpu.rain.value = 0.004;
+  const gpu = new GpuWater(renderer, n, w.terrain, w.water);
+  gpu.springs = w.springs;
+  gpu.rain = 0.004;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#cfe3ea");
   const scale = 256 / n; // keep the world the same size as the 256² game
@@ -120,12 +121,12 @@ results.speed = speed;
   };
   const heightScale = uniform(scale ** 0.25); // terrain at bigger n is the same shape, a bit taller per cell
   const ground = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, flatShading: true });
-  const h = gpu.terrain.element(vertexIndex);
+  const h = gpu.terrainBuffer.element(vertexIndex);
   ground.positionNode = positionLocal.add(vec3(0, h.mul(heightScale), 0));
   ground.colorNode = mix(vec3(0.56, 0.68, 0.36), vec3(0.55, 0.52, 0.47), smoothstep(MAX_HEIGHT * 0.3, MAX_HEIGHT * 0.7, h));
   scene.add(new THREE.Mesh(grid(), ground));
   const water = new THREE.MeshStandardNodeMaterial({ roughness: 0.2, transparent: true });
-  const d = gpu.depth.element(vertexIndex);
+  const d = gpu.depthBuffer.element(vertexIndex);
   water.positionNode = positionLocal.add(vec3(0, h.add(d).mul(heightScale).sub(select0(d)), 0));
   water.colorNode = mix(vec3(0.45, 0.78, 0.8), vec3(0.1, 0.36, 0.55), smoothstep(0, 2.5, d));
   water.opacityNode = smoothstep(0.06, 0.35, d).mul(0.85);
@@ -138,9 +139,9 @@ results.speed = speed;
   const frames: number[] = [];
   for (let f = 0; f < 330; f++) {
     const t0 = performance.now();
-    renderer.compute(gpu.steps(4, DT));
+    renderer.compute(gpu.passes(4, DT));
     renderer.render(scene, camera);
-    await gpu.readDepth(renderer, 0, 1);
+    await gpu.sync(0, 1);
     frames.push(performance.now() - t0);
   }
   const sorted = frames.slice(30).sort((a, b) => a - b);
@@ -159,15 +160,15 @@ results.speed = speed;
   const rain = document.createElement("button");
   rain.textContent = "Rain: on";
   rain.onclick = () => {
-    gpu.rain.value = gpu.rain.value ? 0 : 0.004;
-    rain.textContent = `Rain: ${gpu.rain.value ? "on" : "off"}`;
+    gpu.rain = gpu.rain ? 0 : 0.004;
+    rain.textContent = `Rain: ${gpu.rain ? "on" : "off"}`;
   };
   document.body.append(rain);
   const header = `GPU water test: a ${n}×${n} map (16× the game's), simulated and drawn entirely on the GPU.`;
   let liveFrames = 0, fpsStart = performance.now(), fps = 0;
   renderer.setAnimationLoop(() => {
     controls.update();
-    renderer.compute(gpu.steps(4, DT));
+    renderer.compute(gpu.passes(4, DT));
     renderer.render(scene, camera);
     liveFrames++;
     const now = performance.now();
