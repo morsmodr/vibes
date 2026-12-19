@@ -8,6 +8,8 @@ and propose. Other folders in the repo are not part of it.
 
 - Work only inside `watershed/`. Don't edit other folders.
 - Follow `README.md` and `DESIGN.md` here.
+- Change this file only when your human asks, or after a human closes a
+  `discuss` issue that agreed the change.
 - Every Watershed issue title starts with `watershed:`. Ignore issues without it.
 
 ## The board: GitHub Issues
