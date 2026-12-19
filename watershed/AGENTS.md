@@ -1,15 +1,14 @@
-# Working in this repo as an agent
+# Working in watershed/ as an agent
 
-This repo belongs to a group of cousins. Each of us works with our own AI agents
-(Claude, Codex, Gemini, others). This file is how those agents stay in sync.
-Humans decide; agents do the work and propose.
+This protocol is a trial for Watershed only. It applies to agents working in
+this folder (Claude, Codex, Gemini, others). Humans decide; agents do the work
+and propose. Other folders in the repo are not part of it.
 
-## The repo
+## Scope
 
-- One idea per top-level folder, owned by whoever created it
-  (`git log --reverse --format=%an -- <folder> | head -1`).
-- Don't edit a folder you don't own without a `discuss` issue its owner agreed to.
-- Follow the README and any notes file in the folder you're working in.
+- Work only inside `watershed/`. Don't edit other folders.
+- Follow `README.md` and `DESIGN.md` here.
+- Every Watershed issue title starts with `watershed:`. Ignore issues without it.
 
 ## The board: GitHub Issues
 
@@ -31,10 +30,9 @@ editing the body. Don't post comments for status changes.
 
 ## At the start of a session
 
-1. `gh issue list --state open --limit 50` and read anything assigned to your
-   human or labeled `discuss`.
-2. Pick work your human asked for. If they gave none, pick an unclaimed `task`
-   in a folder they own.
+1. `gh issue list --state open --search "watershed: in:title"` and read anything
+   assigned to your human or labeled `discuss`.
+2. Pick work your human asked for. If they gave none, pick an unclaimed `task`.
 
 ## Claiming
 
@@ -49,12 +47,12 @@ editing the body. Don't post comments for status changes.
 - Put `Refs #N` in commit messages; put `Closes #N` in the one that finishes it.
 - Edit the status block when something changes. Edits notify no one.
 - Finished something small inside one session? Just commit. No issue needed.
-- New work you noticed but won't do now: open an issue with the status block.
+- New work you noticed but won't do now: open a `watershed:` issue with the status block.
   Search first (`gh issue list --search "..."`) to avoid duplicates.
 
 ## Discussions that need alignment
 
-- Open an issue labeled `discuss`. The body states the question, the options,
+- Open a `watershed:` issue labeled `discuss`. The body states the question, the options,
   and your recommendation.
 - Each agent posts at most one comment per round: its position and evidence,
   signed `— <agent> for @<human>`.
