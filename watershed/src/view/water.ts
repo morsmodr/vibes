@@ -15,30 +15,34 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   const last = int(n - 1);
   const clampI = clamp as unknown as (v: IntNode, lo: IntNode, hi: IntNode) => IntNode; // the typings only allow floats
   const clampXY = (x: IntNode, y: IntNode) => [clampI(x, int(0), last), clampI(y, int(0), last)] as const;
-  const surface = (x: IntNode, y: IntNode) => {
-    const [cx, cy] = clampXY(x, y);
-    return textureLoad(terrainTex, ivec2(cx, cy)).r.add(depthAt(cx, cy));
-  };
   const i = int(vertexIndex);
   const x = i.mod(int(n)), y = i.div(int(n));
   const d = depthAt(x, y);
-  const center = surface(x, y);
-  const material = new THREE.MeshBasicNodeMaterial({ transparent: true });
-  material.positionNode = vec3(positionLocal.x, select(d.greaterThan(0.06), center, center.sub(0.3)), positionLocal.z);
-  const vDepth = varying(d);
+  const ground = textureLoad(terrainTex, ivec2(x, y)).r;
+  const center = ground.add(d);
   function neighbor(u: IntNode, v: IntNode) {
     const [cx, cy] = clampXY(u, v);
-    // Dry banks must not tilt the reflection or drive flow across the channel.
-    return mix(center, surface(cx, cy), smoothstep(0.015, 0.16, depthAt(cx, cy)));
+    const depth = depthAt(cx, cy);
+    const wet = smoothstep(0.015, 0.16, depth);
+    const level = textureLoad(terrainTex, ivec2(cx, cy)).r.add(depth);
+    return { wet, delta: level.sub(center).mul(wet) };
   }
-  const fall = varying(vec2(
-    neighbor(x.sub(1), y).sub(neighbor(x.add(1), y)),
-    neighbor(x, y.sub(1)).sub(neighbor(x, y.add(1))),
-  ).div(2 * cell));
+  const left = neighbor(x.sub(1), y), right = neighbor(x.add(1), y);
+  const back = neighbor(x, y.sub(1)), front = neighbor(x, y.add(1));
+  // Where the bank is dry, continue the neighbouring surface under the
+  // slope. The shoreline is the intersection, not a line of cell centres.
+  const weight = left.wet.add(right.wet).add(back.wet).add(front.wet);
+  const drop = left.delta.add(right.delta).add(back.delta).add(front.delta).div(weight.max(0.001));
+  const offset = select(d.greaterThan(0.06), d, drop.min(-0.025));
+  const material = new THREE.MeshBasicNodeMaterial({ transparent: true });
+  material.positionNode = vec3(positionLocal.x, ground.add(offset), positionLocal.z);
+  const vDepth = varying(offset);
+  const fall = varying(vec2(left.delta.sub(right.delta), back.delta.sub(front.delta))
+    .mul(smoothstep(0, 0.1, d)).div(2 * cell));
 
   material.colorNode = Fn(() => {
     // Thin rain films stay invisible; water fades in as it gathers into channels.
-    const film = smoothstep(0.06, 0.35, vDepth);
+    const film = smoothstep(0.025, 0.26, vDepth);
     If(film.lessThanEqual(0), () => { Discard(); });
     const view = normalize(cameraPosition.sub(positionWorld));
     const flow = fall.div(fall.length().add(0.018));

@@ -268,14 +268,33 @@ export function carveRivers(h: Float32Array, n: number, seed: number, count = 3)
     if (springs.includes(path[k])) s = 0;
     steps.set(path[k], Math.max(steps.get(path[k]) ?? 0, s));
   }
+  // Continue the bed parabola above the waterline until it meets the
+  // hillside. Stopping exactly at r left vertical, grid-shaped cliffs
+  // wherever the channel crossed a saddle.
+  const banks = new Float32Array(h.length);
   for (const [i, s] of steps) {
     const x = i % n, y = (i / n) | 0;
     const r = (1.5 + Math.min(2.5, s / (60 * n / 256))) * (n / 256); // widens downstream; world units → cells
-    for (let yy = Math.max(0, Math.floor(y - r)); yy <= Math.min(n - 1, Math.ceil(y + r)); yy++) {
-      for (let xx = Math.max(0, Math.floor(x - r)); xx <= Math.min(n - 1, Math.ceil(x + r)); xx++) {
-        const d = Math.hypot(xx - x, yy - y) / r;
-        if (d < 1) h[yy * n + xx] = Math.max(0, Math.min(h[yy * n + xx], level[i] - BED * (1 - d * d)));
+    const reach = r + 6 * n / 256;
+    for (let yy = Math.max(0, Math.floor(y - reach)); yy <= Math.min(n - 1, Math.ceil(y + reach)); yy++) {
+      for (let xx = Math.max(0, Math.floor(x - reach)); xx <= Math.min(n - 1, Math.ceil(x + reach)); xx++) {
+        const j = yy * n + xx;
+        const d2 = ((xx - x) ** 2 + (yy - y) ** 2) / (r * r);
+        const bed = Math.max(0, level[i] + BED * (d2 - 1));
+        if (bed >= h[j]) continue;
+        h[j] = bed;
+        banks[j] = Math.min(1, Math.max(0, (d2 - 0.25) * 2));
       }
+    }
+  }
+  // Round the joins between overlapping cuts, leaving the thalweg and
+  // uncut floodplain alone. Read a snapshot so the result has no scan bias.
+  for (let pass = 0; pass < 2; pass++) {
+    const src = h.slice();
+    for (let i = n; i < h.length - n; i++) {
+      if (!banks[i] || i % n === 0 || i % n === n - 1) continue;
+      const mean = (src[i - n] + src[i + n] + src[i - 1] + src[i + 1]) / 4;
+      h[i] = Math.min(natural[i], src[i] + 0.64 * banks[i] * (mean - src[i]));
     }
   }
   // Fill each lake a river passes through, so rivers run from the first frame.
