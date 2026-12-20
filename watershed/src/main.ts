@@ -1,7 +1,7 @@
 import type { Action, YearState } from "./contract.ts";
 import { key as SEED, practice as PRACTICE } from "./view/place.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
-import { STEPS_PER_RUN_SECOND } from "./year.ts";
+import { STEPS_PER_RUN_SECOND, type YearRecord } from "./year.ts";
 import * as THREE from "three/webgpu";
 import { ivec2, textureLoad } from "three/tsl";
 import type { FromWorker, Stats, ToWorker } from "./sim.worker.ts";
@@ -46,6 +46,7 @@ let markers: Markers | null = null;
 let phases: Phase[] = [];
 let stats: Stats | null = null;
 let game: YearState | null = null;
+let record: YearRecord | undefined;
 let gameReceived = 0;
 let edits = 0; // terrain patches shown, for headless checks
 
@@ -225,6 +226,7 @@ function workerSim() {
       }
       send({ type: "buffer", buffer: msg.buffer }, [msg.buffer]);
     } else if (msg.type === "game") {
+      if (msg.record) record = msg.record;
       showGame(msg.game);
     } else if (msg.type === "notice") {
       if (homeMap.open) homeMap.notice(msg.text);
@@ -297,6 +299,7 @@ const timing = { frameMs: 0 }; // exposed for headless measurement
   get stats() { return stats; },
   get fps() { return fps; },
   get game() { return landed ? game : null; },
+  get record() { return record; },
   get phases() { return phases; },
   backend: "cpu", // where the water runs
   renderer: WEBGPU ? "webgpu" : "webgl2",

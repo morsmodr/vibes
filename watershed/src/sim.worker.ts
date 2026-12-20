@@ -7,7 +7,7 @@ import { RULE_STEPS } from "./tuning.ts";
 import type { Rect } from "./terrain.ts";
 import type { Phase } from "./weather.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
-import { act, advanceYear, createYear, type YearRun } from "./year.ts";
+import { act, advanceYear, createYear, type YearRecord, type YearRun } from "./year.ts";
 import type { Action, YearState } from "./contract.ts";
 
 export type ToWorker =
@@ -27,7 +27,7 @@ export type FromWorker =
   | { type: "terrain"; n: number; terrain: Float32Array; phases: Phase[] }
   | { type: "patch"; rect: Rect; data: Float32Array }
   | { type: "water"; buffer: ArrayBuffer }
-  | { type: "game"; game: YearState }
+  | { type: "game"; game: YearState; record?: YearRecord }
   | { type: "runoff"; traces: Traces }
   | { type: "notice"; text: string }
   | { type: "stats"; stats: Stats };
@@ -70,8 +70,8 @@ function flush() {
   dirty = false;
 }
 
-function publish() {
-  if (world) post({ type: "game", game: world.game });
+function publish(record?: YearRecord) {
+  if (world) post({ type: "game", game: world.game, record });
   gameSent = performance.now();
 }
 
@@ -102,7 +102,8 @@ function tick() {
   flush();
   if (world.game.mode !== "playing") {
     post({ type: "runoff", traces: runoff.traces() });
-    publish();
+    // Copy the accepted actions only at season boundaries, including year-end.
+    publish(world.record);
     return;
   }
   if (now - gameSent >= GAME_INTERVAL_MS) publish();
