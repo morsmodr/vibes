@@ -1,7 +1,7 @@
 import { surveyed } from "./framing.ts";
 import { simulation } from "./startup.ts";
 import { basin, key, study } from "./place.ts";
-import { bearing, pitch, wind, balance, warmth } from "./light.ts";
+import { bearing, pitch, wind, balance, warmth, elevation } from "./light.ts";
 import { eyeAt, projection, type Course } from "./approach.ts";
 import { clouds, opening } from "./cloudbank.ts";
 
@@ -61,7 +61,7 @@ function settle() {
 export function firstPaint() {
   if (dismissed) document.getElementById("dawn")?.remove();
   if (dismissed || preview) return;
-  const valley = { key, basin, bearing, pitch, balance, warmth };
+  const valley = { key, basin, bearing, pitch, balance, warmth, elevation };
   preview = opening(valley, wind, !reduce.matches);
   if (reduce.matches) return skip();
   addEventListener("pointerdown", skip, true);
@@ -201,9 +201,9 @@ export function descent(route: () => Course, remaining: (tilt: number, distance:
       elapsed = Math.max(0, now - start);
       previous = now;
       const eye = eyeAt(elapsed, route());
-      const tilt = Math.atan2(eye.y - 12, Math.hypot(eye.x, eye.z));
+      const tilt = Math.atan2(eye.y - eye.cy, Math.hypot(eye.x, eye.z));
       // Budget by remaining rotation, including off-axis portraits.
-      duration = 1850 * remaining(tilt, Math.hypot(eye.x, eye.y - 12, eye.z));
+      duration = 1850 * remaining(tilt, Math.hypot(eye.x, eye.y - eye.cy, eye.z));
       interrupt = () => {
         takeOrbit();
         settle();

@@ -24,10 +24,11 @@ export const sunDir = uniform(SUN_DIR);
 
 export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   firstPaint();
-  // WebGPU already yields to the browser for the adapter and device.
-  // Split synchronous WebGL initialization across task boundaries.
-  const yieldTask = () => new Promise<void>(resolve => setTimeout(resolve, 0));
-  if (!study && !gpu) await yieldTask();
+  // The last texture load resumes module evaluation. Let the browser
+  // present a frame before Three creates either graphics context.
+  const tasks = (globalThis as { scheduler?: { yield?(): Promise<void> } }).scheduler;
+  const yieldTask = () => tasks?.yield?.() ?? new Promise<void>(resolve => setTimeout(resolve, 0));
+  if (!study) await yieldTask();
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL: !gpu });
   if (!study && !gpu) await yieldTask();
   await renderer.init();
@@ -82,7 +83,9 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       const pitch = Math.atan2(end.eye.y - end.target.y, Math.hypot(dx, dz));
       // Allow time to close the distance even on steep landings.
       const zoom = Math.abs(Math.log(distance / end.eye.distanceTo(end.target)));
-      return Math.hypot(tilt - pitch, .46 * zoom, .16);
+      // Ease the last push over the foreground even when the skyline
+      // has already reached its final angle. Input stays independent.
+      return Math.hypot(tilt - pitch, .49 * zoom, .39);
     };
     const takeOrbit = () => {
       // Move only the pivot along the current sightline. The regular
@@ -93,13 +96,13 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       controls.update();
     };
     fly = descent(() => course(end.eye, end.target), remaining, takeOrbit, (t, eye) => {
-      controls.target.set(THREE.MathUtils.lerp(eye.cx, end.target.x, t), 12 + 17 * t,
+      controls.target.set(THREE.MathUtils.lerp(eye.cx, end.target.x, t), THREE.MathUtils.lerp(eye.cy, end.target.y, t),
         THREE.MathUtils.lerp(eye.cz, end.target.z, t));
       const dx = end.eye.x - end.target.x, dz = end.eye.z - end.target.z;
       const angle = Math.atan2(dx, dz);
       // Pull out of a dive along an arc. Interpolating horizontal and
       // vertical distances independently backed away on the last part.
-      const above = eye.y - 12;
+      const above = eye.y - eye.cy;
       const far = Math.hypot(eye.x, eye.z), near = Math.hypot(dx, dz);
       const tilt = THREE.MathUtils.lerp(Math.atan2(above, far), Math.atan2(end.eye.y - 29, near), t);
       // Equal changes in log distance give equal apparent magnification.

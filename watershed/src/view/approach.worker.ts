@@ -6,7 +6,7 @@ import { course } from "./approach.ts";
 import { vapor } from "./vapor.ts";
 import { clouds } from "./cloudbank.ts";
 import type { Frame, Surface, Valley } from "./approach.ts";
-import { approach } from "./preview.ts";
+import { approach, prepareApproach } from "./preview.ts";
 
 type Opening = { canvas: OffscreenCanvas; frame: Frame; valley: Valley };
 
@@ -36,6 +36,8 @@ self.onmessage = ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) =>
     const field = clouds(valley);
     self.postMessage(field, [field.data.buffer]);
   }
+  const prepared = prepareApproach(canvas);
+  if (!prepared) return;
   let wet: (Surface & { depth: Float32Array }) | undefined;
   let focus: { x: number; y: number } | undefined;
   let previous = 0;
@@ -57,7 +59,7 @@ self.onmessage = ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) =>
       }
       flight.resize(data);
     } else {
-      if (!flight) flight = approach(canvas, data.frame, valley, data);
+      if (!flight) flight = approach(canvas, data.frame, valley, data, prepared);
       if (!flight) return;
       if (data.depth) {
         focus ??= valleyFocus(data.heights, Math.sqrt(data.heights.length));

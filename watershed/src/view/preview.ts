@@ -3,14 +3,16 @@ import { seededRandom } from "../random.ts";
 
 import { eyeAt, overscan, type Course, type Frame, type Surface, type Valley } from "./approach.ts";
 
-// The first descent uses a small mesh of the same catchment while Three and
-// the renderer load. It uses only the worker snapshots and remains in the preview worker.
-export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Frame,
-    valley: Valley, { heights, depth }: Surface) {
-  const { key, basin, bearing, pitch } = valley;
+const border = 36;
+type Canvas = HTMLCanvasElement | OffscreenCanvas;
+
+// Submit the survey shaders after the cloud bake, while the simulation
+// is still carving the valley. No seed-specific source or synchronous query.
+export function prepareApproach(canvas: Canvas) {
   const context = canvas.getContext("webgl2", { alpha: false, antialias: false });
   if (!context) return;
   const gl = context;
+  gl.getExtension("KHR_parallel_shader_compile");
   const program = gl.createProgram()!;
   function shader(type: number, source: string) {
     const stage = gl.createShader(type)!;
@@ -19,16 +21,26 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
     gl.attachShader(program, stage);
     gl.deleteShader(stage);
   }
-  const border = 36;
   shader(gl.VERTEX_SHADER, `
     uniform sampler2D terrain, ranges;
-    uniform vec2 frame, aim;
+    uniform vec2 frame;
+    uniform vec3 aim;
     uniform float lens;
     uniform vec3 eye;
     out vec3 world;
     void main() {
       // A single strip, doubling back on itself at the end of each row.
       int n = textureSize(terrain, 0).x + ${2 * border};
+      vec3 f = normalize(aim - eye);
+      vec3 right = normalize(cross(f, vec3(0.,1.,0.)));
+      int corner = gl_VertexID - 2*n*(n-1);
+      if (corner >= 0) {
+        // A sky triangle at the far plane only shades gaps above the peaks.
+        vec2 ndc = vec2(corner == 1 ? 3. : -1., corner == 2 ? 3. : -1.);
+        world = eye + 5000.*(f+(right*ndc.x*frame.x+cross(right,f)*(ndc.y-frame.y))/lens);
+        gl_Position=vec4(ndc,1.,1.);
+        return;
+      }
       int row = gl_VertexID / (2*n);
       int col = (gl_VertexID/2) % n;
       ivec2 p = ivec2(row%2 == 0 ? col : n-1-col, row + gl_VertexID%2);
@@ -45,8 +57,7 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
       float foot=textureLod(ranges,xz/1024.+.5,0.).r*170.;
       world=vec3(xz.x,mix(altitude,foot,roll),xz.y);
       vec3 d = world - eye;
-      vec3 f = normalize(vec3(aim.x,12.,aim.y) - eye);
-      vec3 right = normalize(cross(f, vec3(0.,1.,0.)));
+
       float z = dot(d, f);
       vec2 xy = vec2(dot(d,right) / frame.x, dot(d, cross(right,f)));
       gl_Position = vec4(xy * lens + vec2(0.,frame.y*z), z - 2., z);
@@ -55,7 +66,8 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
     precision highp float;
     uniform sampler2D terrain, ranges;
     uniform vec3 eye, sun;
-    uniform float age;
+    uniform float age, elevation;
+    uniform bool basin;
     in vec3 world;
     out vec4 color;
 
@@ -65,6 +77,22 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
       return grain(p)*.54 + grain(q*2.13)*.26 + grain(p*5.7)*.13 + grain(q*15.3)*.07;
     }
     void main() {
+      vec3 ray = normalize(world-eye);
+      vec3 lowSun = normalize(vec3(sun.x,elevation,-1.));
+      float toward = max(0.,dot(ray,lowSun));
+      float glow = pow(toward,16.);
+      vec3 horizon = basin ? vec3(.989,.8,.536) : vec3(.688,.795,.906);
+      horizon += vec3(.21,.095,.004)*glow;
+      if (distance(world,eye)>3000.) {
+        vec3 zenith = basin ? vec3(.418,.445,.524) : vec3(.27,.49,.705);
+        vec2 cloud = ray.xz / (.19+max(0.,ray.y)) * .051 + vec2(age*.00036,0.);
+        float cloudLight = bank(cloud) + .35*bank(cloud*4.3);
+        vec3 sky = mix(horizon,zenith,smoothstep(-.035,.38,ray.y));
+        sky = mix(sky,vec3(.98,.871,.76),smoothstep(.015,.34,cloudLight)*smoothstep(.001,.16,ray.y)*.57);
+        sky += vec3(.28,.208,.08)*pow(toward,155.) + vec3(.37,.34,.23)*pow(toward,2200.);
+        color=vec4(sky,1.);
+        return;
+      }
       vec2 p = world.xz / 256.;
       // Continue the foothills under the outer cloud banks. A warped
       // reflection of the boundary keeps long shelves from stretching.
@@ -80,9 +108,9 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
       float detail = grain(uv*2.7 + fleck*.014) + .52*grain(uv*6.8);
       float ridge = abs(bank(p*.74+fleck*.08));
       float gullies = smoothstep(.14,.43,height) * (ridge - .16);
-      vec3 grass = ${basin ? "vec3(.54,.392,.285)" : "vec3(.289,.421,.211)"};
-      vec3 rock = ${basin ? "vec3(.48,.26,.17)" : "vec3(.24,.33,.34)"};
-      vec3 peaks = ${basin ? "vec3(.84,.51,.28)" : "vec3(.52,.58,.62)"};
+      vec3 grass = basin ? vec3(.54,.392,.285) : vec3(.289,.421,.211);
+      vec3 rock = basin ? vec3(.48,.26,.17) : vec3(.24,.33,.34);
+      vec3 peaks = basin ? vec3(.84,.51,.28) : vec3(.52,.58,.62);
       vec3 stone = mix(grass, rock, smoothstep(.08,.39,height));
       stone = mix(stone, peaks, smoothstep(.55,.87,height));
       // Recover small breaks in the slope without enlarging the height mesh.
@@ -101,7 +129,7 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
       // Cool the folds, leaving a warm ridge above each sunlit reach.
       ground *= mix(vec3(.73,.85,.97),vec3(1.16,1.09,.95),shine);
       ground += vec3(.085,.061,.027)*steep*shine*shine;
-      vec3 water = ${basin ? "vec3(.227,.398,.412)" : "vec3(.108,.286,.302)"};
+      vec3 water = basin ? vec3(.227,.398,.412) : vec3(.108,.286,.302);
       float shore = soil.g + .053*detail;
       float channel = smoothstep(.12,.58,shore)*(1.-smoothstep(0.,.09,margin));
       ground += vec3(.13,.09,.05)*smoothstep(.25,.59,shore)*shine;
@@ -119,7 +147,7 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
       vec2 shadow = (world.xz + sun.xz*((169.-world.y)/sun.y))*.00026;
       float veil = smoothstep(-.04,.33,bank(shadow+vec2(.00061,.00019)*age) - height*.18);
       ground *= mix(vec3(1.03,.98,.95),vec3(.58,.72,.86),veil);
-      vec3 haze = ${basin ? "vec3(.65,.49,.43)" : "vec3(.57,.69,.79)"};
+      vec3 haze = basin ? vec3(.81,.537,.364) : vec3(.56,.665,.79);
       // Filter the distant normals over two samples to soften the
       // coarse survey mesh. Keep the live sun direction across the seam.
       vec2 q = world.xz/1024.+.5;
@@ -136,9 +164,32 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
       float air = smoothstep(210.,640.,distance(world,eye));
       float mist = (.12+.23*veil+.16*patchLight)*surround;
       float fog = .027 + .08*veil + .32*air + mist;
-      color = vec4(mix(ground,haze,mix(fog,1.,smoothstep(1.,1.55,margin))),1.);
+      float distanceFog = smoothstep(.8,1.51,margin);
+      haze = mix(haze,horizon,distanceFog);
+      float opening = smoothstep(.16,.43,-ray.y);
+      float breakLight = 1.-smoothstep(.02,.48,length(p*vec2(1.3,1.))+patchLight*.18);
+      // Light a break in the cloud above the valley floor. Let the
+      // low sun scatter across backlit ridges in the distance.
+      float pool = breakLight * (.54 + .46*shine) * (1.-.72*veil);
+      float light = mix(shine,lit,surround);
+      ground *= mix(vec3(.79,.81,.94), vec3(1.01,.966,.9),light);
+      ground *= 1.-.35*opening*(1.-pool)*(1.-smoothstep(3.,25.,world.y));
+      ground += pool * vec3(.17,.131,.049) * (1.-channel);
+      ground += glow * vec3(.28,.171,.072) * (.22 + .78*air);
+      fog += (1.-opening)*(.14 + .14*glow) + .075*(1.-light);
+      fog = min(fog,.88);
+      color = vec4(mix(ground,haze,mix(fog,1.,distanceFog)),1.);
     }`);
   gl.linkProgram(program);
+  gl.flush();
+  return { gl, program };
+}
+
+export function approach(canvas: Canvas, frame: Frame, valley: Valley, { heights, depth }: Surface,
+    prepared = prepareApproach(canvas)) {
+  if (!prepared) return;
+  const { gl, program } = prepared;
+  const { key, basin, bearing, pitch } = valley;
 
   // The actual waterline and the terrain meet on the same grid as the game.
   const n = Math.sqrt(heights.length);
@@ -184,6 +235,7 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
   gl.activeTexture(gl.TEXTURE0);
   gl.useProgram(program);
   gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, n, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(pixels.buffer));
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -205,10 +257,14 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
     const eye = eyeAt(age, route);
     gl.uniform1f(clock, age / 1000);
     gl.uniform3f(position, eye.x + eye.cx, eye.y, eye.z + eye.cz);
-    gl.uniform2f(aim, eye.cx, eye.cz);
+    gl.uniform3f(aim, eye.cx, eye.cy, eye.cz);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 2 * side * (side - 1));
+    const count = 2 * side * (side - 1);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, count);
+    if (route) gl.drawArrays(gl.TRIANGLES, count, 3);
   }
+  gl.uniform1f(uniform("elevation"), valley.elevation ?? .06);
+  gl.uniform1i(uniform("basin"), Number(basin));
   gl.uniform3f(uniform("sun"), bearing, pitch, -1);
   function resize({ width, height, inset }: Frame, course = route) {
     route = course;
