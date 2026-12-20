@@ -2,7 +2,7 @@ import { Vector3 } from "three/src/math/Vector3.js";
 import { valleyFocus } from "../terrain.ts";
 import { riverCell } from "./framing.ts";
 import { fitHomes } from "./landing.ts";
-import { course } from "./approach.ts";
+import { course, type eyeAt } from "./approach.ts";
 import { vapor } from "./vapor.ts";
 import { clouds } from "./cloudbank.ts";
 import type { Frame, Surface, Valley } from "./approach.ts";
@@ -41,7 +41,9 @@ self.onmessage = ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) =>
   let wet: (Surface & { depth: Float32Array }) | undefined;
   let focus: { x: number; y: number } | undefined;
   let previous = 0;
+  let following = false;
   function travel(now: number) {
+    if (following) return;
     if (now - previous >= 30) {
       previous = now;
       flight?.draw();
@@ -49,7 +51,12 @@ self.onmessage = ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) =>
     requestAnimationFrame(travel);
   }
   let flight: ReturnType<typeof approach>;
-  self.onmessage = ({ data }: MessageEvent<(Surface & { frame: Frame }) | Frame>) => {
+  self.onmessage = ({ data }: MessageEvent<(Surface & { frame: Frame }) | Frame | { eye: ReturnType<typeof eyeAt> }>) => {
+    if ("eye" in data) {
+      following = true;
+      if (wet) flight?.draw(data.eye);
+      return;
+    }
     if (!("heights" in data)) {
       if (!flight) return;
       if (wet && focus) {

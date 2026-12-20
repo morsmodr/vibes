@@ -2,8 +2,8 @@ import * as THREE from "three/webgpu";
 import { screenUV, texture, vec4 } from "three/tsl";
 
 // Three's compileAsync skips the nested shadow render and the final
-// colour conversion. WebGL has to wait on LINK_STATUS for both on the
-// first draw. Compile the same programs while the opening is moving.
+// colour conversion. Both backends can otherwise create pipelines
+// synchronously on the first draw, blocking browser presentation.
 export async function compileShadows(renderer: THREE.WebGPURenderer, scene: THREE.Scene, sun: THREE.DirectionalLight) {
   const { shadow } = sun;
   if (!shadow.map) return;
