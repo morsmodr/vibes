@@ -1,3 +1,4 @@
+import "./style.css";
 import type { Action, YearState } from "./contract.ts";
 import { key as SEED, practice as PRACTICE } from "./view/place.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
@@ -33,14 +34,16 @@ import { createHud, type Tool } from "./hud/hud.ts";
 // ?cpu draws with WebGL2, as on a device without WebGPU. ?debug shows timings.
 const params = new URLSearchParams(location.search);
 const challenge = challengeAt(Date.now());
-const WEBGPU = !params.has("cpu") && !!(await navigator.gpu?.requestAdapter().catch(() => null));
+const preferGPU = !params.has("cpu") && !!navigator.gpu;
 const N = challenge.n;
 const CELL = SIZE / N; // world units per cell
 
 const valley = document.getElementById("valley")!;
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 
-const { scene, camera, controls, setRain, render, renderer, frameHomes } = await createStage(canvas, WEBGPU);
+const { scene, camera, controls, setRain, render, renderer, frameHomes } = await createStage(canvas, preferGPU);
+// Three requests the adapter and falls back to WebGL2 if unavailable.
+const WEBGPU = "isWebGPUBackend" in renderer.backend;
 
 // --- World state: a copy of the worker's ---
 
@@ -127,10 +130,10 @@ function pick(): { x: number; y: number } | null {
 }
 
 const root = document.querySelector<HTMLDivElement>("#hud")!;
-let landed = false;
+let interactive = false;
 let hintedSandbags = false;
 let starting = false;
-const canEdit = () => landed && !starting && !homeMap.open && game?.mode === "planning";
+const canEdit = () => interactive && !starting && !homeMap.open && game?.mode === "planning";
 function cancelTool() {
   pointer.down = false;
   pointer.inside = false;
@@ -194,9 +197,18 @@ function setTool(t: Tool) {
 // --- Wiring: both paths feed the same views ---
 
 function showWorld(n: number, h: Float32Array, p: Phase[], depthAt: DepthAt, current: THREE.DataTexture) {
-  terrain = h;
+  if (!land || !terrain) {
+    terrain = h;
+    land = createLand(scene, n, CELL, terrain);
+  } else {
+    // Warm-up leaves the ground untouched. Always retain the final worker
+    // values for picking and edits if initialization ever changes them.
+    if (h.some((height, i) => height !== terrain![i])) {
+      terrain.set(h);
+      land.refreshGround();
+    }
+  }
   groundHistory.push(h.slice());
-  land = createLand(scene, n, CELL, terrain);
   scene.add(createWater(n, CELL, land.texture, depthAt, current));
   markers = createMarkers(scene, camera, n, CELL, heightAt);
   phases = p;
@@ -278,7 +290,11 @@ function workerSim() {
   const current = currentTexture(N);
   let depthTex: THREE.DataTexture | null = null;
   listen(msg => {
-    if (msg.type === "terrain") {
+    if (msg.type === "ground") {
+      terrain = msg.heights;
+      land = createLand(scene, N, CELL, terrain);
+      land.prepareGround();
+    } else if (msg.type === "terrain") {
       depthData = new Float32Array(msg.n * msg.n);
       depthTex = floatTexture(msg.n, depthData);
       const tex = depthTex;
@@ -342,7 +358,7 @@ function inspectHomes(id?: number) {
   homeMap.show(game, traces, markers.roof, id);
 }
 function homeAt(x: number, y: number, touch: boolean) {
-  if (!landed || homeMap.open) return;
+  if (!interactive || homeMap.open) return;
   return markers?.homeAt(x, y, touch, focus.current, game?.ended ? rescued : undefined);
 }
 const edgeLights = createEdgeLights(valley, camera, TAP_SLOP, {
@@ -382,7 +398,7 @@ addEventListener("resize", frameView); // after the stage's own listener, which 
 frameView();
 const bank = document.getElementById("bank")!;
 new ResizeObserver(frameView).observe(bank);
-// The camera can invite the HUD in early. Only landing unlocks input.
+// The controls arrive with the first interactive frame.
 function revealHud() {
   if (game) root.classList.add("arriving");
 }
@@ -409,7 +425,7 @@ const timing = { frameMs: 0 }; // exposed for headless measurement
   timing,
   get stats() { return stats; },
   get fps() { return fps; },
-  get game() { return landed ? game : null; },
+  get game() { return interactive ? game : null; },
   get result() { return result; },
   get record() { return record; },
   get phases() { return phases; },
@@ -443,12 +459,7 @@ renderer.setAnimationLoop(() => {
     act({ type: brush, ...hit, radius, amount: BRUSH_RATE * dt });
   }
 
-  if (!landed && game && document.documentElement.dataset.landed === "true") {
-    landed = true;
-    revealHud();
-    root.inert = false;
-  }
-  if (game && landed) {
+  if (game && interactive) {
     // Once the camera looks down, shaded ground replaces the sky behind the HUD.
     root.classList.toggle("near", controls.getDistance() < 145 || controls.getPolarAngle() < 1.1);
     // Extrapolate between the worker's updates so the playhead glides.
@@ -459,8 +470,12 @@ renderer.setAnimationLoop(() => {
     hud.update(time, game);
     const rain = game.ended ? 0 : rainAt(phases, time) / MAX_RAIN;
     setRain(rain, dt);
+  } else if (game) {
+    // Prime the wet banks and carry ripples and moving shadows through
+    // the flight. The worker and the planning tools still wait for input.
+    setRain(0, dt);
   }
-  // Seat the houses for the first live frame. Input and HUD wait for landing.
+  // Seat the houses for the first live frame.
   if (game) markers?.update(game, dt, rescued);
   // Wait for the recap to finish rising before checking the space above it.
   if (revealRescues && markers && !homeMap.open && !bank.getAnimations().length) {
@@ -472,7 +487,13 @@ renderer.setAnimationLoop(() => {
   }
 
   if (homeMap.open) renderer.render(scene, homeMap.camera);
-  else if (game) render();
+  else if (game && render() && !interactive) {
+    // The first live frame is playable. The camera can finish on its own.
+    interactive = true;
+    revealHud();
+    root.inert = false;
+    performance.mark("watershed-input");
+  }
   // Project with the final camera for this frame, including the orbit and zoom.
   planting.update(canEdit() && brush === "plant" && !!game && game.farms.length < MAX_FARMS, pointer.touch || (pressed.size && !tap) ? null : hit, dt);
   guides.paint(edits);

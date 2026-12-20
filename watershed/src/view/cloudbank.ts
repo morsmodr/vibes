@@ -77,63 +77,74 @@ function noise(mass: Float32Array, w: number, h: number, coarse: number, random:
   }
 }
 
-// A thin, wind-swept layer for the first paint, before any shader is ready.
-function cirrus(key: number, wind: number, animate: boolean, bearing: number, elevation: number) {
-  const veil = document.createElement("canvas");
-  veil.style.cssText = "position:absolute;width:100%;height:100%";
-  // Project the low sun through the same 54° lens as the game, looking
-  // along the river. Pitching down takes it above the top of the frame.
-  const xSun = .5 + Math.max(-.37, Math.min(.37, (bearing + .064) * innerHeight / innerWidth));
-  const sun = `${xSun * 100}% ${(0.23 - elevation) * 100}%`;
-  veil.style.background = `radial-gradient(ellipse 28vh 1.4vh at ${sun},#fffcecca,transparent 87%),
-    radial-gradient(circle at ${sun},#fff 1.15vh,#ffffed 1.52vh,#ffefadab 2.9vh,#ffa6543b 10vh,transparent 29vh),
-    linear-gradient(#446da1a3,#fbad6873 21%,transparent 49%)`;
-  veil.style.transformOrigin = `${xSun * 100}% 0%`;
-  const w = veil.width = innerWidth > innerHeight ? 336 : 192;
-  const h = veil.height = innerWidth > innerHeight ? 192 : 336;
-  const field = new Float32Array(w * (h + 7));
-  noise(field, w, h + 7, 6, seededRandom(key ^ 0x242342));
-  const frame = new ImageData(w, h);
-  for (let i = 0; i < w * h; i++) {
-    const x = (i % w) / w - xSun, y = Math.floor(i / w) / h;
-    const n = field[i + w * 7], high = field[i];
-    const lit = Math.max(0, Math.min(1, .6 + (n - high) * 1.7));
-    const gleam = Math.max(0, 1 - 1.74 * Math.abs(x) - y);
-    frame.data[4 * i] = 66 + 200 * lit + 76 * gleam;
-    frame.data[4 * i + 1] = 88 + 170 * lit + 51 * gleam;
-    frame.data[4 * i + 2] = 120 + 128 * lit + 14 * gleam;
-    frame.data[4 * i + 3] = (20 + 115 * Math.max(0, .37 + n)) * Math.min(1, 13 * Math.abs(y - .23 + elevation) + 8 * Math.abs(x));
-  }
-  veil.getContext("2d")!.putImageData(frame, 0, 0);
-  if (animate) veil.animate([{ transform: "scale(1)" },
-    { transform: `translate3d(${wind * 1.6}%, -54%,0) scale(1.62)` }], { duration: 1510, easing: "cubic-bezier(.17,.12,.52,1)", fill: "forwards" });
-  return veil;
-}
-
-export function opening({ basin, key, bearing }: Valley, wind: number, animate: boolean, elevation: number) {
+export function opening({ basin, key, bearing }: Valley, wind: number, animate: boolean) {
   const sky = document.createElement("div");
   sky.setAttribute("aria-hidden", "true");
   sky.style.cssText = "position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:20";
-  const light = basin ? "#f7a965" : "#acd1dd";
+  const wash = seededRandom(key ^ 0xd7a42f);
+  const lit = basin ? "#db975f" : "#abb581";
+  const shade = basin ? "#643e3e" : "#345547";
   const backdrop = document.createElement("div");
-  backdrop.style.cssText = `position:absolute;inset:0;background:radial-gradient(ellipse at ${50 + bearing * 100}% 9%,#ffffea 4%,#ffde9b9c 15%,transparent 47%),linear-gradient(145deg,${light},${basin ? "#875753" : "#426384"} 62%,#212c4a)`;
+  // Light and shadow start in the valley palette. The wind veil leaves
+  // earth beneath it even if the game or preview is slow to arrive.
+  backdrop.style.cssText = `position:absolute;inset:0;background:
+    radial-gradient(ellipse at ${50 + bearing * 100}% 6%,#fff6d8b5,transparent 53%),
+    radial-gradient(ellipse at ${22 + wash()*56}% ${45 + wash()*43}%,${lit},transparent 65%),
+    linear-gradient(${116 + wash()*57}deg,${basin ? "#996651" : "#607c76"},${shade} 72%,#27343b)`;
+  const relief = document.createElement("div");
+  relief.style.cssText = "position:absolute;inset:0;opacity:0";
   const ground = document.createElement("canvas");
-  ground.style.cssText = "position:absolute;width:100%;height:100%;opacity:0;transition:opacity .285s";
+  ground.style.cssText = "position:absolute;inset:0;width:100%;height:100%;opacity:0";
+  relief.append(ground);
+  function showGround(bitmap: ImageBitmap) {
+    const dry = document.createElement("canvas");
+    dry.width = bitmap.width;
+    dry.height = bitmap.height;
+    dry.style.cssText = "position:absolute;inset:0;width:100%;height:100%";
+    const context = dry.getContext("bitmaprenderer");
+    if (context) context.transferFromImageBitmap(bitmap);
+    else {
+      dry.getContext("2d")!.drawImage(bitmap, 0, 0);
+      bitmap.close();
+    }
+    relief.prepend(dry);
+    return dry;
+  }
+  function summits(bitmap: ImageBitmap) {
+    // Only the uplands are complete before the river arrives. Keep the
+    // warmer, water-aware centre of the preview visible through its valleys.
+    const layer = showGround(bitmap);
+    layer.style.maskImage = "linear-gradient(black 12%, transparent 49%)";
+    relief.append(layer);
+    layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 400, easing: "ease-in-out" });
+    return layer;
+  }
   const mist = document.createElement("div");
   mist.style.cssText = "position:absolute;inset:0;background:linear-gradient(155deg,#ffdf9736,transparent 42%,#172e4e51)";
   const title = document.createElement("div");
   title.textContent = "Watershed";
   title.style.cssText = `position:absolute;inset:0;display:grid;place-items:center;
     background:radial-gradient(ellipse at center,#10273669,transparent 64%);
-    font:italic 400 clamp(52px,9vw,112px)/1 var(--water,Georgia,serif);letter-spacing:-.04em;
+    font:italic 400 clamp(52px,9vw,112px)/1 Georgia,serif;letter-spacing:-.04em;
     text-shadow:0 2px 12px #10262c99,0 1px 3px #10262c55;color:#fff9e8`;
-  backdrop.append(cirrus(key, wind, animate, bearing, elevation), ground);
   sky.append(backdrop, mist, title);
   document.body.append(sky);
-  if (animate) title.animate([{ transform: "translateY(1.6%) scale(.94)" }, { transform: "none" }],
-    { duration: 2800, easing: "ease-out" });
+  const dawn = document.getElementById("dawn");
+  const start = performance.getEntriesByName("watershed-dawn")[0]?.startTime
+    ?? Number(document.timeline.currentTime ?? performance.now());
+  if (dawn) {
+    backdrop.append(dawn);
+    if (animate) {
+      const flight = dawn.getAnimations()[0];
+      if (flight) flight.startTime = start;
+    }
+  }
+  backdrop.append(relief);
+
+  if (animate) title.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 205, easing: "ease-in-out" });
   performance.mark("watershed-sky");
 
+  const alpha = (v: number) => v * v * (3 - 2 * v);
   function layers(field: ImageData | ImageBitmap[]) {
     for (let i = 0; i < bankCount; i++) {
       const layer = document.createElement("canvas");
@@ -155,34 +166,47 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
       layer.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover";
       layer.style.objectPosition = `${[36, 70, 51][i]}% ${[12, 93, 47][i]}%`;
       mist.append(layer);
-      const duration = 3680 + i * 269;
-      // Perspective speeds up close to the eye. Sample the curve here so
-      // the compositor can keep flying through a long frame on the page.
-      layer.animate(Array.from({ length: 21 }, (_, j) => {
-        const t = j / 20;
-        const scale = 1.04 / (1 - t * .675);
+      // The eye descends through horizontal sheets. They all pass the
+      // same point below centre, with projected size inversely proportional
+      // to the distance left. Never kick the clouds on game readiness.
+      // The low deck stretches out along the ridgeline. Let it slip by
+      // once, slowly, even if the renderer takes several seconds to arrive.
+      const duration = i ? 3170 + (2 - i) * 840 : 24000;
+      layer.style.transformOrigin = "50% 83%";
+      if (!i) layer.style.maskImage = "linear-gradient(105deg,black 27%,#0004 49%,black 71%)";
+      const flight = layer.animate(Array.from({ length: 49 }, (_, j) => {
+        const offset = (j / 48) ** (i ? 1 : 2);
+        const t = i ? offset : .14 + .86 * (offset * 7 / (1 + offset * 6));
+        const scale = 1.035 / (1 - .76 * t);
+        const enter = Math.min(1, t / .41);
+        const pass = Math.min(1, (1 - t) / (i ? .4 : .31));
         return {
-          offset: t, opacity: Math.sin(Math.PI * t) ** 1.68,
-          transform: `translate3d(${wind * (t - .12) * 14}%,${(scale - 1) * (i - .61) * 22}%,0) scale(${scale})`,
+          offset, opacity: alpha(enter) * alpha(pass),
+          transform: `translateX(${wind * (scale - 1) * 2}%) scale(${scale})`,
         };
-      }), { duration, iterations: Infinity, delay: -duration * (0.064 + i / 3) });
+      }), { duration, fill: "both", delay: i ? -duration * (.045 + i / 3) : 0 });
+      flight.startTime = start;
     }
-    mist.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 });
+    mist.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 315 });
     performance.mark("watershed-clouds");
   }
-  function reveal() {
-    // A last wisp crosses the live mountains while the camera tips forward.
-    title.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, fill: "forwards" });
-    backdrop.animate([{ opacity: 1 }, { opacity: 0 }],
-      { duration: 450, easing: "ease-in-out", fill: "forwards" });
-    mist.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 920, easing: "ease-in", fill: "forwards" });
-    // The bank closest to the eye rushes past first. Keep the individual
-    // drift animations running underneath the acceleration.
-    for (const layer of mist.children) {
-      const progress = Number(layer.getAnimations()[0]?.effect?.getComputedTiming().progress ?? 0);
-      layer.animate([{ scale: "1" }, { scale: String(1.57 + 1.83 * progress) }],
-        { duration: 796, easing: "cubic-bezier(.31,.05,.82,.35)", fill: "forwards" });
-    }
+  let fading = false;
+  function clearTitle() {
+    if (fading) return;
+    fading = true;
+    title.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, fill: "forwards" });
   }
-  return { sky, ground, layers, reveal };
+  function reveal() {
+    clearTitle();
+    // Clear the skyline first. Keep the last low wisp over the river.
+    backdrop.style.maskImage = "linear-gradient(transparent, transparent 29%, black 69%, black)";
+    backdrop.style.maskSize = "100% 350%";
+    backdrop.animate([{ maskPosition: "0 100%" }, { maskPosition: "0 0%" }],
+      { duration: 370, fill: "both", easing: "ease-out" });
+    backdrop.animate([{ opacity: 1 }, { opacity: 0 }],
+      { duration: 265, easing: "cubic-bezier(.28,.18,.6,.84)", fill: "forwards" });
+    mist.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 630, easing: "cubic-bezier(.32,.02,.57,1)", fill: "forwards" });
+  }
+  return { start, sky, ground, relief, showGround, summits, layers, clearTitle, reveal,
+    obscured: () => parseFloat(getComputedStyle(backdrop).opacity) > .2 };
 }

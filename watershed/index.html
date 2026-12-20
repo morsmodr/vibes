@@ -5,9 +5,85 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Watershed</title>
     <link rel="icon" href="data:," />
-    <link rel="stylesheet" href="/src/style.css" />
+    <style>
+      body { margin: 0 }
+      #dawn {
+        position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none;
+        --air: #657f80; --earth: #3c594e;
+        background:
+          radial-gradient(ellipse 29vh 1.5vh at var(--sun), #fffee6da, transparent),
+          radial-gradient(circle at var(--sun), white 1.3vh, #ffde96c9 2.5vh, transparent 28vh),
+          linear-gradient(172deg, #51749c, #ffbd7999 21%, transparent 55%),
+          linear-gradient(145deg, var(--air), var(--earth) 75%, #303945);
+        transform-origin: 50% 83%;
+      }
+      #dawn.basin {
+        background:
+          radial-gradient(ellipse 31vh 5vh at var(--sun), #fff1cb52, transparent),
+          radial-gradient(circle at var(--sun), #fff4cedb, #ffda9866 5vh, transparent 32vh),
+          linear-gradient(172deg, #686979, #ffbd7985 21%, transparent 55%),
+          linear-gradient(145deg, #bd8566, #643f3b 75%, #303945);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #dawn { animation: high-cloud 5s linear forwards }
+        @keyframes high-cloud { to { transform: scale(2.65) } }
+      }
+    </style>
   </head>
   <body>
+    <canvas id="dawn" aria-hidden="true"></canvas>
+    <!-- Paint the first cloud directly into the sky. No font, CSS or module requests. -->
+    <script>
+      {
+        const sky = document.getElementById("dawn");
+        const query = new URLSearchParams(location.search), type = query.get("landscape");
+        const today = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+        const raw = Number(query.get("seed") ?? (type ? 42 : today));
+        const seed = Number.isSafeInteger(raw) ? raw : 42;
+        const tagged = seed >= 2 ** 32 && seed < 2 ** 33;
+        const basin = type === "basin" || (type !== "alpine" && tagged);
+        if (basin) sky.className = "basin";
+        // Mirror light.ts on resolved seeds. Diffuse the basin sun
+        // behind the same cloud field from the first frame.
+        let s = (seed ^ 0x82af99) || 1;
+        const sample = () => {
+          s ^= s << 13; s ^= s >>> 17; s ^= s << 5;
+          return (s >>> 0) / 4294967296;
+        };
+        sample(); sample();
+        const x = .5 + Math.max(-.37, Math.min(.37, (.25 * sample() - .102) * innerHeight / innerWidth));
+        const y = .23 - (basin ? .035 : .041) - .041 * sample();
+        sky.style.setProperty("--sun", x * 100 + "% " + y * 100 + "%");
+
+        // Successively halve the spacing between knots of the cloud field.
+        const wide = innerWidth > innerHeight;
+        const w = sky.width = wide ? 768 : 384, h = sky.height = wide ? 384 : 768;
+        // Leave rows above the crop for the light samples at the top edge.
+        const stride = w + 1, field = new Float32Array(stride * (h + 129));
+        for (let d = 128, gain = 1; d >= 1; d /= 2, gain *= .61) {
+          for (let j = 0; j <= h + 128; j += d) for (let i = 0; i <= w; i += d) {
+            const p = i + j * stride;
+            const a = i & d ? d : 0, b = j & d ? d * stride : 0;
+            if (d < 128 && !a && !b) continue;
+            const mean = d === 128 ? 0 : (field[p - a - b] + field[p + a - b] + field[p - a + b] + field[p + a + b]) * .25;
+            field[p] = mean + gain * (sample() - .5);
+          }
+        }
+        const image = new ImageData(w, h), rgba = image.data;
+        for (let i = 0; i < w * h; i++) {
+          const p = i + (12 * stride) + Math.floor(i / w), height = field[p];
+          const light = 92 + 490 * (height - field[p - stride * 9])
+            + 260 * (height - field[p - stride * 2]);
+          const glow = Math.max(0, 1 - Math.abs(i % w / w - x) - i / (w * h));
+          rgba[i * 4] = 70 + light + 93 * glow;
+          rgba[i * 4 + 1] = 95 + .88 * light + 54 * glow;
+          rgba[i * 4 + 2] = 124 + .68 * light + 22 * glow;
+          rgba[i * 4 + 3] = 106 + 264 * height;
+        }
+        sky.getContext("2d")?.putImageData(image, 0, 0);
+        performance.mark("watershed-dawn");
+      }
+    </script>
     <div id="valley"><canvas id="view"></canvas></div>
     <div id="hud" inert></div>
     <script type="module" src="/src/view/arrival.ts"></script>

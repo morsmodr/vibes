@@ -17,10 +17,28 @@ self.onmessage = ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) =>
     const field = clouds(valley);
     self.postMessage(field, [field.data.buffer]);
   }
-  self.onmessage = ({ data }: MessageEvent<Surface & { frame: Frame }>) => {
-    const flight = approach(canvas, data.frame, valley, data);
-    if (!flight) return self.postMessage(false);
-    self.onmessage = ({ data }: MessageEvent<Frame>) => flight.resize(data);
+  let wet = false;
+  let flight: ReturnType<typeof approach>;
+  self.onmessage = ({ data }: MessageEvent<(Surface & { frame: Frame }) | Frame>) => {
+    if (!("heights" in data)) {
+      if (!flight) return;
+      flight.resize(data);
+      if (wet) return;
+    } else {
+      if (!flight) flight = approach(canvas, data.frame, valley, data);
+      else if (data.depth) flight.wet(data);
+      if (!flight) return;
+      wet = !!data.depth;
+    }
+    if (!wet) {
+      try {
+        const dry = canvas.transferToImageBitmap();
+        self.postMessage(dry, [dry]);
+      } catch {
+        // If transfer is unavailable the final water draw will reveal it.
+      }
+      return;
+    }
     self.postMessage(true);
   };
 };
