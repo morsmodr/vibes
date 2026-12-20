@@ -158,7 +158,7 @@ export function firstPaint() {
 // Integrate a smooth ramp into cruise and a longer glide to rest. A
 // symmetric quintic spent half the turn accelerating, then had to brake
 // just as the near slopes and the horizon moved fastest.
-function glide(t: number) {
+export function glide(t: number) {
   const enter = .18, brake = .55;
   const ramp = (x: number, span: number) => span * (x - Math.sin(Math.PI * x) / Math.PI) / 2;
   const travel = 1 - (enter + brake) / 2;
@@ -168,7 +168,7 @@ function glide(t: number) {
 }
 
 export function descent(route: () => Course, remaining: (tilt: number, distance: number) => number, takeOrbit: () => void,
-    land: (progress: number, eye: ReturnType<typeof eyeAt>) => void) {
+    land: (progress: number, eye: ReturnType<typeof eyeAt>, flight?: { start: number; duration: number }) => void) {
   const start = preview?.start ?? timestamp();
   let previous: number | undefined;
   let elapsed = 0, arc = 0, duration = 0;
@@ -195,7 +195,7 @@ export function descent(route: () => Course, remaining: (tilt: number, distance:
       blend = preview.reveal(elapsed, duration);
       window.dispatchEvent(new Event("watershed-settling"));
       performance.mark("watershed-flight");
-      return land(0, eye);
+      return land(0, eye, { start: now, duration });
     }
     // Spread a missed frame across the next few positions instead of
     // lurching ahead. Track sustained 30 Hz and 120 Hz at their own pace.
