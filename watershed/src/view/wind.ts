@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import { uniform, vec2 } from "three/tsl";
+import { uniform, varying, vec2 } from "three/tsl";
 import { wind } from "./light.ts";
 
 // A seeded prevailing wind with a slowly veering crosswind. One second
@@ -26,7 +26,7 @@ export function airVelocity(time: number, storm: number, out: THREE.Vector2) {
   return out.set(east * gust, (south - rate * sway * Math.cos(time * rate)) * gust);
 }
 
-// Stands and fields sample the same gust at a given point in the valley.
+// Stands, fields and water sample the same gust at a given point in the valley.
 // Keep the wave bearings fixed: multiplying position by the changing storm
 // strength would make distant crowns jump as the weather changes.
 export function plantBreeze(point: THREE.Node<"vec2">, time: THREE.Node<"float"> & { value: number },
@@ -40,4 +40,16 @@ export function plantBreeze(point: THREE.Node<"vec2">, time: THREE.Node<"float">
   const ripple = along.mul(.71).add(point.y.mul(.42)).sub(time.mul(3.13));
   const flutter = delay ? ripple.add(delay) : ripple;
   return velocity.mul(swell.sin().mul(.34).add(flutter.sin().mul(.18)).add(.48));
+}
+
+// Short crests travel downwind. Keep their bearing fixed as gusts veer
+// so the pattern never pivots around the centre of the map. Interpolate
+// the slower, local gust across each water cell.
+export function windRipples(point: THREE.Node<"vec2">, time: THREE.Node<"float"> & { value: number },
+    storm: THREE.Node<"float"> & { value: number }, distortion: THREE.Node<"float">) {
+  const gust = varying(plantBreeze(point, time, storm));
+  const frequency = 7.5 / Math.hypot(east, south);
+  const drift = cloudOffset(time).mul(unitsPerTile * 0.38);
+  const phase = varying(point.add(drift).dot(vec2(east, south)).mul(frequency));
+  return gust.mul(phase.add(distortion).sin()).mul(storm.mul(0.017).add(0.024));
 }
