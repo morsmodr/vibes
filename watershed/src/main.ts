@@ -15,6 +15,7 @@ import { createWater, type DepthAt } from "./view/water.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";
 import { DETAIL_RADIUS } from "./hud/earthwork.ts";
 import type { Traces } from "./hud/runoff.ts";
+import { createHomeFocus } from "./hud/focus.ts";
 import { createEdgeLights } from "./hud/edges.ts";
 import { createHomeMap } from "./hud/homes.ts";
 import { createHud, type Tool } from "./hud/hud.ts";
@@ -29,6 +30,7 @@ const WEBGPU = !params.has("cpu") && !!(await navigator.gpu?.requestAdapter().ca
 const N = challenge.n;
 const CELL = SIZE / N; // world units per cell
 
+const valley = document.getElementById("valley")!;
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 
 const { scene, camera, controls, setRain, render, renderer } = await createStage(canvas, WEBGPU);
@@ -69,7 +71,7 @@ function applyPatch(rect: Rect) {
 let tool: Tool = "dig";
 const BRUSH_RADIUS = 6;
 const BRUSH_RATE = 14; // height units per second at the brush centre
-const TAP_SLOP = 10; // pixels a press may wander and still plant a field
+const TAP_SLOP = 10; // pixels a tap may wander before becoming a drag
 // Allow the second finger of a pinch to arrive even on a slow renderer.
 // A deliberate drag starts earlier than a stationary press.
 const TOUCH_DRAG_MS = 90, TOUCH_HOLD_MS = 230;
@@ -132,7 +134,7 @@ function bindBrush(surface: HTMLElement) {
   });
   surface.addEventListener("pointerleave", () => { pointer.inside = false; });
   surface.addEventListener("pointerdown", (e) => {
-    if (surface === canvas ? !canEdit() : !homeMap.brush) return;
+    if (surface === valley ? !canEdit() : !homeMap.brush) return;
     pressed.add(e.pointerId);
     Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true });
     pointer.down = false;
@@ -144,7 +146,7 @@ function bindBrush(surface: HTMLElement) {
     tap = null;
     if (e.button !== 0 || pressed.size > 1) return;
     surface.setPointerCapture(e.pointerId);
-    if (surface === canvas && tool === "plant") {
+    if (surface === valley && tool === "plant") {
       if (game && game.farms.length < MAX_FARMS) tap = { x: e.clientX, y: e.clientY };
     } else pointer.down = true;
   });
@@ -162,6 +164,8 @@ function release(e: PointerEvent) {
 }
 
 // The left button and one finger use the tool. The right button and two fingers turn the view.
+// Orbit gestures can start over the lights as well as on the canvas.
+controls.connect(valley);
 controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
 controls.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
 
@@ -185,6 +189,7 @@ function showWorld(n: number, h: Float32Array, p: Phase[], depthAt: DepthAt) {
 function showGame(g: YearState) {
   if (game?.mode !== g.mode) {
     cancelTool();
+    edgeLights.clear();
     pressed.clear();
     starting = false;
   }
@@ -248,6 +253,7 @@ const hud = createHud(root, {
   onHomes() {
     if (!game || !markers || pressed.size || (!canEdit() && !game.ended)) return;
     cancelTool();
+    focus.cancel();
     homeMap.show(game, traces, markers.roof);
   },
   onStart() {
@@ -257,13 +263,17 @@ const hud = createHud(root, {
     act({ type: "start" });
   },
 });
-const edgeLights = createEdgeLights(root, camera);
+const focus = createHomeFocus(camera, controls);
+valley.addEventListener("pointerdown", focus.cancel);
+const edgeLights = createEdgeLights(valley, camera, TAP_SLOP, id => {
+  if (game?.mode === "playing" && markers) focus.aim(markers.roof(id));
+});
 const homeMap = createHomeMap(root, camera, {
   n: N,
   height: heightAt,
   depth: (x, y) => depthData![y * N + x],
 }, cancelTool);
-bindBrush(canvas);
+bindBrush(valley);
 bindBrush(homeMap.area);
 setTool(tool);
 
@@ -300,7 +310,7 @@ renderer.setAnimationLoop(() => {
   const t0 = performance.now();
   const dt = Math.min(0.1, (t0 - last) / 1000);
   last = t0;
-  if (!homeMap.open) controls.update();
+  if (!homeMap.open) focus.update(dt);
 
   const brush = homeMap.brush ?? tool;
   const radius = homeMap.open ? DETAIL_RADIUS : BRUSH_RADIUS;
@@ -330,7 +340,7 @@ renderer.setAnimationLoop(() => {
   if (homeMap.open) renderer.render(scene, homeMap.camera);
   else render();
   // Project with the final camera for this frame, including the orbit and zoom.
-  if (game?.mode === "playing" && markers) edgeLights(game, markers);
+  if (game?.mode === "playing" && markers) edgeLights.update(game, markers);
   timing.frameMs = performance.now() - t0;
   frames++;
   const now = performance.now();

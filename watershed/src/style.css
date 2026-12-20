@@ -33,6 +33,7 @@ body { overflow: hidden; background: var(--mist); color: var(--peat); font-famil
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--flag); outline-offset: 4px; }
 
+#valley { height: 100%; }
 #view { display: block; width: 100%; height: 100%; touch-action: none; }
 #hud { pointer-events: none; user-select: none; -webkit-user-select: none; }
 
@@ -117,7 +118,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .past { background: #0e201f; opacity: .55; transform-origin: left; }
 .now { width: 2px; background: var(--flag); }
 .now::before { content: ""; position: absolute; width: 6px; height: 6px; border-radius: 50%; left: -2px; background: var(--flag); }
-[data-screen="playing"] { --bank: 78px; }
+[data-screen="playing"], #valley { --bank: 78px; }
 [data-screen="playing"] .controls, [data-screen="playing"] .when, [data-screen="result"] .controls { display: none; }
 [data-screen="playing"] .bank, [data-screen="result"] .bank { grid-template-columns: 1fr; grid-template-areas: "year"; }
 [data-screen="playing"] .year { width: min(100%, 410px); justify-self: end; }
@@ -339,12 +340,12 @@ button.home-pin:hover span { outline: 2px solid var(--paper); }
 #map-key span.guide::before { border-top: 3px dashed #ff8cbe; }
 #map-notice { bottom: calc(107px + env(safe-area-inset-bottom)); background: #0c211fe8; border-radius: 7px; padding: 8px 14px; }
 
-/* A small spill of lamplight toward an offscreen home. Keep gestures on the valley. */
+/* Enlarge the touch target without enlarging the light. */
 .edge-light {
-  display: none; position: fixed; place-items: center; pointer-events: none;
-  width: 38px; height: 38px; color: #42290f;
+  position: fixed; place-items: center; width: 48px; height: 48px; color: #42290f;
 }
-[data-screen="playing"] .edge-light:not([hidden]) { display: grid; }
+.edge-light:not([hidden]) { display: grid; }
+.edge-light::before, .edge-light::after, .edge-light svg { pointer-events: none; }
 .edge-light::before {
   content: ""; position: absolute; width: 78px; height: 68px;
   background: radial-gradient(ellipse, #ffefae 3%, #ffd266ed 24%, #ffa4318a 41%, #ff971400 70%);
