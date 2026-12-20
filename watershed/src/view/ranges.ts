@@ -160,12 +160,19 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
         weights[i] += w;
       }
     }
+    // Signed relief in the local neighbourhood. Normalise by edge
+    // length so the widening rings do not exaggerate distant creases.
+    const relief = new Float32Array(capacity);
     for (let i = width; i < count; i++) {
       const d = Math.max(Math.abs(pos.getX(i)), Math.abs(pos.getZ(i))) - half;
       const amount = THREE.MathUtils.smoothstep(d, 1, 42)
         * (0.1 + 0.58 * THREE.MathUtils.smoothstep(d, 265, 540));
+      const offset = sums[i] / weights[i];
+      relief[i] = THREE.MathUtils.clamp(-offset / (0.42 + d * 0.0028), -1, 1)
+        * THREE.MathUtils.smoothstep(d, 0, 20);
       pos.setY(i, pos.getY(i) + amount * sums[i] / weights[i]);
     }
+    geometry.setAttribute("exposure", new THREE.BufferAttribute(relief, 1));
   }
   geometry.setAttribute("position", pos);
   geometry.setAttribute("color", colors);

@@ -9,6 +9,7 @@ import { fractures } from "./stone.ts";
 export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">) {
   const p = positionWorld, n = normalWorldGeometry;
   const close = smoothstep(145, 520, length(p.sub(cameraPosition))).oneMinus();
+  const exposure = attribute("exposure", "float");
   const turf = attribute("color", "vec3");
   // One broad displacement across the entire catchment. Rotate the
   // finer layers independently so their repeat axes never line up.
@@ -110,32 +111,65 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     // with wider erosional cuts. Reuse the broad map's filtered slopes.
     const outer = smoothstep(3, 57, beyond);
     const grade = n.y.oneMinus();
-    const exposure = smoothstep(0.04, 0.41, grade.add(grain.mul(0.27)));
+    const gradeMask = smoothstep(0.04, 0.41, grade.add(grain.mul(0.27)));
     const gully = reliefMap.a.sub(0.5);
     const cleft = reliefMap.gb.sub(0.5);
-    const outcrop = exposure.mul(0.54).add(gully.mul(1.19)).add(0.68);
+    const outcrop = gradeMask.mul(0.54).add(gully.mul(1.19)).add(0.68);
     const ridge = basin ? mix(vec3(0.165, 0.048, 0.033), vec3(0.56, 0.23, 0.101), seam)
       : mix(vec3(0.046, 0.071, 0.097), vec3(0.32, 0.275, 0.224), mineral);
-    let bed = mix(land, ridge, exposure.mul(0.81)).mul(outcrop);
-    if (!basin) {
-      const snow = texture(field, vec2(cliff.x.add(cliff.y.mul(0.65)).mul(0.009), p.y.mul(0.0028)));
-      const frost = p.y.add(gully.mul(41)).add(wash.mul(35)).add(slab.b.sub(0.63).mul(46))
-        .add(snow.a.sub(0.5).mul(101)).sub(grade.mul(61)).sub(n.x.mul(17));
-      bed = mix(bed, vec3(0.83, 0.9, 1), smoothstep(45, 58, frost));
-    }
+    const bed = mix(land, ridge, gradeMask.mul(0.81)).mul(outcrop);
     land = mix(land, bed, outer);
-    detail = detail.add(vec3(cleft.x, gully, cleft.y).mul(outer.mul(exposure.mul(0.77).add(0.23))));
+    detail = detail.add(vec3(cleft.x, gully, cleft.y).mul(outer.mul(gradeMask.mul(0.77).add(0.23))));
   }
   const scarp = smoothstep(6, 24, p.y).mul(smoothstep(0.05, 0.35, n.y.oneMinus()));
   const fissure = slab.b.sub(0.63);
   const ribs = vec3(c.x, b.y.add(c.y).mul(0.61), b.x);
   detail = detail.add(ribs.mul(scarp.mul(basin ? 2.25 : 3.2)));
   land = land.mul(fissure.mul(basin ? 1.68 : 2.17).clamp(-0.59, 0.58).mul(scarp).add(1));
+  // The faces below a lip receive less sky. Talus tapers out at
+  // the foot of the same recess, well clear of the active water.
+  const weathered = smoothstep(4, 19, p.y).mul(shore.max(wet).oneMinus());
+  const hollow = exposure.negate().max(0);
+  const talus = smoothstep(0.12, 0.62, hollow.add(noise.mul(0.5)))
+    .mul(smoothstep(0.36, 0.77, n.y)).mul(weathered);
+  const rubble = basin ? vec3(0.51, 0.245, 0.125) : vec3(0.235, 0.226, 0.191);
+  land = mix(land, rubble.mul(chip.b.mul(1.76)), talus.mul(0.49));
+  land = land.mul(exposure.mul(weathered).mul(0.44).add(1));
+  // Project narrow channels down the rock face. They interrupt the
+  // broad mineral bands most where runoff has already cut a hollow.
+  const crossSlope = p.x.mul(0.78).add(p.z.mul(0.63))
+    .add(p.y.mul(basin ? 0.025 : 0.32)).add(wash.mul(9)).add(grain.mul(0.48));
+  const runnel = texture(field, vec2(crossSlope.mul(0.026).add(spur.mul(0.15)),
+    p.y.mul(0.005).add(noise.mul(0.25))));
+  const channel = smoothstep(0.012, 0.11, runnel.r.sub(0.5).add(grain.mul(0.12)).abs()).oneMinus();
+  const channels = channel.mul(0.63).add(runnel.a.mul(0.37));
+  const recess = channels.add(hollow.mul(0.59)).sub(exposure.max(0).mul(0.27)).clamp();
   if (basin) {
-    const layers = bedding.a.sub(0.5);
-    land = land.mul(layers.mul(scarp).mul(0.94).add(1));
-    detail = detail.add(vec3(0, bedding.b.sub(0.5).mul(scarp).mul(0.74), 0));
+    // Resistant beds leave a pale lip over a dark recess. Thin,
+    // uneven breaks let the same seam continue around a corner.
+    const band = texture(field, vec2(axis.x.mul(0.0019).add(noise.mul(0.05)),
+      fold.mul(0.014).add(grain.mul(0.009))));
+    const sandstone = smoothstep(0.37, 0.61, band.r.add(band.a.sub(0.5).mul(0.29)));
+    const edge = band.b.sub(0.5).mul(3).clamp(-1, 1);
+    const exposed = scarp.mul(recess.mul(-0.74).add(1));
+    const palette = mix(vec3(0.84, 0.75, 0.7), vec3(1.4, 1.59, 1.76), sandstone);
+    land = land.mul(mix(vec3(1), palette, exposed))
+      .mul(edge.mul(0.46).mul(exposed).add(1))
+      .mul(recess.mul(scarp).mul(-0.31).add(1));
+    detail = detail.add(vec3(0, edge.mul(exposed).mul(0.98), 0));
+  } else {
+    land = land.mul(recess.mul(scarp).mul(-0.28).add(1));
   }
+  if (!basin && beyond) {
+    // Old snow extends below the snowline in sheltered gullies.
+    const collect = p.y.add(recess.mul(54)).add(wash.mul(28))
+      .sub(n.y.oneMinus().mul(51)).sub(n.x.mul(11)).add(grain.mul(22));
+    const frost = smoothstep(56, 75, collect).mul(smoothstep(34, 62, p.y)).mul(smoothstep(5, 42, beyond));
+    const drift = vec3(0.84, 0.92, 1.0).mul(runnel.a.mul(0.52).add(0.8));
+    land = mix(land, drift, frost.mul(0.91));
+    detail = detail.mul(frost.mul(-0.57).add(1));
+  }
+  detail = detail.add(vec3(0.78, 0, 0.63).mul(runnel.g.sub(0.5)).mul(scarp).mul(2.8));
   const bedrock = rockSurface(valley);
   const { dirt, fineGrain } = debris(valley);
   const rocky = smoothstep(0.06, 0.36, n.y.oneMinus().add(noise.mul(0.44)).add(bedrock.tone.mul(0.39)));
