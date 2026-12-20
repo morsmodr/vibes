@@ -1,6 +1,7 @@
 import * as THREE from "three/webgpu";
 import { attribute, cameraPosition, cameraWorldMatrix, length, mix, positionLocal, smoothstep, texture, uv, varying, vec2, vec3, vec4 } from "three/tsl";
-import { clock, cloudOffset, field, storm } from "./atmosphere.ts";
+import { smokeDrift } from "./wind.ts";
+import { clock, field, storm } from "./atmosphere.ts";
 import { basin } from "./place.ts";
 
 // One draw for the village. Sample the plume more closely near the flue.
@@ -28,8 +29,8 @@ export function chimneySmoke(scene: THREE.Scene, homes: number) {
   const birth = clock.sub(t.mul(lifetime));
   // Moving cloud texture coordinates run opposite to world-space motion.
   // Hot air rises almost vertically before the breeze carries it away.
-  const breeze = cloudOffset(birth).sub(cloudOffset(clock)).mul(360);
-  const drift = breeze.mul(t.mul(.51).add(.08)).mul(storm.mul(.86).add(1));
+  const breeze = smokeDrift(birth, clock, storm);
+  const drift = breeze.mul(t.mul(.51).add(.08));
   const curl = birth.mul(2.45).add(phase).add(birth.mul(.76).add(phase).sin().mul(.55));
   const eddies = vec2(curl.sin().add(curl.mul(2.37).sin().mul(.35)), curl.mul(1.41).cos()).mul(t.mul(.28));
   const offset = drift.add(eddies);
