@@ -27,10 +27,15 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   scene.fog = new THREE.Fog(sky, SIZE * 0.9, SIZE * 2.6);
   scene.fog.color = sky; // Fog copies its colour; share it instead
 
-  const camera = new THREE.PerspectiveCamera(45, 1, 1, SIZE * 6);
+  const camera = new THREE.PerspectiveCamera(54, 1, 1, SIZE * 6);
   camera.position.set(SIZE * 0.55, SIZE * 0.62, SIZE * 0.95);
   const controls = new OrbitControls(camera, canvas);
   controls.target.set(0, MAX_HEIGHT * 0.2, 0);
+  scene.userData.frameValley = (x: number, z: number) => {
+    controls.target.set(x, 29, z);
+    camera.position.set(x + 10, 68, z + 156);
+    controls.update();
+  };
   controls.enableDamping = true;
   controls.maxPolarAngle = Math.PI * 0.45;
   controls.minDistance = SIZE * 0.15;

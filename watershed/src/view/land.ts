@@ -1,7 +1,7 @@
 // The ground: a mesh of the heightfield, its colours, and the texture the water shader reads.
 
 import * as THREE from "three/webgpu";
-import { MAX_HEIGHT, type Rect } from "../terrain.ts";
+import { valleyFocus, MAX_HEIGHT, type Rect } from "../terrain.ts";
 
 /** An n×n vertex grid in the XZ plane, centred, cell world units apart; vertex i = row * n + col. */
 export function gridGeometry(n: number, cell: number) {
@@ -64,6 +64,8 @@ function skirtMesh(n: number, cell: number, h: Float32Array) {
 
 /** Adds the ground to the scene. heights is shared, not copied: edit it, then call patch. */
 export function createLand(scene: THREE.Scene, n: number, cell: number, heights: Float32Array) {
+  const focus = valleyFocus(heights, n);
+  scene.userData.frameValley?.((focus.x - (n - 1) / 2) * cell, (focus.y - (n - 1) / 2) * cell);
   const geometry = gridGeometry(n, cell);
   const pos = geometry.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < n * n; i++) pos.setY(i, heights[i]);

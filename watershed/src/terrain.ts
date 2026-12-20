@@ -79,7 +79,86 @@ export function generateTerrain(n: number, seed: number): Float32Array {
     const t = Math.max(0, (h[i] - min) / (max - min)); // float32 rounding can dip below min
     h[i] = Math.pow(t, 1.4) * MAX_HEIGHT;
   }
+  erode(h, n, seed);
   return h;
+}
+
+// Short rain paths converge as they cut into earlier paths. Sediment picked
+// up on a slope settles where the slope eases, fanning out below the gullies.
+// Distances are in world units, including on the denser practice grid.
+function erode(h: Float32Array, n: number, seed: number) {
+  const rand = seededRandom(seed * 65537 + 17);
+  const scale = n / 256;
+  const bedrock = h.slice();
+  const radius = Math.max(1.6, 1.9 * scale);
+  const kernel: [number, number][] = [];
+  let weight = 0;
+  for (let y = -Math.floor(radius); y <= radius; y++) {
+    for (let x = -Math.floor(radius); x <= radius; x++) {
+      const w = Math.max(0, 1 - Math.hypot(x, y) / radius);
+      if (w) { kernel.push([y * n + x, w]); weight += w; }
+    }
+  }
+  const margin = Math.ceil(radius) + 1;
+  const inside = (x: number, y: number) => x >= margin && x < n - margin && y >= margin && y < n - margin;
+  for (let drop = 0; drop < 21000; drop++) {
+    let x = rand() * n, y = rand() * n;
+    let vx = 0, vy = 0, load = 0, water = 1;
+    for (let k = 0; k < 36 && inside(x, y); k++) {
+      const ix = Math.floor(x), iy = Math.floor(y), i = iy * n + ix;
+      const u = x - ix, v = y - iy;
+      const a = h[i], b = h[i + 1], c = h[i + n], d = h[i + n + 1];
+      const dx = ((a - b) * (1 - v) + (c - d) * v) * scale;
+      const dy = ((a - c) * (1 - u) + (b - d) * u) * scale;
+      vx = 0.24 * vx + dx;
+      vy = 0.24 * vy + dy;
+      const speed = Math.sqrt(vx * vx + vy * vy);
+      if (speed < 0.0001) break;
+      vx /= speed;
+      vy /= speed;
+      const slope = Math.max(0, vx * dx + vy * dy);
+      const capacity = Math.min(2.3, slope * 3.6) * water;
+      // Resistant strata leave benches along the sides of the cut.
+      const softness = 0.7 + 0.3 * Math.cos(bedrock[i] * 1.9);
+      const cut = capacity > load ? (capacity - load) * 0.29 * softness : (capacity - load) * 0.36;
+      const centre = Math.round(y) * n + Math.round(x);
+      let moved = 0;
+      for (let j = 0; j < kernel.length; j++) {
+        const index = centre + kernel[j][0];
+        const amount = Math.min(h[index] - bedrock[index] * 0.78, h[index] - bedrock[index] + 4, cut * kernel[j][1] * scale * scale / weight);
+        h[index] -= amount;
+        moved += amount;
+      }
+      load += moved / (scale * scale);
+      x += vx * scale;
+      y += vy * scale;
+      water *= 0.965;
+    }
+  }
+  // Repeated runoff deepens tributaries in proportion to contributing area.
+  // Trace in reverse priority-flood order so every inlet feeds its outlet.
+  const { order, next, level } = drainage(h, n);
+  const area = new Float32Array(n * n).fill(1 / (scale * scale));
+  const incision = new Float32Array(n * n);
+  for (let k = order.length - 1; k >= 0; k--) {
+    const i = order[k], to = next[i];
+    if (to < 0) continue;
+    area[to] += area[i];
+    if (level[i] - h[i] > 0.05) continue;
+    const slope = Math.max(0, (h[i] - h[to]) * scale);
+    const power = Math.min(2.6, h[i] * 0.16, Math.log1p(area[i] / 9) * (0.28 + Math.min(1, slope)));
+    if (power < 0.12) continue;
+    const r = Math.min(5, 1.6 + Math.sqrt(area[i]) * 0.14) * scale;
+    const x = i % n, y = Math.floor(i / n);
+    for (let v = Math.max(0, Math.ceil(y - r)); v <= Math.min(n - 1, y + r); v++) {
+      for (let u = Math.max(0, Math.ceil(x - r)); u <= Math.min(n - 1, x + r); u++) {
+        const t = Math.max(0, 1 - ((x - u) ** 2 + (y - v) ** 2) / (r * r));
+        const j = v * n + u;
+        incision[j] = Math.max(incision[j], power * t * t);
+      }
+    }
+  }
+  for (let i = 0; i < h.length; i++) h[i] = Math.max(0, h[i] - incision[i]);
 }
 
 /**
@@ -119,8 +198,11 @@ function drainage(h: Float32Array, n: number) {
     return top;
   };
   for (let i = (n - 1) * n; i < n * n; i++) { level[i] = h[i]; seen[i] = 1; push(i); }
+  const order = new Int32Array(n * n);
+  let k = 0;
   while (heap.length) {
     const c = pop();
+    order[k++] = c;
     const cx = c % n, cy = (c / n) | 0;
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -135,7 +217,26 @@ function drainage(h: Float32Array, n: number) {
       }
     }
   }
-  return { level, next };
+  return { level, next, order };
+}
+
+/** Find a major confluence or incised channel, favouring the playable middle reach. */
+export function valleyFocus(h: Float32Array, n: number) {
+  const { next, order } = drainage(h, n);
+  const area = new Uint32Array(n * n).fill(1);
+  const scale = n / 256;
+  const r = Math.round(6 * scale);
+  let best = 0, target = Math.floor(n / 2) * (n + 1);
+  for (let k = order.length - 1; k >= 0; k--) {
+    const i = order[k], x = (i % n) / scale, y = Math.floor(i / n) / scale;
+    if (next[i] >= 0) area[next[i]] += area[i];
+    if (x < 24 || x > 232 || y < 125 || y > 188) continue;
+    const shoulder = Math.min(h[i - r], h[i + r]) - h[i];
+    const weight = 1 + Math.max(0, Math.min(1.5, shoulder));
+    const score = area[i] * weight / (1 + ((x - 128) / 84) ** 2 + ((y - 159) / 24) ** 2);
+    if (score > best) { best = score; target = i; }
+  }
+  return { x: target % n, y: Math.floor(target / n) };
 }
 
 /**
