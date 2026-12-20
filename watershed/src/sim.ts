@@ -48,6 +48,19 @@ export class WaterSim {
     for (let c = 0; c < count; c++) this.stepOnce(dt);
   }
 
+  /** Net volume per simulation second entering a cell on the last step.
+   * Sides are left, right, above and below. Negative means outflow. */
+  inflow(x: number, y: number, side: 0 | 1 | 2 | 3): number {
+    const w = this.n + 2;
+    const p = (y + 1) * w + x + 1;
+    switch (side) {
+      case 0: return this.fluxR[p - 1] - this.fluxL[p];
+      case 1: return this.fluxL[p + 1] - this.fluxR[p];
+      case 2: return this.fluxB[p - w] - this.fluxT[p];
+      case 3: return this.fluxT[p + w] - this.fluxB[p];
+    }
+  }
+
   private stepOnce(dt: number): void {
     const { n, terrain: b, depth: d, surface: s, fluxL: fl, fluxR: fr, fluxT: ft, fluxB: fb } = this;
     const w = n + 2;
