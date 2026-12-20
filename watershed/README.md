@@ -20,8 +20,8 @@ npm run dev
 Open the printed URL.
 
 - **Tools:** Dig (1), Fill (2), Plant a field (3). Left drag or one finger uses the tool. Right drag or two fingers turn the view. Scroll or pinch zooms.
-- **Looking closer.** Tap a cottage or the symbol above it to zoom in during planning or play. Tap the same home to return, even after it floods. If you visit several homes, each return takes you back one view. A tap spends no earth. Drag to draw with Dig or Fill.
-- **Flood warnings.** Amber windows and ripples warn of rising water. Tap an amber house at the edge to turn toward the most threatened home on that side. The light fades if the water recedes. A rust-coloured wave marks a lost home.
+- **Looking closer.** During planning, tap a cottage or its symbol to zoom in. Tap it again to return. If you visit several homes, each return takes you back one view. A tap spends no earth. Drag to draw with Dig or Fill.
+- **Sandbags.** You have three for the year. While water moves, tap a home to raise its doorstep for the rest of the year. Each home can take one. Look for amber windows and ripples as water rises. Tapping an amber edge light places a bag and turns the camera toward that home. A ring of bags stays around the cottage. Deep water can still flood it.
 - **Follow the water.** Tap a roof during planning. Blue arrows show the strongest local flow into that home last season, or during the spell that flooded it. Before the first rain there is no flow history. For an overview, tap the home count during planning or at year-end.
 - **Protect a home.** Choose Fill for a bank or Dig for a drain. Follow the pink dashes with the smaller brush. When only one route works the close-up highlights that tool. The estimate assumes one steady pass. A slower drag can spend more earth. A flooded home stays lost for the year.
 - **Forecast.** Rain rises above the line and drying falls below it. Spring rain falls at 60% strength. Rain waters every field. In calm and drought a field stays alive only with water nearby, and a flooded field drowns. Harvest grows while fields are damp.

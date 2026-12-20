@@ -11,7 +11,7 @@ export function createEdgeLights(root: HTMLElement, camera: Camera, slop: number
   const edges = ["left", "right", "top", "bottom"].map(side => {
     const el = document.createElement("button");
     el.className = "edge-light edge-" + side;
-    el.setAttribute("aria-label", `Look at threatened home (${side})`);
+    el.setAttribute("aria-label", `Sandbag threatened home and look toward it (${side})`);
     el.innerHTML = icon("home");
     el.hidden = true;
     root.append(el);
@@ -88,8 +88,8 @@ export function createEdgeLights(root: HTMLElement, camera: Camera, slop: number
     update,
     get pressingRoof() { return press?.source === "roof"; },
     clear() {
-      // A tap on the roof may straddle a season boundary.
-      if (press?.source === "edge") cancel();
+      // A gesture must not change meaning across a season boundary.
+      cancel();
       for (const { el } of edges) el.hidden = true;
     },
   };

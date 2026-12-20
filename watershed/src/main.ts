@@ -125,6 +125,7 @@ function pick(): { x: number; y: number } | null {
 
 const root = document.querySelector<HTMLDivElement>("#hud")!;
 let landed = false;
+let hintedSandbags = false;
 let starting = false;
 const canEdit = () => landed && !starting && !homeMap.open && game?.mode === "planning";
 function cancelTool() {
@@ -352,6 +353,11 @@ const edgeLights = createEdgeLights(valley, camera, TAP_SLOP, {
       return;
     }
     cancelTool();
+    if (game?.mode === "playing") {
+      act({ type: "sandbag", home: id });
+      // Stay wide for the next rescue. An edge tap still reveals its target.
+      if (source === "roof") return;
+    }
     focus.aim(id, markers.roof(id), source);
   },
 });
@@ -441,6 +447,8 @@ renderer.setAnimationLoop(() => {
     root.inert = false;
   }
   if (game && landed) {
+    // Once the camera looks down, shaded ground replaces the sky behind the HUD.
+    root.classList.toggle("near", controls.getDistance() < 145 || controls.getPolarAngle() < 1.1);
     // Extrapolate between the worker's updates so the playhead glides.
     const elapsed = Math.min(0.15, (t0 - gameReceived) / 1000);
     const time = game.mode === "playing"
@@ -466,7 +474,15 @@ renderer.setAnimationLoop(() => {
   // Project with the final camera for this frame, including the orbit and zoom.
   guides.paint(edits);
   price.update(homeMap.open ? homeMap : guides, brush, edits, pointer.down);
-  if (game?.mode === "playing" && markers) edgeLights.update(game, markers);
+  if (game?.mode === "playing" && markers) {
+    const sites = markers;
+    edgeLights.update(game, sites);
+    if (!hintedSandbags && game.season === 0 && game.sandbags &&
+        game.homes.some(h => !h.sandbag && sites.warning(h.id) >= .14)) {
+      hintedSandbags = true;
+      hud.notice("Tap a home to sandbag it");
+    }
+  }
   timing.frameMs = performance.now() - t0;
   frames++;
   const now = performance.now();

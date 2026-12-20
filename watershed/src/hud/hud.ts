@@ -33,6 +33,7 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
       <div class="when">
         <button class="day" data-valley aria-haspopup="dialog" aria-label="Choose a valley, ${valleyName}">${valleyName} ${icon("down")}</button>
         <div class="season" id="season"></div>
+        <div class="supply">${icon("sandbags")}<span id="sandbags" role="status"></span></div>
         <button id="start">Start spring</button>
       </div>
       <div class="harvest">
@@ -49,8 +50,8 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
           ${TOOLS.map(([tool, label], k) => `<button class="tool" data-tool="${tool}" aria-pressed="false" aria-label="${label}" aria-keyshortcuts="${k + 1}" data-tip="${label} · ${hints[tool]}">${icon(tool)}</button>`).join("")}
         </div>
         <button class="earth" data-tip="Digging, filling and levelling fields use earth. This supply lasts all year.">Earth left <b id="left"></b></button>
-        <div class="notice" id="notice" role="status"></div>
       </div>
+      <div class="notice" id="notice" role="status"></div>
       <details id="losses" hidden><summary></summary><ol></ol></details>
       <div class="result" id="result">
         <div class="sum">
@@ -106,6 +107,7 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
   const losses = root.querySelector<HTMLDetailsElement>("#losses")!;
   const start = root.querySelector<HTMLButtonElement>("#start")!;
   const homes = $("homes");
+  const bags = $("sandbags");
   const locate = root.querySelector<HTMLButtonElement>(".homes")!;
   locate.onclick = () => { dismiss(); onHomes(); };
   const picker = createValleyPicker(root, day, hasProgress, onChoose);
@@ -279,6 +281,10 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
         }
         const saved = game.homes.filter(h => !h.loss).length;
         write(homes, `${saved} ${saved === 1 ? "home" : "homes"} safe`);
+        if (game.mode === "playing") {
+          write(bags, `${game.sandbags} ${game.sandbags === 1 ? "sandbag" : "sandbags"}`);
+          if (previous && game.sandbags < previous.sandbags) notice.classList.remove("show");
+        }
         const fraction = 1 - game.earth.used / game.earth.limit;
         write($("left"), fraction > 0 && fraction < .01 ? "<1%" : Math.floor(fraction * 100) + "%");
         $("yield").hidden = game.harvest < 1;

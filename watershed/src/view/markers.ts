@@ -4,7 +4,7 @@ import { attribute, mix, positionLocal, smoothstep, texture, uniform, uv, vec3 }
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { FARM_RADIUS, type Farm } from "../farms.ts";
 import { HOME } from "../tuning.ts";
-import { savedHome } from "../hud/icons.ts";
+import { sandbags, savedHome } from "../hud/icons.ts";
 import { gridGeometry, waterDepth } from "./land.ts";
 import { groundLight } from "./atmosphere.ts";
 import { basin } from "./place.ts";
@@ -52,6 +52,28 @@ function cottage() {
   box(2.97, 0.09, 0.14, 0, 1.75, 0, "#693325");
   box(0.31, 0.93, 0.33, -0.79, 1.58, -0.37, "#695448");
   box(0.41, 0.1, 0.42, -0.79, 2.03, -0.37, "#483731");
+  return mergeGeometries(parts);
+}
+
+// Two staggered courses in a single draw, sharing the cottage's wet shading.
+function bagRing() {
+  const sack = new THREE.SphereGeometry(1, 10, 6);
+  const p = sack.attributes.position;
+  const round = (v: number) => Math.sign(v) * Math.abs(v) ** .6;
+  for (let i = 0; i < p.count; i++) p.setXYZ(i, round(p.getX(i)) * .49, round(p.getY(i)) * .2, round(p.getZ(i)) * .34);
+  sack.computeVertexNormals();
+  sack.setAttribute("pane", new THREE.BufferAttribute(new Float32Array(p.count), 1));
+  const parts = [];
+  for (let i = 0; i < 32; i++) {
+    const upper = i >= 16;
+    const angle = (i + (upper ? .5 : 0)) * Math.PI / 8;
+    const part = sack.clone().translate(0, upper ? .44 : .13, upper ? 2.14 : 2.24).rotateY(angle);
+    const tint = new THREE.Color(upper ? "#ffe4aa" : "#d7b67d").multiplyScalar(.90 + .1 * Math.sin(i * 13));
+    const colors = new THREE.BufferAttribute(new Float32Array(p.count * 3), 3);
+    for (let j = 0; j < p.count; j++) colors.setXYZ(j, tint.r, tint.g, tint.b);
+    part.setAttribute("color", colors);
+    parts.push(part);
+  }
   return mergeGeometries(parts);
 }
 
@@ -116,7 +138,7 @@ function lamplight() {
   return map;
 }
 
-type Sign = "home" | "saved" | "crop" | "flood" | "lost" | "withered";
+type Sign = "home" | "bags" | "saved" | "crop" | "flood" | "lost" | "withered";
 const signs = new Map<Sign, THREE.CanvasTexture>();
 function symbol(kind: Sign) {
   const cached = signs.get(kind);
@@ -135,6 +157,12 @@ function symbol(kind: Sign) {
   c.fillStyle = "#fff7d9";
   if (kind === "home") c.fill(new Path2D("M13 31 L32 14 L51 31 H46 V46 H35 V34 H29 V46 H18 V31 Z"));
   if (kind === "crop") c.fill(new Path2D("M30 48 L30 36 Q14 37 14 20 Q30 20 32 31 Q32 15 51 14 Q51 34 35 35 L35 48 Z"));
+  if (kind === "bags") {
+    c.translate(9, 8);
+    c.scale(1.92, 1.92);
+    c.fillStyle = "#ffe4aa";
+    c.fill(new Path2D(sandbags));
+  }
   c.lineWidth = 4;
   c.lineCap = "round";
   if (saved) {
@@ -178,7 +206,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   ring.visible = false;
   scene.add(ring);
 
-  const shape = cottage();
+  const shape = cottage(), bags = bagRing();
   function addField(f: Farm) {
     const crop = uniform(FIELD.dry.clone());
     const wet = uniform(0);
@@ -239,10 +267,10 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     reflection.frustumCulled = false;
     reflection.visible = false;
 
-    function warn(active: boolean, depth: number, dt: number) {
+    function warn(active: boolean, depth: number, threshold: number, dt: number) {
       // Light the windows as the same nine cells used by the loss rule fill.
       // Smooth brief surges without pulsing. End the cue immediately on loss or pause.
-      const risk = Math.sqrt(THREE.MathUtils.smoothstep(depth / HOME.floodDepth, 0.25, 1));
+      const risk = Math.sqrt(THREE.MathUtils.smoothstep(depth / threshold, 0.25, 1));
       const rate = risk > light.value ? 18 : 5;
       light.value = active ? THREE.MathUtils.damp(light.value, risk, rate, dt) : 0;
       if (light.value < 0.01) light.value = 0;
@@ -260,19 +288,22 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
       pos.needsUpdate = spill.needsUpdate = true;
     }
     const house = new THREE.Mesh(shape, material);
+    const wall = new THREE.Mesh(bags, material);
+    wall.visible = false;
+    wall.receiveShadow = true;
     house.rotation.y = 0.87 * Math.sin(h.x + 0.3 * h.y);
     house.castShadow = house.receiveShadow = true;
     function seat() {
       group.position.set((h.x - half) * cell, heightAt(h.x, h.y), (h.y - half) * cell);
     }
     seat();
-    group.add(house, sign, reflection);
+    group.add(house, sign, reflection, wall);
     scene.add(group);
-    return { group, sign, highWater, damage, light, warn, seat };
+    return { group, sign, highWater, damage, light, warn, seat, wall, placed: 0 };
   }
 
   // Use the same 3×3 footprint as the rules. The UI contract only
-  // exposes the location and loss, not the Home simulation state.
+  // exposes the doorstep increase but leaves the wet timer in the worker.
   function standingWater(x: number, y: number) {
     if (!waterDepth) return 0;
     let sum = 0;
@@ -332,7 +363,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
 
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const target = new THREE.Color();
-  function locate(site: { group: THREE.Group; sign: THREE.Sprite }, kind: Sign, top: number) {
+  function locate(site: { group: THREE.Group; sign: THREE.Sprite }, kind: Sign, top: number, emphasis = 0) {
     const { sign, group } = site;
     const unit = 2 / (innerHeight * camera.projectionMatrix.elements[5]);
     const pixel = unit * camera.position.distanceTo(group.position);
@@ -341,8 +372,9 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     sign.material.opacity = opacity;
     const saved = kind === "saved";
     sign.renderOrder = saved ? 6 : 5;
-    sign.scale.setScalar(unit * (saved ? 34 : kind === "home" ? 15 : 18));
-    sign.position.y = top + pixel * (saved ? 22 : 15);
+    const size = saved ? 34 : kind === "bags" ? 22 + emphasis * 12 : kind === "home" ? 15 : 18;
+    sign.scale.setScalar(unit * size);
+    sign.position.y = top + pixel * Math.max(15, size / 2 + 5);
     sign.material.map = symbol(kind);
   }
   return {
@@ -356,9 +388,17 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         // determines what disappears below the surface.
         site.highWater.value = Math.max(depth, site.highWater.value - dt * 0.075);
         site.damage.value += ((h.loss ? 1 : 0) - site.damage.value) * ease;
-        site.warn(mode === "playing" && !h.loss, depth, dt);
+        site.warn(mode === "playing" && !h.loss, depth, HOME.floodDepth + (h.sandbag ?? 0), dt);
+        // Show a placement only after the worker accepts it. Keep the bags
+        // on the ground even when a later flood overtops the doorstep.
+        if (h.sandbag && !site.wall.visible) {
+          site.wall.visible = true;
+          site.placed = still.matches ? 0 : 1;
+        }
+        site.placed = Math.max(0, site.placed - dt / .85);
         const saved = mode === "over" && rescued?.has(h.id);
-        locate(site, h.loss ? "lost" : saved ? "saved" : "home", Math.max(ROOF + 0.34, depth));
+        const kind = h.loss ? "lost" : saved ? "saved" : h.sandbag && mode !== "over" ? "bags" : "home";
+        locate(site, kind, Math.max(ROOF + 0.34, depth), site.placed);
       }
       farms.forEach((f, i) => {
         const site = fields[i] ??= addField(f);

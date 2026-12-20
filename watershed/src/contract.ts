@@ -14,10 +14,11 @@ export interface Loss {
   reason: string; // one sentence, for example "The riverside field drowned in the first spring rain."
 }
 
-/** What the player can do. Earthworks and planting are allowed only while planning. */
+/** Shape and plant in planning. Sandbag a home while the season plays. */
 export type Action =
   | { type: "dig" | "fill"; x: number; y: number; radius: number; amount: number }
   | { type: "plant"; x: number; y: number }
+  | { type: "sandbag"; home: number }
   | { type: "start" }; // play the season being planned
 
 /** The year as the interface reads it. The rules grow GameState into this. */
@@ -26,7 +27,8 @@ export interface YearState extends GameState {
   mode: "planning" | "playing" | "over";
   season: 0 | 1 | 2; // the season being planned or played
   earth: { limit: number; used: number }; // world volume the player may move this year (issue 12)
-  homes: { id: number; x: number; y: number; loss: { atSec: number; reason: string } | null }[]; // issue 13
+  sandbags: number; // left for the whole year
+  homes: { id: number; x: number; y: number; sandbag?: number; loss: { atSec: number; reason: string } | null }[]; // issue 13
   losses: Loss[]; // in the order they happened
   result: Result | null; // set once mode is "over"
 }
