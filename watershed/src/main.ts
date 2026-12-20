@@ -7,6 +7,7 @@ import { STEPS_PER_SECOND } from "./game.ts";
 import { STEPS_PER_RUN_SECOND, type YearRecord } from "./year.ts";
 import * as THREE from "three/webgpu";
 import { ivec2, textureLoad } from "three/tsl";
+import { wetTiles } from "./view/wetTiles.ts";
 import { holdBrushResolution } from "./view/resolution.ts";
 import { simulation } from "./view/startup.ts";
 import type { Stats, ToWorker } from "./sim.worker.ts";
@@ -260,7 +261,7 @@ function showGame(g: YearState) {
   if (game?.mode !== g.mode) {
     if (g.mode === "playing" && terrain) {
       timing.target = performance.timeOrigin + performance.now();
-      timing.lagMs = timing.computeLag = 0;
+      timing.lagMs = timing.drawAgeMs = timing.computeLag = 0;
       groundHistory[g.season + 1] = terrain.slice();
     }
     cancelTool();
@@ -294,6 +295,7 @@ function workerSim() {
   let lastYield = 0;
   const current = currentTexture(width);
   const river = reachFrame();
+  let updateWater: ReturnType<typeof wetTiles>;
   function grid(source: Float32Array) {
     return new THREE.DataTexture(source, width, width, THREE.RedFormat, THREE.FloatType);
   }
@@ -311,7 +313,9 @@ function workerSim() {
       land = createLand(scene, n, CELL, terrain, mesh, outer, original);
       original = undefined;
       land.prepareGround();
-      scene.add(createWater(width, CELL, bed, (x, y) => textureLoad(depth, ivec2(x, y)).r, current.map, 0));
+      const water = createWater(width, CELL, bed, (x, y) => textureLoad(depth, ivec2(x, y)).r, current.map, 0);
+      updateWater = wetTiles(water.geometry, width);
+      scene.add(water);
       markers = createMarkers(scene, camera, n, CELL, heightAt, (x, y) => textureLoad(tex, ivec2(x, y)).r);
       phases = msg.phases;
       hud.setYear(phases);
@@ -343,6 +347,7 @@ function workerSim() {
           lastYield = now;
         }
         const frame = reachFrame(msg.buffer);
+        updateWater(frame.tiles);
         river.river.set(frame.river);
         river.bed.set(frame.bed);
         depth.needsUpdate = bed.needsUpdate = true;
@@ -460,7 +465,7 @@ window.addEventListener("pagehide", e => {
 window.addEventListener("pageshow", e => { if (e.persisted) compareValley(); });
 
 let frames = 0, fps = 0, fpsStart = performance.now(), last = performance.now();
-const timing = { frameMs: 0, target: 0, lagMs: 0, computeLag: 0, step: 0, samples: 0 }; // exposed for headless measurement
+const timing = { frameMs: 0, target: 0, lagMs: 0, drawAgeMs: 0, computeLag: 0, step: 0, samples: 0 }; // exposed for headless measurement
 (window as unknown as { watershed: object }).watershed = {
   timing,
   get stats() { return stats; },
@@ -479,7 +484,10 @@ const timing = { frameMs: 0, target: 0, lagMs: 0, computeLag: 0, step: 0, sample
 };
 
 renderer.setAnimationLoop(() => {
-  if (game?.mode === "playing" && timing.step) timing.lagMs = performance.timeOrigin + performance.now() - timing.target;
+  // Keep the age of the snapshot rendered this frame. A worker message
+  // between frames can overwrite the delivery time before a probe sees it.
+  if (game?.mode === "playing" && timing.step)
+    timing.drawAgeMs = timing.lagMs = performance.timeOrigin + performance.now() - timing.target;
   const t0 = performance.now();
   const dt = Math.min(0.1, (t0 - last) / 1000);
   last = t0;

@@ -29,18 +29,21 @@ try {
         const w = window.watershed,
           now = performance.now(),
           canvas = document.getElementById("view");
-        if (w?.game && prev)
+        if (prev)
           frames.push([
             now,
             now - prev,
-            w.timing.lagMs,
-            w.timing.computeLag,
-            canvas.width,
-            w.timing.step,
-            w.game.mode,
-            w.stats?.msPerStep,
+            w?.timing.lagMs,
+            w?.timing.computeLag,
+            canvas?.width,
+            w?.timing.step,
+            w?.game?.mode,
+            w?.stats?.msPerStep,
+            w?.timing.frameMs,
+            w?.stats?.packMs,
+            w?.game?.mode === "playing" ? w.timing.drawAgeMs : undefined,
           ]);
-        if (w?.game) prev = now;
+        prev = now;
         requestAnimationFrame(measure);
       }
       requestAnimationFrame(measure);
@@ -59,7 +62,14 @@ try {
     if (daily) await page.evaluate(key => localStorage.setItem(key, "legacy"), dayKey);
     assert.equal(mode, backend === "gl" ? "webgl2" : "webgpu");
     async function report(phase) {
-      const a = await page.evaluate(() => framesLog.splice(0));
+      // The title animates on the compositor while the scene is built.
+      // Its main-thread callback cadence is a startup diagnostic only.
+      const a = await page.evaluate((startup) => {
+        if (!startup) return framesLog.splice(0);
+        const cutoff = performance.getEntriesByName("watershed-input")[0].startTime;
+        const end = framesLog.findIndex(([time]) => time >= cutoff);
+        return framesLog.splice(0, end === -1 ? framesLog.length : end);
+      }, phase === "startup");
       if (!a.length) return;
       const summarize = (i) => {
         const l = a
@@ -88,6 +98,12 @@ try {
           frames: a.length,
           fps: +((1000 * a.length) / ms).toFixed(2),
           frame: summarize(1),
+          renderCPU: summarize(8),
+          packMs: state[1] ? summarize(9) : null,
+          worst: a.slice().sort((a, b) => b[1] - a[1]).slice(0, 3).map((row) => ({
+            ms: +row[1].toFixed(1), width: row[4], step: row[5], mode: row[6],
+          })),
+          drawAge: state[1] ? summarize(10) : null,
           water: state[1] ? summarize(2) : null,
           compute: state[1] ? summarize(3) : null,
           stepMs: state[1] ? summarize(7) : null,
@@ -97,6 +113,7 @@ try {
         }),
       );
     }
+    await report("startup");
     await report("arrival");
     const gauge = page.locator(".earth");
     assert.equal(await gauge.getAttribute("aria-label"), "Earth left 100%");
@@ -117,14 +134,18 @@ try {
     assert.notEqual(await gauge.getAttribute("aria-label"), "Earth left 100%");
     for (let s = 0; s < +seasons; s++) {
       const name = ["spring", "summer", "autumn"][s];
+      // Include any delayed frame at the handoff, even if it happens
+      // before the automated click returns to the harness.
+      await page.evaluate(() => {
+        document.querySelector("#start").addEventListener("pointerdown", () => {
+          framesLog.length = 0;
+        }, { once: true });
+      });
       await page
         .getByRole("button", { name: new RegExp("Start " + name, "i") })
         .first()
         .click({ timeout: 5000 });
       await page.waitForFunction(() => watershed.game.mode === "playing");
-      await page.evaluate(() => {
-        framesLog.length = 0;
-      });
       await page.waitForFunction(() => watershed.game.mode !== "playing", null, { timeout: 50000 });
       await report(name);
       assert.equal(await page.evaluate(() => watershed.record.physics), "weathered-reach-1");

@@ -3,10 +3,11 @@ import * as THREE from "three/webgpu";
 import { seededRandom } from "../random.ts";
 import { createLand as original, waterDepth } from "./land.ts";
 import { block, rockMaterial, grassMaterial, grassTuft } from "./outcrop.ts";
-import { basin, key } from "./place.ts";
+import { basin, key, study } from "./place.ts";
 import { scatter } from "./stone.ts";
 import { bakeHabitat } from "./topsoil.ts";
 import { detailed, occlusion, mode } from "./studyMode.ts";
+type Habitat = ReturnType<typeof bakeHabitat> extends Generator<unknown, infer T> ? T : never;
 export { floatTexture, type Land } from "./land.ts";
 
 // The dry preview uses the original grid. Only place solids once the
@@ -16,11 +17,31 @@ export function createLand(...args: Parameters<typeof original>) {
   if (!detailed && !occlusion) return land;
   const [scene, n, cell, heights] = args;
   let patches: ReturnType<typeof scatter>[] = [];
-  let site: ReturnType<typeof bakeHabitat> | undefined;
+  let site: Habitat | undefined;
+  // Keep firstWater set until the entire scene is ready. The compositor
+  // can advance the descent between slices without showing half a stand.
   scene.userData.onRelief = () => {
+    const work = prepare();
+    function resume() {
+      const until = performance.now() + 5;
+      while (!work.next().done) {
+        if (study || performance.now() < until) continue;
+        const tasks = (globalThis as { scheduler?: { yield?(): Promise<void> } }).scheduler;
+        if (tasks?.yield) void tasks.yield().then(resume);
+        else setTimeout(resume, 0);
+        return;
+      }
+      delete scene.userData.firstWater;
+    }
+    scene.userData.firstWater = () => {};
+    resume();
+  };
+  function* prepare() {
     if (!waterDepth) return;
     const start = performance.now();
+    yield;
     scene.userData.clearSites?.();
+    yield;
     const grid = scene.children.find(
       (m) => m instanceof THREE.Mesh && m.geometry.hasAttribute("shoulder"),
     ) as THREE.Mesh;
@@ -43,8 +64,9 @@ export function createLand(...args: Parameters<typeof original>) {
       talus.instanceMatrix.needsUpdate = true;
     }
     const stones: THREE.InstancedMesh[] = [];
-    if (occlusion) site = bakeHabitat(heights, waterDepth, trees, stones);
-    if (detailed) patches = populate(scene, n, cell, heights, waterDepth, grid.geometry, site, land.sampleHeight);
+    yield;
+    if (occlusion) site = yield* bakeHabitat(heights, waterDepth, trees, stones);
+    if (detailed) patches = yield* populate(scene, n, cell, heights, waterDepth, grid.geometry, site, land.sampleHeight);
     stones.push(...patches.filter((b) => b.mesh.castShadow).map((b) => b.mesh));
     site?.contacts();
     const clear = scene.userData.clearSites;
@@ -67,7 +89,7 @@ export function createLand(...args: Parameters<typeof original>) {
     };
     scene.userData.detailMS = performance.now() - start;
     scene.userData.invalidateShadows();
-  };
+  }
   return {
     ...land,
     patch(rect: Parameters<typeof land.patch>[0]) {
@@ -79,14 +101,14 @@ export function createLand(...args: Parameters<typeof original>) {
   };
 }
 
-function populate(
+function* populate(
   scene: THREE.Scene,
   n: number,
   cell: number,
   h: Float32Array,
   depth: Float32Array,
   g: THREE.BufferGeometry,
-  site?: ReturnType<typeof bakeHabitat>,
+  site?: Habitat,
   sampleHeight?: (x: number, y: number) => number | undefined,
 ) {
   const compact = mode === "balanced";
@@ -188,7 +210,8 @@ function populate(
   }
   // Intersect the dipping beds with the hillside, then move along the
   // fall line to seat the lip at the true crossing, independent of grid pitch.
-  for (let z = 12; z < n - 12; z++)
+  for (let z = 12; z < n - 12; z++) {
+    if (z % 4 === 0) yield;
     for (let x = 12; x < n - 12; x++) {
       const i = z * n + x,
         y = h[i];
@@ -272,13 +295,18 @@ function populate(
         );
       }
     }
-  return batches
-    .filter((b) => b.ids.length)
-    .map(({ mesh, ids }) => {
-      scene.add(mesh);
-      if (compact && mesh === blades.mesh) return grassPatches(scene, mesh, ids, n);
-      const result = scatter(mesh, ids, n);
+  }
+  const placed: ReturnType<typeof scatter>[] = [];
+  for (const { mesh, ids } of batches) {
+    if (!ids.length) continue;
+    yield;
+    scene.add(mesh);
+    if (compact && mesh === blades.mesh) {
+      placed.push(yield* grassPatches(scene, mesh, ids, n));
+    } else {
+      placed.push(scatter(mesh, ids, n));
       if (mesh === blades.mesh) mesh.castShadow = false;
-      return result;
-    });
+    }
+  }
+  return placed;
 }

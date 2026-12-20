@@ -1,5 +1,6 @@
 // Play the untouched valley off both the render thread and the live simulation.
-import { loadKernel } from "./reach/kernel.ts";
+import { withSurveyKernel } from "./sim.ts";
+import { loadKernels } from "./reach/kernel.ts";
 import { couple } from "./reach/year.ts";
 import { act, advanceYear, createYear, type leftAlone } from "./year.ts";
 import { RULE_STEPS } from "./tuning.ts";
@@ -22,8 +23,9 @@ self.onmessage = async ({ data }: MessageEvent<{ seed: number; bed: Float32Array
   const { seed, bed } = data;
   // Play leftAlone's three starts once, sampling at rule ticks while the
   // incoming pipes are still available. The final depths can't tell us this.
-  const year = createYear(seed);
-  couple(year, bed, await loadKernel());
+  const kernels = await loadKernels();
+  const year = withSurveyKernel(kernels?.survey, () => createYear(seed));
+  couple(year, bed, kernels?.live);
   const { game } = year;
   const runoff = recordRunoff();
   let nextYield = performance.now() + 40;

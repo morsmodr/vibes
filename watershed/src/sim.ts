@@ -17,6 +17,17 @@ export interface Spring {
   rate: number; // depth units per sim second
 }
 
+// Only the initial open-boundary survey inside createYear uses this
+// one-shot accelerator. Restore the caller's scope even on failed setup.
+type Kernel = import("./reach/kernel.ts").Kernel;
+let survey: Kernel | undefined;
+export function withSurveyKernel<T>(kernel: Kernel | undefined, build: () => T): T {
+  const previous = survey;
+  survey = kernel;
+  try { return build(); }
+  finally { survey = previous; }
+}
+
 export class WaterSim {
   readonly n: number;
   readonly cellArea: number; // in world units², (256/n)²
@@ -41,9 +52,11 @@ export class WaterSim {
     this.sealed = domain?.sealed ?? false;
     this.n = n;
     this.cellArea = ((domain?.span ?? 256) / n) ** 2;
-    if (domain?.kernel) {
-      const k = domain.kernel;
-      if (!this.sealed || this.cellArea !== 1 || n*n !== k.depth.length) throw new Error("Incompatible reach grid");
+    const open = !domain && this.cellArea === 1 && survey?.depth.length === n * n ? survey : undefined;
+    const k = domain?.kernel ?? open;
+    if (k) {
+      if (open) survey = undefined;
+      if (this.sealed !== k.sealed || this.cellArea !== 1 || n*n !== k.depth.length) throw new Error("Incompatible reach grid");
       this.kernel = k;
       this.terrain = k.terrain;
       this.depth = k.depth;

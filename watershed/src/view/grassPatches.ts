@@ -1,23 +1,25 @@
 import * as THREE from "three/webgpu";
+import { study } from "./place.ts";
 import type { Rect } from "../terrain.ts";
 
 // Immutable source clumps, grouped by 8 x 8 world patches. Only blades
 // are culled here. Rock and tree casters stay in the cached sun view.
-export function grassPatches(scene: THREE.Scene, mesh: THREE.InstancedMesh, ids: number[], n: number) {
+export function* grassPatches(scene: THREE.Scene, mesh: THREE.InstancedMesh, ids: number[], n: number) {
   const size = 8,
     columns = n / size;
-  const groups = new Map<number, { bounds: THREE.Box3; ids: number[] }>();
+  const groups = new Map<number, { bounds: THREE.Box3; largest: number; ids: number[] }>();
   const src = mesh.instanceMatrix.array.slice(0, ids.length * 16);
   const colors = mesh.instanceColor!.array.slice(0, ids.length * 3);
   const radius = new Float32Array(ids.length);
   const point = new THREE.Vector3();
   for (let j = 0; j < ids.length; j++) {
+    if (j % 4096 === 0) yield;
     const x = ids[j] % n,
       z = Math.floor(ids[j] / n);
     const k = Math.floor(x / size) + columns * Math.floor(z / size);
     let group = groups.get(k);
     if (!group) {
-      group = { bounds: new THREE.Box3(), ids: [] };
+      group = { bounds: new THREE.Box3(), largest: 0, ids: [] };
       groups.set(k, group);
     }
     group.bounds.expandByPoint(point.fromArray(src, j * 16 + 12));
@@ -25,6 +27,7 @@ export function grassPatches(scene: THREE.Scene, mesh: THREE.InstancedMesh, ids:
     // Subpixel error of a blade cluster. Stagger the fade within the
     // patch, retaining the largest tufts longest.
     radius[j] = Math.abs(src[j * 16 + 5]) * (0.16 + 0.59 * ((j * 0.618033989) % 1));
+    group.largest = Math.max(group.largest, radius[j]);
   }
   for (const g of groups.values()) g.bounds.expandByScalar(0.85);
   const frustum = new THREE.Frustum(),
@@ -38,8 +41,13 @@ export function grassPatches(scene: THREE.Scene, mesh: THREE.InstancedMesh, ids:
   mesh.castShadow = false;
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+  // DynamicDrawUsage forces full uploads even on stationary views. The
+  // playable camera marks only the changed prefix below. The geometry
+  // study re-seats these instances separately and identifies them by usage.
+  if (study) {
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+  }
   const before = scene.onBeforeRender;
   scene.onBeforeRender = function (...args) {
     const [renderer, , camera] = args;
@@ -55,7 +63,12 @@ export function grassPatches(scene: THREE.Scene, mesh: THREE.InstancedMesh, ids:
     const scale = height * camera.projectionMatrix.elements[5] * 0.5;
     let count = 0;
     for (const group of groups.values()) {
-      if (!frustum.intersectsBox(group.bounds)) continue;
+      // Bound the existing per-blade test at the nearest corner. Removing
+      // blades never increases the bound. No change to coverage or fade.
+      const { min, max } = group.bounds;
+      const near = -(m[2] * (m[2] > 0 ? max.x : min.x) + m[6] * (m[6] > 0 ? max.y : min.y)
+        + m[10] * (m[10] > 0 ? max.z : min.z) + m[14]);
+      if (group.largest * scale / Math.max(.1, near) <= .72 || !frustum.intersectsBox(group.bounds)) continue;
       for (const j of group.ids) {
         const at = j * 16;
         const depth = -(m[2] * src[at + 12] + m[6] * src[at + 13] + m[10] * src[at + 14] + m[14]);

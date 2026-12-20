@@ -1,4 +1,4 @@
-// Sealed, unit-area version of WaterSim.stepOnce. Keep JS expression
+// Unit-area version of WaterSim.stepOnce for the survey and live river. Keep JS expression
 // order, f64 arithmetic and f32 stores, including at wet/dry transitions.
 // Each instance owns its state. No allocator, memory growth or frame copies.
 #![no_std]
@@ -62,6 +62,17 @@ fn flow(pipe: v128, level: v128, adjacent: v128, k: v128) -> v128 {
 
 #[no_mangle]
 pub fn step(dt: f64, gain: f64) -> f64 {
+    advance::<N, W, true>(dt, gain)
+}
+
+// The original open valley determines the homes and dry mask. Give it
+// its own instance and stride so the sealed receiver never sees its flux.
+#[no_mangle]
+pub fn survey_step(dt: f64, gain: f64) -> f64 {
+    advance::<256, 258, false>(dt, gain)
+}
+
+fn advance<const N: usize, const W: usize, const SEALED: bool>(dt: f64, gain: f64) -> f64 {
     let State {
         bed,
         depth,
@@ -75,6 +86,14 @@ pub fn step(dt: f64, gain: f64) -> f64 {
         for x in 0..N {
             let i = y * N + x;
             s[(y + 1) * W + 1 + x] = bed[i] + depth[i];
+        }
+    }
+    if !SEALED {
+        for i in 0..N {
+            s[(i + 1) * W] = bed[i * N];
+            s[(i + 2) * W - 1] = bed[i * N + N - 1];
+            s[1 + i] = bed[i];
+            s[(N + 1) * W + 1 + i] = bed[(N - 1) * N + i];
         }
     }
     let k = f64x2_splat(dt * 9.81);
@@ -135,4 +154,91 @@ pub fn step(dt: f64, gain: f64) -> f64 {
         }
     }
     deficit
+}
+
+// Match reach/frame.ts, channel.ts and current.ts in one pass. These
+// arrays are display-only. No optical adjustment can enter the solve.
+const COLS: usize = N / 8;
+#[repr(C)]
+struct Frame {
+    river: [f32; M],
+    bed: [f32; M],
+    current: [u8; 2 * M],
+    tiles: [u8; COLS * COLS],
+}
+static mut FRAME: Frame = Frame {
+    river: [0.; M],
+    bed: [0.; M],
+    current: [0; 2 * M],
+    tiles: [0; COLS * COLS],
+};
+
+#[no_mangle]
+pub fn pack() -> usize {
+    let g = unsafe { &*core::ptr::addr_of!(GRID) };
+    let f = unsafe { &mut *core::ptr::addr_of_mut!(FRAME) };
+    f.river.copy_from_slice(&g.depth);
+    f.bed.copy_from_slice(&g.bed);
+    f.tiles.fill(0);
+    f.current.fill(128);
+    for y in 0..N {
+        for x in 0..N {
+            let i = y * N + x;
+            let d = g.depth[i] as f64;
+            if d <= 0.012 {
+                continue;
+            }
+            let p = (y + 1) * W + 1 + x;
+            let left = g.r[p - 1] as f64 - g.l[p] as f64;
+            let right = g.l[p + 1] as f64 - g.r[p] as f64;
+            let top = g.b[p - W] as f64 - g.t[p] as f64;
+            let bottom = g.t[p + W] as f64 - g.b[p] as f64;
+            if d <= 0.18 && x > 0 && y > 0 && x + 1 < N && y + 1 < N {
+                let mut incoming = 0.0_f64;
+                let mut outgoing = 0.0_f64;
+                for (j, q) in [(i - 1, left), (i + 1, right), (i - N, top), (i + N, bottom)] {
+                    if g.depth[j] as f64 > 0.012 {
+                        incoming = incoming.max(q);
+                        outgoing = outgoing.max(-q);
+                    }
+                }
+                let flow = incoming.min(outgoing);
+                if flow > 0.15 {
+                    let film = d.max(0.064 + 0.116 * (1.0_f64).min((flow - 0.15) / 0.28));
+                    f.river[i] = film as f32;
+                    f.bed[i] = (g.bed[i] as f64 + (d - film)) as f32;
+                }
+            }
+            if d > 0.06 {
+                let u = left - right;
+                let v = top - bottom;
+                let speed = f64x2_extract_lane::<0>(f64x2_sqrt(f64x2_splat(u * u + v * v)));
+                let gain = 127. / (2. * d.max(0.14) * 2.7 + speed);
+                f.current[i * 2] = byte(128. + u * gain);
+                f.current[i * 2 + 1] = byte(128. + v * gain);
+            }
+            if f.river[i] as f64 > 0.06 {
+                // The tile to the left or above also owns this boundary.
+                let k = (y / 8) * COLS + x / 8;
+                f.tiles[k] = 1;
+                let edge = x > 0 && x % 8 == 0;
+                if edge {
+                    f.tiles[k - 1] = 1;
+                }
+                if y > 0 && y % 8 == 0 {
+                    f.tiles[k - COLS] = 1;
+                    if edge {
+                        f.tiles[k - COLS - 1] = 1;
+                    }
+                }
+            }
+        }
+    }
+    core::ptr::addr_of!(FRAME) as usize
+}
+
+// Math.round for nonnegative values, without a second rounding at 0.5.
+fn byte(v: f64) -> u8 {
+    let i = v as u8;
+    i + ((v - i as f64) >= 0.5) as u8
 }

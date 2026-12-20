@@ -56,7 +56,7 @@ export const habitat = new THREE.DataTexture(field, size, size);
 habitat.minFilter = habitat.magFilter = THREE.LinearFilter;
 habitat.needsUpdate = true;
 
-export function bakeHabitat(
+export function* bakeHabitat(
   h: Float32Array,
   depth: Float32Array,
   trees: THREE.InstancedMesh,
@@ -98,7 +98,12 @@ export function bakeHabitat(
     for (let z = Math.max(12, rect.y0 - 12); z < bottom; z++) horizonRow(z, left, right);
     habitat.needsUpdate = true;
   }
-  horizon({ x0: 0, y0: 0, w: size, h: size });
+  for (let z = 12; z < 244; z++) {
+    if (z % 8 === 0) yield;
+    horizonRow(z, 12, 244);
+  }
+  habitat.needsUpdate = true;
+  yield;
   // Initial moisture drives placement only. Keep it independent of
   // changing topography and transient water during a flood.
   const moisture = new Uint8Array(h.length);
@@ -139,6 +144,8 @@ export function bakeHabitat(
     }
     habitat.needsUpdate = true;
   }
+  yield;
   contacts();
+  yield;
   return { contacts, horizon, field, moisture };
 }

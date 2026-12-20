@@ -11,9 +11,23 @@ function hash(ix: number, iy: number, seed: number): number {
   return (h ^ (h >>> 16)) >>> 0;
 }
 
+// Adjacent survey samples reuse the same lattice corners across the entire
+// 1024² relief. Cache the exact direction by its full hash, including the
+// zero hash, whose angle is zero. A collision only costs another sin/cos.
+const directions = 4096;
+const tags = new Uint32Array(directions);
+const cosine = new Float64Array(directions).fill(1);
+const sine = new Float64Array(directions);
+
 function grad(ix: number, iy: number, seed: number, fx: number, fy: number): number {
-  const a = (hash(ix, iy, seed) / 4294967296) * Math.PI * 2;
-  return Math.cos(a) * fx + Math.sin(a) * fy;
+  const h = hash(ix, iy, seed), i = h & (directions - 1);
+  if (tags[i] !== h) {
+    tags[i] = h;
+    const a = (h / 4294967296) * Math.PI * 2;
+    cosine[i] = Math.cos(a);
+    sine[i] = Math.sin(a);
+  }
+  return cosine[i] * fx + sine[i] * fy;
 }
 
 const fade = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);

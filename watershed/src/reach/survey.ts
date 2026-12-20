@@ -57,8 +57,32 @@ export function survey(
       for (let c = 0; c < size; c++) data[to[i] * size + c] = attr.array[i * size + c];
     return data;
   }
-  const indices = rock.index!.array as Uint32Array;
-  for (let i = 0; i < indices.length; i++) indices[i] = to[indices[i]];
+  // Subdivision appends child faces far from their siblings. Visit nearby
+  // cells together so the GPU can reuse their transformed vertices. Keep
+  // vertex IDs and the order within each picking cell exactly as before.
+  const faces = rock.index!.array;
+  const bins = new Uint32Array(n * n), keys = new Uint16Array(faces.length / 3);
+  for (let i = 0; i < faces.length; i += 3) {
+    const a = faces[i], b = faces[i+1], c = faces[i+2];
+    const x = Math.floor((p.getX(a) + p.getX(b) + p.getX(c)) / 3 + 127.5);
+    const z = Math.floor((p.getZ(a) + p.getZ(b) + p.getZ(c)) / 3 + 127.5);
+    const key = (z >> 2) * (4 * n) + (x >> 2) * 16 + (z & 3) * 4 + (x & 3);
+    keys[i / 3] = key;
+    bins[key] += 3;
+  }
+  for (let key = 0, start = 0; key < bins.length; key++) {
+    const length = bins[key];
+    bins[key] = start;
+    start += length;
+  }
+  const indices = new Uint32Array(faces.length);
+  for (let i = 0; i < faces.length; i += 3) {
+    const key = keys[i / 3], j = bins[key];
+    indices[j] = to[faces[i]];
+    indices[j+1] = to[faces[i+1]];
+    indices[j+2] = to[faces[i+2]];
+    bins[key] += 3;
+  }
   return {
     rows,
     indices,

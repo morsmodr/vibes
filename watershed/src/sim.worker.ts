@@ -2,7 +2,8 @@
 // buffer in flight, so a slow renderer never queues frames), sends back only the terrain cells
 // an edit changed, and reports timing.
 //
-import { loadKernel } from "./reach/kernel.ts";
+import { withSurveyKernel } from "./sim.ts";
+import { loadKernels } from "./reach/kernel.ts";
 import { couple, type PlayableWater } from "./reach/year.ts";
 import type { Survey } from "./reach/survey.ts";
 import { reachFrame, packReach } from "./reach/frame.ts";
@@ -22,6 +23,7 @@ export type ToWorker =
   | { type: "action"; action: Action };
 
 export interface Stats {
+  packMs: number; // snapshot preparation, separate from the solver
   msPerStep: number; // mean over the last window
   msPerStepP95: number; // 95th percentile of per-tick averages
   stepsPerSecond: number; // achieved, not target
@@ -71,6 +73,8 @@ function sendPatch(w: YearRun, rect: Rect) {
 }
 
 // A boundary may arrive while the renderer still owns the buffer.
+let pack: ((target: Uint8Array) => void) | undefined;
+let snapshots = 0, packingMs = 0;
 let dirty = false, lastFrame = 0;
 function flush() {
   if (!dirty || !world || !spare) return;
@@ -82,7 +86,10 @@ function flush() {
   if (world.game.mode === "playing" && now - deadline > 1000 / 30 && now - lastFrame < 1000 / 60) return;
   lastFrame = now;
   spare.depth.set(world.sim.depth);
-  packReach(coupled.reach.sim, spare.depth.buffer);
+  if (pack) pack(spare.packed);
+  else packReach(coupled.reach.sim, spare.depth.buffer);
+  packingMs += performance.now() - now;
+  snapshots++;
   const { buffer } = spare.depth;
   const sent = performance.timeOrigin + performance.now();
   const target = startTime ? performance.timeOrigin + deadline : sent;
@@ -102,6 +109,7 @@ const resume = new MessageChannel();
 resume.port1.onmessage = tick;
 function tick() {
   if (!world) return;
+  const rule = Math.floor(stepsDone / RULE_STEPS);
   const now = performance.now();
   const due = Math.floor(((now - startTime) / 1000) * STEPS_PER_SECOND) - stepsDone;
   const count = Math.min(due, MAX_STEPS_PER_TICK);
@@ -126,7 +134,9 @@ function tick() {
     tickAverages.push(ms / advanced);
   }
 
-  if (count > 0) dirty = true;
+  // Publish at the original rule cadence, including the end of a season.
+  // A late tick may cross several boundaries. Only the newest one matters.
+  if (Math.floor(stepsDone / RULE_STEPS) > rule) dirty = true;
   flush();
   if (world.game.mode !== "playing") {
     post({ type: "runoff", traces: runoff.traces() });
@@ -141,6 +151,7 @@ function tick() {
     post({
       type: "stats",
       stats: {
+        packMs: packingMs / Math.max(1, snapshots),
         msPerStep: windowMs / windowSteps,
         msPerStepP95: sorted[Math.floor(sorted.length * 0.95)] ?? 0,
         stepsPerSecond: (windowSteps * 1000) / (now - windowStart),
@@ -148,15 +159,19 @@ function tick() {
         wasm: accelerated, worldMs,
       },
     });
+    snapshots = packingMs = 0;
     windowSteps = 0;
     windowMs = 0;
     windowStart = now;
     tickAverages = [];
   }
-  // Aim for four steps per frame. Subtract the work we just did, and
-  // give the event loop a turn between batches so actions stay responsive.
-  const next = startTime + (stepsDone + RULE_STEPS) * 1000 / STEPS_PER_SECOND;
-  const wait = next - performance.now();
+  // Solve the first half of the next frame as soon as those steps are
+  // due. Leave only two steps plus packing on the delivery deadline.
+  // An absolute target keeps timer rounding from moving that deadline.
+  const half = RULE_STEPS / 2;
+  const nextStep = (Math.floor(stepsDone / half) + 1) * half;
+  const next = startTime + nextStep * 1000 / STEPS_PER_SECOND;
+  const wait = Math.ceil(next - performance.now());
   if (wait <= 0) resume.port2.postMessage(0);
   else setTimeout(tick, wait);
 }
@@ -165,13 +180,14 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
   const msg = e.data;
   if (msg.type === "init") {
     const t0 = performance.now();
-    const loading = loadKernel();
+    const kernels = await loadKernels();
     world = withTerrainSnapshot(heights => {
       post({ type: "ground", heights }, [heights.buffer]);
-    }, () => createYear(msg.seed));
-    const kernel = await loading;
+    }, () => withSurveyKernel(kernels?.survey, () => createYear(msg.seed)));
+    const kernel = kernels?.live;
     const { sim, mesh } = couple(world, undefined, kernel);
     if (!mesh) throw new Error("Missing playable survey");
+    pack = kernel?.pack;
     accelerated = !!kernel;
     coupled = sim;
     const outer = coupled.reach.sim.terrain.slice();
@@ -217,6 +233,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
       runoff.start();
       // No elapsed planning time belongs to this season.
       startTime = windowStart = performance.now();
+      snapshots = packingMs = 0;
       stepsDone = windowSteps = windowMs = 0;
       tickAverages = [];
       tick();
