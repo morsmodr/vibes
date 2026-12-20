@@ -21,11 +21,11 @@ import { act, advanceYear, createYear } from "../src/year.ts";
 import { landscapeSeed } from "../src/view/landscape.ts";
 import { compareScores } from "../src/daily.ts";
 import { playBot, STRATEGIES } from "./bots.ts";
+import { CHROME, GPU_ARGS } from "./chrome.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const HISTORY = join(ROOT, "metrics", "history.jsonl");
 const VISIBLE = 0.35; // water depth that reads as water on screen
-const CHROME = `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
 
 interface Metric {
   key: string;
@@ -223,7 +223,7 @@ async function browserMetrics() {
   await build({ root: ROOT, logLevel: "error" });
   const server = await preview({ root: ROOT, logLevel: "error", preview: { port: 0, host: "127.0.0.1" } });
   const { chromium } = await import("playwright-core");
-  const browser = await chromium.launch({ executablePath: CHROME, args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] });
+  const browser = await chromium.launch({ executablePath: CHROME, args: GPU_ARGS });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     const url = `${server.resolvedUrls!.local[0]}?seed=42`;
