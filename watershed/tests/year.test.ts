@@ -31,6 +31,7 @@ test("a year is three seasons, each planned with the water still and then played
   assert.equal(year.played, 0);
 
   assert.ok("rect" in act(year, { type: "dig", x: 128, y: 200, radius: 6, amount: 1 }));
+  assert.equal(g.result, null);
   assert.deepEqual(act(year, { type: "start" }), { rect: null });
   assert.equal(g.mode, "playing");
   assert.ok("problem" in act(year, { type: "start" }));
@@ -52,6 +53,16 @@ test("a year is three seasons, each planned with the water still and then played
   }
   assert.equal(g.mode, "over");
   assert.equal(g.ended, true);
+  const r = g.result!;
+  assert.deepEqual({ day: r.day, year: r.year, seed: r.seed }, { day: "practice", year: 0, seed: 42 });
+  assert.equal(r.homesSaved, g.homes.filter((h) => !h.loss).length);
+  assert.equal(r.harvest, g.harvest);
+  assert.equal(r.earthUsed, g.earth.used);
+  assert.ok(r.earthUsed > 0);
+  for (let s = 0; s < 3; s++) {
+    const lost = g.losses.filter((l) => l.atSec > s * 100 && l.atSec <= (s + 1) * 100);
+    assert.equal(r.seasons[s], lost.some((l) => l.kind === "home") ? "🔴" : lost.length ? "🟡" : "🟢");
+  }
   assert.ok("problem" in act(year, { type: "start" }));
   assert.ok("problem" in act(year, { type: "dig", x: 100, y: 100, radius: 6, amount: 1 }));
 });

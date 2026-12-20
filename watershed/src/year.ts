@@ -12,6 +12,7 @@ import { FARM_RADIUS, placementProblem, updateFarms } from "./farms.ts";
 import type { Action, Outcome, Year, YearState } from "./contract.ts";
 import { earthCost, patch, trySpend } from "./earthworks.ts";
 import { farmYield, fertilityMap } from "./fertility.ts";
+import { challengeOfSeed } from "./daily.ts";
 import { nearestWater, placeHomes, setting, soakHome, type Home } from "./houses.ts";
 import { EARTH_LIMIT, FIELD_HOME_DISTANCE, HOME, RULE_STEPS, SEASON_STEPS } from "./tuning.ts";
 
@@ -128,6 +129,21 @@ function endSeason(y: YearRun): void {
   }
   g.mode = "over";
   g.ended = true;
+  const challenge = challengeOfSeed(y.seed);
+  const seasonOf = (atSec: number) => Math.ceil(atSec / SEASON_SECONDS) - 1;
+  const symbol = (season: number) => {
+    const lost = g.losses.filter((l) => seasonOf(l.atSec) === season);
+    return lost.some((l) => l.kind === "home") ? "🔴" : lost.length ? "🟡" : "🟢";
+  };
+  g.result = {
+    day: challenge?.day ?? "practice",
+    year: challenge?.year ?? 0,
+    seed: y.seed,
+    homesSaved: g.homes.filter((h) => !h.loss).length,
+    harvest: g.harvest,
+    earthUsed: g.earth.used,
+    seasons: [symbol(0), symbol(1), symbol(2)],
+  };
 }
 
 /** Names a new field by its setting, as homes are named: "riverside", then "second riverside". */

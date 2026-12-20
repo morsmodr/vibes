@@ -1,10 +1,14 @@
 /** Capture the UTC challenge once at the start of a scored run. */
 export interface Challenge {
   day: string;
+  year: number; // "Watershed, Year N": 1 on 2026-12-20 UTC, one more each UTC day
   seed: number;
   n: 256;
   backend: "cpu";
 }
+
+const YEAR_ONE = Date.UTC(2026, 11, 20);
+const DAY_MS = 86_400_000;
 
 export interface Score {
   homesSaved: number;
@@ -13,8 +17,10 @@ export interface Score {
 }
 
 export interface Result extends Score {
-  day: string;
-  seasons: readonly [string, string, string];
+  day: string; // the challenge's UTC day, or "practice"
+  year: number; // the challenge's Year N, or 0 for practice
+  seed: number;
+  seasons: readonly [string, string, string]; // one symbol a season: 🟢 nothing lost, 🟡 a field lost, 🔴 a home lost
 }
 
 export interface DayRecord {
@@ -24,8 +30,17 @@ export interface DayRecord {
 
 export function challengeAt(utcMs: number): Challenge {
   const day = new Date(utcMs).toISOString().split("T")[0];
+  const year = Math.floor((Date.parse(day) - YEAR_ONE) / DAY_MS) + 1;
   // YYYYMMDD gives each day a distinct, nonzero seed independent of local time.
-  return { day, seed: Number(day.replaceAll("-", "")), n: 256, backend: "cpu" };
+  return { day, year, seed: Number(day.replaceAll("-", "")), n: 256, backend: "cpu" };
+}
+
+/** The daily challenge this seed belongs to (seeds are YYYYMMDD from Year 1 on), or null for a practice seed. */
+export function challengeOfSeed(seed: number): Challenge | null {
+  if (!Number.isInteger(seed) || seed < 20261220 || seed > 99991231) return null;
+  const text = String(seed), day = `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6)}`;
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  return Number.isNaN(ms) || challengeAt(ms).day !== day ? null : challengeAt(ms);
 }
 
 /** Sort best first. Only the share text rounds fractional scores. */
@@ -35,8 +50,10 @@ export function compareScores(a: Score, b: Score): number {
 
 function isResult(value: unknown, day: string): value is Result {
   if (!value || typeof value !== "object") return false;
-  const { day: savedDay, homesSaved, harvest, earthUsed, seasons } = value as Partial<Result>;
+  const { day: savedDay, year, seed, homesSaved, harvest, earthUsed, seasons } = value as Partial<Result>;
   return savedDay === day
+    && typeof year === "number" && Number.isInteger(year) && year >= 0
+    && typeof seed === "number" && Number.isFinite(seed)
     && typeof homesSaved === "number" && Number.isInteger(homesSaved) && homesSaved >= 0 && homesSaved <= 5
     && typeof harvest === "number" && Number.isFinite(harvest) && harvest >= 0
     && typeof earthUsed === "number" && Number.isFinite(earthUsed) && earthUsed >= 0
@@ -76,10 +93,11 @@ export function recordResult(store: Pick<Storage, "getItem" | "setItem">, result
   return record;
 }
 
+/** The share text: the year, the three scores and a symbol a season. Never where or what the weather was. */
 export function formatResult(result: Result): string {
-  const { day, homesSaved, harvest, earthUsed, seasons } = result;
+  const { year, seed, homesSaved, harvest, earthUsed, seasons } = result;
   return [
-    `Watershed · ${day}`,
+    year > 0 ? `Watershed, Year ${year}` : `Watershed, practice valley ${seed}`,
     `🏡 ${homesSaved}/5 homes · 🌾 ${Number(harvest.toFixed(2))} harvest · ⛏️ ${Number(earthUsed.toFixed(2))} earth moved`,
     seasons.join(" "),
   ].join("\n");
