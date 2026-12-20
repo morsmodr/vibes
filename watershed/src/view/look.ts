@@ -1,4 +1,5 @@
-// One post-warmup snapshot. No game loop, tools, clock or worker.
+// Post-warmup snapshot with optional manual water steps in the drainage study.
+import type { WaterSim } from "../sim.ts";
 import "../style.css";
 import { basin, key, requested } from "./place.ts";
 import { ivec2, textureLoad } from "three/tsl";
@@ -21,7 +22,8 @@ if (leftBank && params.has("cliff")) await (await import("./cliff.ts")).cliff(sc
 const water = floatTexture(n, depth);
 const current = currentTexture(n);
 packCurrent(sim, current.data);
-scene.add(createWater(n, SIZE / n, texture, (x, y) => textureLoad(water, ivec2(x, y)).r, current.map));
+const river = createWater(n, SIZE / n, texture, (x, y) => textureLoad(water, ivec2(x, y)).r, current.map);
+scene.add(river);
 
 function frame() {
   // Use the planning HUD's responsive inset without drawing the controls.
@@ -36,6 +38,11 @@ const still = params.has("still");
 // repeatable inspection angles only after that pivot has settled.
 let inspection = still ? params.get("shot") : null;
 let orbitBank = false;
+const study = params.get("structure");
+const experiment = study && /^[ABCD]$/.test(study) && !params.has("cliff") ? await import("./structure.ts") : null;
+const drain = experiment && params.has("drain") ? await import("./outlets.ts") : null;
+const hydrology = drain ? await import("./inundation.ts") : null;
+let surface: ReturnType<NonNullable<typeof experiment>["structure"]> | undefined;
 let last = performance.now();
 renderer.setAnimationLoop(() => {
   const now = performance.now();
@@ -55,7 +62,32 @@ renderer.setAnimationLoop(() => {
     controls.update();
     orbitBank = true;
   }
-  if (orbitBank) {
+  if (experiment && study) {
+    if (!surface) {
+      if (!render()) return;
+      surface = experiment.structure(scene, terrain, depth);
+      scene.userData.surface = surface;
+      if (drain) {
+        const continuation = drain.outlets(scene, sim as WaterSim, river);
+        continuation.show(true);
+        scene.userData.continuation = continuation;
+        const advance = hydrology!.sequence(scene, sim as WaterSim, water, current, texture);
+        scene.userData.advance = advance;
+        // Step a repeatable hydrograph in the look study only. All clock
+        // changes happen outside gameplay, without mutating a replay.
+        const phases = ["flow", "flood", "recession", "fill", "dig"] as const;
+        let stage = 0;
+        window.addEventListener("keydown", event => {
+          if (event.repeat || event.key.toLowerCase() !== "h" || stage === phases.length) return;
+          const phase = phases[stage];
+          advance(phase, [600, 480, 900, 240, 240][stage], true);
+          document.title = "Watershed / " + phase;
+          stage++;
+        });
+      }
+    }
+    renderer.render(surface(study, params.has("clay")), camera);
+  } else if (orbitBank) {
     camera.clearViewOffset();
     renderer.render(scene, camera);
   } else render();
