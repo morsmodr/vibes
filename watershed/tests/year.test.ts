@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act, advanceYear, createYear, type YearRun } from "../src/year.ts";
-import { SEASON_STEPS } from "../src/tuning.ts";
+import { act, advanceYear, createYear, quote, type YearRun } from "../src/year.ts";
+import { BANK_HEIGHT, SEASON_STEPS } from "../src/tuning.ts";
 
 const hash = (a: Float32Array) => {
   let h = 2166136261;
@@ -100,4 +100,31 @@ test("earth can be moved beside a home but never under it", () => {
     const i = (h.y + dy) * 256 + h.x + dx;
     assert.equal(year.sim.terrain[i], ground[i], "the home's own ground did not move");
   }
+});
+
+test("holding Fill in one place builds a bank of limited height, not a spire", () => {
+  const year = createYear(42);
+  const h = year.game.homes[0];
+  const x = h.x + 10, y = h.y, ground = year.sim.terrain.slice();
+  let accepted = 0;
+  for (let k = 0; k < 60; k++) if ("rect" in act(year, { type: "fill", x, y, radius: 3, amount: 0.5 })) accepted++;
+  assert.ok(accepted > 20, "the strokes were accepted");
+  let top = 0;
+  for (let i = 0; i < ground.length; i++) top = Math.max(top, year.sim.terrain[i] - ground[i]);
+  assert.ok(Math.abs(top - BANK_HEIGHT) < 1e-4, `raised ${top}, the cap is ${BANK_HEIGHT}`);
+});
+
+test("a quote names the earth an action would cost and changes nothing", () => {
+  const year = createYear(42);
+  const h = year.game.homes[0];
+  const stroke = { type: "fill" as const, x: h.x + 10, y: h.y, radius: 5, amount: 1 };
+  const ground = year.sim.terrain.slice(), records = year.record.actions.length;
+  const q = quote(year, stroke);
+  assert.ok("cost" in q && q.cost > 0);
+  assert.deepEqual(year.sim.terrain, ground);
+  assert.equal(year.game.earth.used, 0);
+  assert.equal(year.record.actions.length, records);
+  act(year, stroke);
+  assert.ok(Math.abs(year.game.earth.used - q.cost) < 1e-9, "act charges what the quote said");
+  assert.deepEqual(quote(year, { ...stroke, x: h.x + 2 }), { problem: "Too close to a home" });
 });

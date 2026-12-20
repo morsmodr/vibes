@@ -26,6 +26,18 @@ export const WEATHER: Record<PhaseKind, { label: string; rain: number; evaporati
   drought: { label: "Drought", rain: 0, evaporation: 0.002, dryness: 2.5 },
 };
 
+/**
+ * Rain in each season, times WEATHER's rate. Spring's rain is gentle so the first storm shows
+ * where water goes without deciding the year; autumn's storm is the real test.
+ */
+export const SEASON_RAIN = [0.6, 1, 1];
+
+/** Rain falling at run second t, in depth units per sim second. */
+export function rainAt(phases: Phase[], t: number): number {
+  const season = Math.min(SEASONS.length - 1, Math.max(0, Math.floor(t / SEASON_SECONDS)));
+  return WEATHER[phases[phaseAt(phases, t)].kind].rain * SEASON_RAIN[season];
+}
+
 // How likely each kind is in each season: a wet spring, a dry summer, a stormy autumn.
 const ODDS: Record<PhaseKind, number>[] = [
   { calm: 2, rain: 4, storm: 2, drought: 0.5 },

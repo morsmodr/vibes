@@ -67,14 +67,15 @@ test("the year refuses an edit it cannot pay for and leaves the ground as it was
   const year = createYear(42);
   const g = year.game;
   assert.equal(g.earth.limit, EARTH_LIMIT);
-  // Fill until the budget runs out.
+  // Fill until the budget runs out, moving along so no spot reaches the bank height cap.
   let last: ReturnType<typeof act> = { rect: null };
-  for (let k = 0; k < 1000 && "rect" in last; k++) last = act(year, { type: "fill", x: 80 + (k % 40), y: 80, radius: 6, amount: 2 });
+  const spot = (k: number) => ({ x: 30 + ((k * 13) % 190), y: 40 + ((k * 7) % 60) });
+  for (let k = 0; k < 1000 && "rect" in last; k++) last = act(year, { type: "fill", ...spot(k), radius: 6, amount: 2 });
   assert.ok("problem" in last && /earth/.test(last.problem));
   assert.ok(g.earth.used <= g.earth.limit && g.earth.used > g.earth.limit - 200);
   // Then with tiny strokes, until almost nothing is left.
   last = { rect: null };
-  for (let k = 0; k < 100000 && "rect" in last; k++) last = act(year, { type: "fill", x: 80, y: 120, radius: 6, amount: 0.01 });
+  for (let k = 0; k < 100000 && "rect" in last; k++) last = act(year, { type: "fill", ...spot(k), radius: 6, amount: 0.01 });
   assert.ok("problem" in last);
   assert.ok(g.earth.limit - g.earth.used < 0.5);
   const ground = year.sim.terrain.slice(), used = g.earth.used;

@@ -12,6 +12,8 @@ export const SEASON_STEPS = 4800;
 export const RULE_STEPS = 4;
 
 /** Earth the player may move in a year: the sum of height changes over cells at 256². */
+/** How far Fill can raise ground above where it started the year, so held strokes make banks, not spires. */
+export const BANK_HEIGHT = 4;
 export const EARTH_LIMIT = 3000;
 
 /** Homes (src/houses.ts). Distances in cells at 256², heights and depths in world units. */

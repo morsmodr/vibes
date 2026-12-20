@@ -7,14 +7,14 @@
 
 import { brush, flatten, type Rect } from "./terrain.ts";
 import { createWorld, DT } from "./game.ts";
-import { phaseAt, SEASON_SECONDS, SEASONS, WEATHER, type PhaseKind } from "./weather.ts";
+import { phaseAt, rainAt, SEASON_SECONDS, SEASONS, WEATHER, type PhaseKind } from "./weather.ts";
 import { FARM_RADIUS, placementProblem, updateFarms } from "./farms.ts";
 import type { Action, Outcome, Year, YearState } from "./contract.ts";
 import { earthCost, patch, trySpend } from "./earthworks.ts";
 import { farmYield, fertilityMap } from "./fertility.ts";
 import { challengeOfSeed } from "./daily.ts";
 import { nearestWater, placeHomes, setting, soakHome, type Home } from "./houses.ts";
-import { EARTH_LIMIT, FIELD_HOME_DISTANCE, HOME, RULE_STEPS, SEASON_STEPS } from "./tuning.ts";
+import { BANK_HEIGHT, EARTH_LIMIT, FIELD_HOME_DISTANCE, HOME, RULE_STEPS, SEASON_STEPS } from "./tuning.ts";
 
 export const N = 256; // every game runs the 256×256 CPU simulation
 export const STEPS_PER_RUN_SECOND = SEASON_STEPS / SEASON_SECONDS;
@@ -34,6 +34,7 @@ export interface YearRun extends Year {
   played: number; // water steps played this year, not counting planning
   fertility: Float32Array; // N×N harvest multipliers, 1 to 1.5, highest on the low banks of the water at the start
   record: YearRecord; // every action the year accepted, so it can be replayed
+  natural: Float32Array; // the ground as the year began, which caps how high Fill can build
 }
 
 export function createYear(seed: number): YearRun {
@@ -46,18 +47,32 @@ export function createYear(seed: number): YearRun {
     losses: [], result: null,
   };
   const fertility = fertilityMap(N, world.sim.terrain, world.sim.depth);
-  return { ...world, game, seed, played: 0, record: { seed, actions: [] }, fertility };
+  return { ...world, game, seed, played: 0, record: { seed, actions: [] }, fertility, natural: world.sim.terrain.slice() };
 }
 
 const inMap = (x: number, y: number) => Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x <= N - 1 && y <= N - 1;
 
 /** Applies one action, or says why it can't be done. Earthworks and planting only while planning. */
 export function act(year: Year, action: Action): Outcome {
-  const y = year as YearRun, g = y.game;
+  return apply(year as YearRun, action, true) as Outcome;
+}
+
+/**
+ * What an action would cost in earth, without doing it: for showing a suggested bank or drain's
+ * price before the player commits. Same checks and the same number act would charge.
+ */
+export function quote(year: Year, action: Action): { cost: number } | { problem: string } {
+  const r = apply(year as YearRun, action, false);
+  return "problem" in r ? r : { cost: (r as { cost: number }).cost };
+}
+
+function apply(y: YearRun, action: Action, commit: boolean): Outcome | { cost: number } {
+  const g = y.game;
   if (g.mode === "over") return { problem: "The year is over" };
   if (g.mode === "playing") return { problem: action.type === "start" ? "The season is already running" : "Wait for the season to end" };
 
   if (action.type === "start") {
+    if (!commit) return { cost: 0 };
     g.mode = "playing";
     y.record.actions.push({ step: y.played, action: { ...action } });
     return { rect: null };
@@ -81,13 +96,22 @@ export function act(year: Year, action: Action): Outcome {
     // Homes are buildings: earth can be moved beside one, never under it.
     if (g.homes.some((h) => Math.hypot(h.x - x, h.y - yy) < radius + HOME_FOOTPRINT)) return { problem: "Too close to a home" };
     rect = brush(sim.terrain, N, x, yy, radius, action.type === "fill" ? Math.abs(amount) : -Math.abs(amount));
+    if (action.type === "fill") {
+      for (let r = rect.y0; r < rect.y0 + rect.h; r++)
+        for (let c = rect.x0; c < rect.x0 + rect.w; c++) {
+          const i = r * N + c;
+          sim.terrain[i] = Math.min(sim.terrain[i], Math.max(before[i], y.natural[i] + BANK_HEIGHT));
+        }
+    }
   }
 
   // Pay for the ground that moved, or put it back.
-  const earth = trySpend(g.earth, earthCost(patch(before, N, rect), patch(sim.terrain, N, rect)));
-  if (!earth) {
+  const cost = earthCost(patch(before, N, rect), patch(sim.terrain, N, rect));
+  const earth = trySpend(g.earth, cost);
+  if (!earth || !commit) {
     sim.terrain.set(before);
-    return { problem: action.type === "plant" ? "Not enough earth left to level a field" : "Not enough earth left" };
+    if (!earth) return { problem: action.type === "plant" ? "Not enough earth left to level a field" : "Not enough earth left" };
+    return { cost };
   }
   g.earth = earth;
   y.record.actions.push({ step: y.played, action: { ...action } });
@@ -103,7 +127,7 @@ export function advanceYear(year: Year, count: number): void {
     const tickStart = y.played - (y.played % RULE_STEPS);
     const k = Math.min(count, tickStart + RULE_STEPS - y.played);
     const weather = WEATHER[y.phases[phaseAt(y.phases, tickStart / STEPS_PER_RUN_SECOND)].kind];
-    sim.rain = weather.rain;
+    sim.rain = rainAt(y.phases, tickStart / STEPS_PER_RUN_SECOND);
     sim.evaporation = weather.evaporation;
     sim.step(DT, k);
     y.played += k;
