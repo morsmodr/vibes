@@ -1,5 +1,6 @@
 // The ground: a mesh of the heightfield, its colours, and the texture the water shader reads.
 
+import { createRanges } from "./ranges.ts";
 import * as THREE from "three/webgpu";
 import { valleyFocus, MAX_HEIGHT, type Rect } from "../terrain.ts";
 
@@ -10,7 +11,7 @@ export function gridGeometry(n: number, cell: number) {
   return g;
 }
 
-export function floatTexture(n: number, data: Float32Array) {
+function gridTexture(n: number, data: Float32Array) {
   const t = new THREE.DataTexture(data, n, n, THREE.RedFormat, THREE.FloatType);
   t.needsUpdate = true;
   return t;
@@ -37,35 +38,35 @@ function cellColor(n: number, cell: number, h: Float32Array, x: number, y: numbe
   else c.copy(t < 0.3 ? palette.grass : palette.forest).lerp(palette.rock, Math.max(0, (t - 0.5) * 1.5));
 }
 
-/** Earthen walls around the map edge, from the ground down to a flat base, so it reads as a diorama. */
-function skirtMesh(n: number, cell: number, h: Float32Array) {
-  const half = (n - 1) / 2, base = -6;
-  const edges: number[][] = [[], [], [], []]; // cell indices along each side, walked clockwise
-  for (let i = 0; i < n; i++) {
-    edges[0].push(i);
-    edges[1].push(i * n + n - 1);
-    edges[2].push((n - 1) * n + (n - 1 - i));
-    edges[3].push((n - 1 - i) * n);
-  }
-  const pos: number[] = [];
-  for (const edge of edges) {
-    for (let j = 0; j < edge.length - 1; j++) {
-      const [a, b] = [edge[j], edge[j + 1]];
-      const ax = ((a % n) - half) * cell, az = (Math.floor(a / n) - half) * cell;
-      const bx = ((b % n) - half) * cell, bz = (Math.floor(b / n) - half) * cell;
-      pos.push(ax, h[a], az, ax, base, az, bx, h[b], bz, bx, h[b], bz, ax, base, az, bx, base, bz);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
-  return new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: "#7a6450", roughness: 1, side: THREE.DoubleSide }));
+// The worker streams a single grid for the lifetime of the stage. Keep its
+// CPU view for camera placement and drying soil, without GPU readback.
+export let waterDepth: Float32Array | undefined;
+export function floatTexture(n: number, data: Float32Array) {
+  waterDepth = data;
+  return gridTexture(n, data);
 }
 
 /** Adds the ground to the scene. heights is shared, not copied: edit it, then call patch. */
 export function createLand(scene: THREE.Scene, n: number, cell: number, heights: Float32Array) {
   const focus = valleyFocus(heights, n);
-  scene.userData.frameValley?.((focus.x - (n - 1) / 2) * cell, (focus.y - (n - 1) / 2) * cell);
+  const half = (n - 1) / 2;
+  const index = (p: number) => THREE.MathUtils.clamp(Math.round(p / cell + half), 0, n - 1);
+  // Snap the catchment focus to flowing water on the first depth upload.
+  const aim = (x: number, y: number) => scene.userData.frameValley?.((x - half) * cell, (y - half) * cell,
+    (wx: number, wz: number) => heights[index(wz) * n + index(wx)]);
+  aim(focus.x, focus.y);
+  scene.userData.firstWater = () => {
+    if (!waterDepth?.some(d => d > 0.3)) return;
+    let best = Infinity, target = -1;
+    for (let i = 0; i < waterDepth.length; i++) {
+      const x = i % n, y = Math.floor(i / n);
+      if (waterDepth[i] < 0.35 || y < n * 0.48 || y > n * 0.74) continue;
+      const cost = (x - half) ** 2 + 8 * (y - 0.61 * n) ** 2 + 0.42 * (x - focus.x) ** 2;
+      if (cost < best) { best = cost; target = i; }
+    }
+    if (target >= 0) aim(target % n, Math.floor(target / n));
+    delete scene.userData.firstWater;
+  };
   const geometry = gridGeometry(n, cell);
   const pos = geometry.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < n * n; i++) pos.setY(i, heights[i]);
@@ -82,9 +83,9 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 }));
   mesh.receiveShadow = true;
   mesh.castShadow = true;
-  let skirt = skirtMesh(n, cell, heights);
-  const texture = floatTexture(n, heights); // shares the array, so edits reach the water shader
-  scene.add(mesh, skirt);
+  const ranges = createRanges(n, cell, heights, colors);
+  const texture = gridTexture(n, heights); // shares the array, so edits reach the water shader
+  scene.add(mesh, ranges.mesh);
 
   return {
     /** Ground heights as a texture, for shaders. */
@@ -108,11 +109,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       col.addUpdateRange(y0 * n * 3, (y1 - y0 + 1) * n * 3);
       pos.needsUpdate = col.needsUpdate = true;
       texture.needsUpdate = true;
-      if (rect.x0 === 0 || rect.y0 === 0 || rect.x0 + rect.w === n || rect.y0 + rect.h === n) {
-        scene.remove(skirt);
-        skirt.geometry.dispose();
-        skirt = skirtMesh(n, cell, heights);
-        scene.add(skirt);
+      if (rect.x0 < 44 / cell || rect.y0 < 44 / cell || rect.x0 + rect.w > n - 44 / cell || rect.y0 + rect.h > n - 44 / cell) {
+        ranges.patch();
       }
     },
   };

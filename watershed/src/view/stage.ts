@@ -24,22 +24,29 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   const sky = CLEAR_SKY.clone(); // one colour shared by background, fog and water, darkened by rain
   const scene = new THREE.Scene();
   scene.background = sky;
-  scene.fog = new THREE.Fog(sky, SIZE * 0.9, SIZE * 2.6);
+  scene.fog = new THREE.Fog(sky, SIZE * 0.55, SIZE * 3.8);
   scene.fog.color = sky; // Fog copies its colour; share it instead
 
-  const camera = new THREE.PerspectiveCamera(54, 1, 1, SIZE * 6);
+  const camera = new THREE.PerspectiveCamera(54, 1, 1, SIZE * 11);
   camera.position.set(SIZE * 0.55, SIZE * 0.62, SIZE * 0.95);
   const controls = new OrbitControls(camera, canvas);
   controls.target.set(0, MAX_HEIGHT * 0.2, 0);
-  scene.userData.frameValley = (x: number, z: number) => {
+  // Keep the orbit pivot on the playable catchment. At close range look
+  // straight at its floor, and lift the camera if a ridge rises behind it.
+  let floor = 0;
+  let groundAt: ((x: number, z: number) => number) | undefined;
+  scene.userData.frameValley = (x: number, z: number, sample: (x: number, z: number) => number) => {
+    groundAt = sample;
+    floor = sample(x, z);
     controls.target.set(x, 29, z);
     camera.position.set(x + 10, 68, z + 156);
     controls.update();
   };
   controls.enableDamping = true;
-  controls.maxPolarAngle = Math.PI * 0.45;
+  controls.enablePan = false;
+  controls.maxPolarAngle = 1.36;
   controls.minDistance = SIZE * 0.15;
-  controls.maxDistance = SIZE * 2.2;
+  controls.maxDistance = SIZE * 1.65;
 
   scene.add(new THREE.HemisphereLight("#e8f1f5", "#5b4a3a", 1.1));
   const sun = new THREE.DirectionalLight("#fff1dc", 2.2);
@@ -73,6 +80,16 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       sun.intensity += (sunIntensity * (1 - 0.55 * Math.sqrt(rain)) - sun.intensity) * ease;
     },
     render() {
+      scene.userData.firstWater?.();
+      if (groundAt) {
+        const d = camera.position.distanceTo(controls.target);
+        const y = THREE.MathUtils.lerp(floor, 29, THREE.MathUtils.smoothstep(d, 40, 145));
+        camera.position.y += y - controls.target.y;
+        controls.target.y = y;
+        const minY = groundAt(camera.position.x, camera.position.z) + 7;
+        camera.position.y = Math.max(minY, camera.position.y);
+        camera.lookAt(controls.target);
+      }
       renderer.render(scene, camera);
     },
   };
