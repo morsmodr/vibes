@@ -1,6 +1,7 @@
+import { compileShadows, compileOutput } from "./warmup.ts";
 import { bearing, pitch, warmth } from "./light.ts";
 import { landing } from "./landing.ts";
-import { eyeAt, overscan } from "./approach.ts";
+import { eyeAt, overscan, course } from "./approach.ts";
 import { descent, firstPaint, showSummits } from "./flyover.ts";
 import { basin, study } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
@@ -23,8 +24,15 @@ export const sunDir = uniform(SUN_DIR);
 
 export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   firstPaint();
+  // WebGPU already yields to the browser for the adapter and device.
+  // Split synchronous WebGL initialization across task boundaries.
+  const yieldTask = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+  if (!study && !gpu) await yieldTask();
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL: !gpu });
+  if (!study && !gpu) await yieldTask();
   await renderer.init();
+  const fallback = !("isWebGPUBackend" in renderer.backend);
+  if (!study && fallback) await yieldTask();
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -69,10 +77,12 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       height = innerHeight;
       end = fit();
     };
-    const remaining = (tilt: number) => {
+    const remaining = (tilt: number, distance: number) => {
       const dx = end.eye.x - end.target.x, dz = end.eye.z - end.target.z;
       const pitch = Math.atan2(end.eye.y - end.target.y, Math.hypot(dx, dz));
-      return Math.hypot(tilt - pitch, .55 * (Math.atan2(dx, dz) - .064));
+      // Allow time to close the distance even on steep landings.
+      const zoom = Math.abs(Math.log(distance / end.eye.distanceTo(end.target)));
+      return Math.hypot(tilt - pitch, .46 * zoom, .16);
     };
     const takeOrbit = () => {
       // Move only the pivot along the current sightline. The regular
@@ -82,11 +92,11 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       fly = refit = undefined;
       controls.update();
     };
-    fly = descent(remaining, takeOrbit, (t, eye) => {
-      controls.target.set(end.target.x * t, 12 + 17 * t, end.target.z * t);
+    fly = descent(() => course(end.eye, end.target), remaining, takeOrbit, (t, eye) => {
+      controls.target.set(THREE.MathUtils.lerp(eye.cx, end.target.x, t), 12 + 17 * t,
+        THREE.MathUtils.lerp(eye.cz, end.target.z, t));
       const dx = end.eye.x - end.target.x, dz = end.eye.z - end.target.z;
-      const yaw = Math.atan2(dx, dz);
-      const angle = THREE.MathUtils.lerp(Math.atan2(eye.x, eye.z), yaw, t);
+      const angle = Math.atan2(dx, dz);
       // Pull out of a dive along an arc. Interpolating horizontal and
       // vertical distances independently backed away on the last part.
       const above = eye.y - 12;
@@ -153,14 +163,18 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   let startup: "idle" | "warming" | "ready" = study ? "ready" : "idle";
   // Compile the real terrain, range and sky materials during warm-up.
   // A delayed bundle can miss this window, in which case compile once below.
+  // Start the output transform before the worker even delivers the grid.
+  const output = fallback && !study ? compileOutput(renderer).catch(() => undefined) : undefined;
   let groundPass: Promise<void> | undefined;
   scene.userData.primeGround = (dry: () => boolean) => {
     if (startup !== "idle") return;
     performance.mark("watershed-ground-compiling");
-    groundPass = renderer.compileAsync(scene, camera)
+    const compiled = output ? output.then(yieldTask).then(() => renderer.compileAsync(scene, camera))
+      : renderer.compileAsync(scene, camera);
+    groundPass = compiled
       .then(() => {
         performance.mark("watershed-ground-shaders");
-        if (!dry() || startup !== "idle" || !("isWebGPUBackend" in renderer.backend) || still.matches || !globalThis.createImageBitmap) return;
+        if (!dry() || startup !== "idle" || fallback || still.matches || !globalThis.createImageBitmap) return;
         // Render the real ranges through the same lens as the dry grid.
         // Nothing here changes the fitted orbit or waits for the readback.
         const survey = camera.clone();
@@ -182,10 +196,15 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     canvas.style.visibility = "hidden";
     try {
       if (groundPass) await groundPass;
+      else if (output) await output;
       performance.mark("watershed-compiling");
       await renderer.compileAsync(scene, camera);
+      if (fallback) {
+        performance.mark("watershed-shadows");
+        await compileShadows(renderer, scene, sun);
+      }
       performance.mark("watershed-compiled");
-      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      await yieldTask();
       performance.mark("watershed-submitting");
       renderer.render(scene, camera);
       performance.mark("watershed-submitted");
@@ -205,6 +224,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     } catch (error) {
       console.warn("Falling back to first-frame compilation", error);
     } finally {
+      if (output) void output.then(dispose => dispose?.());
       performance.mark("watershed-live");
       canvas.style.visibility = "";
       startup = "ready";

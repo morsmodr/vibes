@@ -1,3 +1,4 @@
+import { riverCell, surveyed } from "./framing.ts";
 import { contacts } from "./contact.ts";
 import { relief } from "./relief.ts";
 import { bearing, pitch } from "./light.ts";
@@ -137,13 +138,13 @@ function ridgeLight(n: number, cell: number, heights: Float32Array, geometry: TH
 
 /** Adds the ground to the scene. heights is shared, not copied: edit it, then call patch. */
 export function createLand(scene: THREE.Scene, n: number, cell: number, heights: Float32Array) {
-  const focus = valleyFocus(heights, n);
+  const initial = study ? valleyFocus(heights, n) : undefined;
   const half = (n - 1) / 2;
   const index = (p: number) => THREE.MathUtils.clamp(Math.round(p / cell + half), 0, n - 1);
   // Snap the catchment focus to flowing water on the first depth upload.
   const aim = (x: number, y: number) => scene.userData.frameValley?.((x - half) * cell, (y - half) * cell,
     (wx: number, wz: number) => heights[index(wz) * n + index(wx)]);
-  aim(focus.x, focus.y);
+  if (initial) aim(initial.x, initial.y);
   let slopeMesh: { patch(rect: Rect): void } | undefined;
   let stones: ReturnType<typeof talus> | undefined;
   let floodplain: ReturnType<typeof nearestWater> | undefined;
@@ -165,6 +166,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     if (!waterDepth) scene.userData.primeGround?.(() => !waterDepth);
   }
   function refreshGround() {
+    surveyed.delete(heights);
     changed = true;
     if (!prepared) return;
     update(all);
@@ -209,14 +211,10 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       }
       footprints.update(stand.mesh, stand.brush, debris);
     };
-    let best = Infinity, target = -1;
-    for (let i = 0; i < waterDepth.length; i++) {
-      const x = i % n, y = Math.floor(i / n);
-      if (waterDepth[i] < 0.35 || y < n * 0.48 || y > n * 0.74) continue;
-      const cost = (x - half) ** 2 + 8 * (y - 0.61 * n) ** 2 + 0.42 * (x - focus.x) ** 2;
-      if (cost < best) { best = cost; target = i; }
-    }
+    const focus = initial ?? surveyed.get(heights) ?? valleyFocus(heights, n);
+    const target = riverCell(n, focus.x, waterDepth);
     if (target >= 0) aim(target % n, Math.floor(target / n));
+    else aim(focus.x, focus.y);
     delete scene.userData.firstWater;
   }
   function run(work: Generator) {
