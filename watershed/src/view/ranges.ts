@@ -1,11 +1,12 @@
+import { balance, bearing, warmth } from "./light.ts";
 import { basin } from "./place.ts";
-import { float } from "three/tsl";
+import { positionWorld, smoothstep, texture } from "three/tsl";
 import { ground } from "./ground.ts";
 import * as THREE from "three/webgpu";
 
 // Square rings share the exact vertex spacing of the outermost playable row.
 // Each successive ring takes a longer step. Only the inner seam needs updates.
-export function createRanges(n: number, cell: number, heights: Float32Array, inner: Float32Array, normals: THREE.BufferAttribute) {
+export function createRanges(n: number, cell: number, heights: Float32Array, inner: Float32Array, normals: THREE.BufferAttribute, soil: THREE.DataTexture) {
   const half = (n - 1) * cell / 2;
   const edge: number[] = [];
   for (let i = 0; i < n - 1; i++) edge.push(i);
@@ -28,7 +29,8 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   const height = (x: number) => heights[Math.floor(n * 0.23) * n + Math.floor(n * x)];
   const phase = height(0.24) * 1.73 + height(0.72);
   const shift = Math.sin(phase);
-  const left = -178 + 48 * shift, right = 235 + 66 * Math.cos(phase);
+  const pass = bearing * 585;
+  const left = pass - 162 + 44 * shift, right = pass + 176 + 33 * Math.cos(phase);
   const ice = new THREE.Color(basin ? "#fdba64" : "#fff8ed"), slate = new THREE.Color(basin ? "#b96332" : "#465d67");
 
   function build() {
@@ -89,12 +91,18 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
     }
   }
   patch();
-  const mesh = new THREE.Mesh(geometry, ground(float(0), float(0)));
+  // Carry the same wet soil a short distance past the simulated edge.
+  // The clamped sampler repeats the final row under the outlet.
+  const p = positionWorld.xz;
+  const beyond = p.x.abs().max(p.y.abs()).sub(half);
+  const damp = texture(soil, p.div(n * cell).add(0.5)).rg.mul(smoothstep(0, 9, beyond).oneMinus());
+  const mesh = new THREE.Mesh(geometry, ground(damp.r, damp.g));
   return { mesh, patch };
 }
 
 // Broken ridgelines rise in successive folds, well behind the playable foothills.
 function ridgeHeight(x: number, z: number, distance: number, phase: number, left: number, right: number) {
+  const shift = Math.sin(phase);
   const range = THREE.MathUtils.smoothstep(distance, 35, 670);
   const fold = 0.5 + 0.5 * Math.sin(0.025 * Math.hypot(x, z) + 1.6 * Math.sin(x * 0.014 - z * 0.009));
   // The main divide splits around a low, sunlit pass. Offset the subsidiary
@@ -102,25 +110,40 @@ function ridgeHeight(x: number, z: number, distance: number, phase: number, left
   const ridge = (cx: number, cz: number, width: number, height: number) =>
     Math.max(0, 1 - Math.hypot((x - cx) / width, (z - cz + 0.18 * (x - cx)) / 157)) * height;
   const divide = z < -190 ? Math.max(
-    ridge(left, -426, 176, 112 + 16 * Math.sin(phase)),
-    ridge(left - 76, -440, 148, 86 + 18 * Math.cos(phase)),
-    ridge(right, -388, 155, 104 - 15 * Math.sin(phase)),
-    ridge(right + 91, -442, 141, 83),
+    ridge(left, -426, 153 + 28 * shift, 92 + 42 * balance),
+    ridge(left - 83, -440, 141, 65 + 26 * Math.cos(phase)),
+    ridge(right, -388, 141 - 23 * shift, 87 - 32 * balance),
+    ridge(right + 91, -442, 141, 63 - 20 * shift),
   ) : 0;
   const bench = 13 * Math.sin(x * 0.017 + phase + z * 0.008);
-  x += phase * 2;
+  let u = x + phase * 2, w = z;
   let v = 0;
   for (let i = 0, a = 0.5; i < 5; i++, a *= 0.53) {
-    v += a * (1 - Math.abs(Math.sin(x * 0.012 + Math.cos(z * 0.015)) * Math.cos(z * 0.015 - x * 0.006)));
-    const u = x * 1.63 - z * 1.17;
-    z = z * 1.63 + x * 1.17;
-    x = u;
+    v += a * (1 - Math.abs(Math.sin(u * 0.012 + Math.cos(w * 0.015)) * Math.cos(w * 0.015 - u * 0.006)));
+    const next = u * 1.63 - w * 1.17;
+    w = w * 1.63 + u * 1.17;
+    u = next;
   }
   const folds = (40 + range * 76) * Math.max(0, v - 0.21) * (0.38 + 0.62 * fold);
   if (basin) {
-    const extent = divide + folds + bench;
-    return 4 + folds * 0.54 + 32 * THREE.MathUtils.smoothstep(extent, 51, 64)
-      + 37 * THREE.MathUtils.smoothstep(extent, 87, 96);
+    // Eroded caprock leaves a group of isolated pillars off one shoulder.
+    const flank = balance > 0 ? right : left;
+    const pillar = (cx: number, cz: number, r: number) => {
+      const t = Math.hypot(x - cx, z - cz) / r;
+      // Weathered buttresses beneath a narrower band of resistant rock.
+      const flutes = 0.057 * Math.sin(x * 0.32) + 0.11 * Math.sin(x * 0.13 + phase);
+      const face = t + flutes + 0.34 * (v - 0.6);
+      return 0.43 * (1 - THREE.MathUtils.smoothstep(face, 0.37, 1.42))
+        + 0.36 * (1 - THREE.MathUtils.smoothstep(face, 0.53, 0.86))
+        + 0.21 * (1 - THREE.MathUtils.smoothstep(face, 0.31, 0.55));
+    };
+    const towers = z < -205 ? Math.max((81 + warmth * 31) * pillar(flank, -339, 67),
+      (102 - warmth * 39) * pillar(flank * 0.62, -294, 41), 88 * pillar(flank * 1.42, -352, 43)) : 0;
+    // Widen the transition across distant, coarser rings to suppress needles.
+    const extent = divide * 0.78 + folds + bench;
+    const blur = 44 * THREE.MathUtils.smoothstep(distance, 260, 660);
+    return 4 + folds * 0.45 + Math.max(towers, 32 * THREE.MathUtils.smoothstep(extent, 51 - blur, 64 + blur)
+      + 37 * THREE.MathUtils.smoothstep(extent, 87 - blur, 96 + blur));
   }
-  return 4 + folds + divide * (0.54 + 0.86 * v);
+  return 4 + folds + divide * (0.64 + 0.69 * v);
 }

@@ -35,30 +35,38 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">) {
   const relief = slab.b.mul(1.36).add(chip.b.mul(0.54)).sub(0.082).max(0.09);
   const stone = beds.mul(mix(float(1), relief, close)).mul(storm.mul(-0.36).add(1));
 
-  const bar = smoothstep(0.08, 0.74, shore.add(grain.mul(0.52)).add(chip.a.sub(0.5).mul(0.19)));
-  const gravel = mix(vec3(0.19, 0.147, 0.093), vec3(0.84, 0.74, 0.52),
-    smoothstep(0.04, 0.93, chip.a.add(noise).add(grain))).mul(chip.b.add(0.36));
+  // Grain size varies across the bank. Blend small stones and silt
+  // through the larger cobbles instead of tiling every wet cell alike.
+  const sand = texture(fractures, p.xz.mul(vec2(0.497, 0.671)).add(grain.mul(0.09)));
+  const coarse = smoothstep(-0.11, 0.19, noise.add(grain).add(slab.a.sub(0.5).mul(0.3)));
+  const bar = smoothstep(0.09, 0.68, shore.add(grain.mul(0.64)).add(sand.a.sub(0.5).mul(0.24)));
+  const gravel = mix(sand, chip, coarse.mul(0.79));
+  const gritColor = mix(basin ? vec3(0.32, 0.135, 0.062) : vec3(0.165, 0.141, 0.108),
+    basin ? vec3(0.95, 0.62, 0.29) : vec3(0.73, 0.68, 0.53),
+    smoothstep(0.03, 0.92, gravel.a.add(noise).add(grain))).mul(gravel.b.add(0.36));
   const sheltered = smoothstep(-0.17, 0.14, noise.add(grain.mul(0.55)).add(n.x.mul(0.18)));
   const tint = mix(vec3(0.34, 0.66, 0.68), vec3(1.24, 1.07, 0.71), sheltered);
   // Fine, wind-combed turf. Keep the hard mineral boundaries off the meadow
   // even at the closest orbit, where the gravel spans several pixels.
-  const blades = texture(field, p.xz.mul(vec2(0.54, 0.29)).add(grain.mul(0.25)));
+  const blades = texture(field, p.xz.mul(vec2(0.41, 0.26)).add(grain.mul(1.01)).add(noise.mul(0.74)));
   const grass = turf.mul(mix(vec3(1), tint.mul(blades.r.sub(0.5).mul(0.84).add(1)), close));
   const bank = basin ? mix(grass, vec3(0.085, 0.23, 0.09), smoothstep(0.02, 0.4, shore)) : grass;
-  const land = mix(mix(bank, gravel, bar.mul(0.89)), stone, rock);
+  const mud = wet.mul(bar.oneMinus()).mul(0.73);
+  const soil = mix(bank, vec3(0.11, 0.071, 0.046), mud);
+  const land = mix(mix(soil, gritColor, bar), stone, rock);
 
   // Project the slopes of the blended layers onto the local tangent plane.
   const a = top.rg.sub(0.5).mul(weights.y);
   const b = side.rg.sub(0.5).mul(weights.x);
   const c = face.rg.sub(0.5).mul(weights.z);
   const joint = vec3(a.x.add(c.x), b.y.add(c.y).mul(1.5), a.y.add(b.x));
-  const grit = chip.rg.sub(0.5).mul(rock.mul(0.56).add(bar.mul(0.67)));
+  const grit = gravel.rg.sub(0.5).mul(rock.mul(0.56).add(bar.mul(0.67)));
   const fine = grit.add(blades.gb.sub(0.5).mul(rock.oneMinus()).mul(0.32));
   const gradient = joint.mul(rock.mul(1.67)).add(vec3(fine.x, 0, fine.y));
   const tangent = gradient.sub(n.mul(dot(n, gradient)));
   const material = new THREE.MeshStandardNodeMaterial();
   material.normalNode = transformNormalToView(normalize(n.add(tangent.mul(close))));
-  material.colorNode = land.mul(groundLight).mul(wet.mul(-0.28).add(1));
+  material.colorNode = land.mul(groundLight).mul(wet.mul(-0.44).add(1));
   material.roughnessNode = mix(float(0.95), float(0.46), wet.max(rock.mul(storm)));
   return material;
 }

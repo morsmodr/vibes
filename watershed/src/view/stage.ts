@@ -1,3 +1,4 @@
+import { bearing, pitch, warmth } from "./light.ts";
 import { descent, firstPaint } from "./flyover.ts";
 import { basin } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
@@ -10,9 +11,10 @@ import { MAX_HEIGHT } from "../terrain.ts";
 
 export const SIZE = 256; // world units across the map, whatever the grid
 
-const CLEAR_SKY = new THREE.Color(basin ? "#ffd699" : "#bedcea");
-const STORM_SKY = new THREE.Color(basin ? "#8a8480" : "#718799");
-const SUN_DIR = new THREE.Vector3(0.055, 0.88, -0.997).normalize();
+const CLEAR_SKY = new THREE.Color(basin ? "#ffdba6" : "#97c5e8")
+  .lerp(new THREE.Color(basin ? "#ffa274" : "#ffdbb2"), warmth * 0.71);
+const STORM_SKY = new THREE.Color(basin ? "#827f87" : "#627c94");
+const SUN_DIR = new THREE.Vector3(bearing, pitch, -1).normalize();
 
 /** Direction to the sun, for materials that light themselves. */
 export const sunDir = uniform(SUN_DIR);
@@ -64,7 +66,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   controls.maxDistance = SIZE * 1.65;
 
   scene.add(new THREE.HemisphereLight(basin ? "#ffe3c5" : "#d6e9ff", "#5b654c", 1.1));
-  const sun = new THREE.DirectionalLight("#ffebbf", 2.6);
+  const sun = new THREE.DirectionalLight(basin ? "#ffe1aa" : "#ffeabe", 3.45);
   sun.position.copy(SUN_DIR).multiplyScalar(SIZE);
   sun.castShadow = true;
   const sunIntensity = sun.intensity;
@@ -124,6 +126,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     },
     render() {
       scene.userData.firstWater?.();
+      scene.userData.clearSites?.();
       if (groundAt) {
         const d = camera.position.distanceTo(controls.target);
         const y = THREE.MathUtils.lerp(floor, 29, THREE.MathUtils.smoothstep(d, 40, 145));

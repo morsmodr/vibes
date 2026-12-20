@@ -1,6 +1,8 @@
 import { basin } from "./place.ts";
 // The ground: a mesh of the heightfield, its colours, and the texture the water shader reads.
 
+import { nearestWater } from "../houses.ts";
+import { groves } from "./groves.ts";
 import { talus } from "./stone.ts";
 import { ground } from "./ground.ts";
 import { createRanges } from "./ranges.ts";
@@ -60,10 +62,35 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     (wx: number, wz: number) => heights[index(wz) * n + index(wx)]);
   aim(focus.x, focus.y);
   let stones: ReturnType<typeof talus> | undefined;
+  let floodplain: ReturnType<typeof nearestWater> | undefined;
+  let trees: ReturnType<typeof groves> | undefined;
   scene.userData.firstWater = () => {
     if (!waterDepth?.some(d => d > 0.3)) return;
     stones = talus(n, cell, heights, waterDepth);
-    scene.add(stones.mesh);
+    // The mature vegetation follows the initial river, even after a diversion.
+    floodplain = nearestWater(n, heights, waterDepth, basin ? 8 : 21);
+    const { distance, surface } = floodplain;
+    const stand = groves(n, cell, heights, waterDepth, distance, surface);
+    trees = stand;
+    for (let i = 0; i < heights.length; i++) {
+      c.fromBufferAttribute(col, i);
+      riparian(i, c);
+      col.setXYZ(i, c.r, c.g, c.b);
+    }
+    col.needsUpdate = true;
+    ranges.patch();
+    scene.add(stones.mesh, trees.mesh);
+    // Homes and fields enter as groups after the first depth upload.
+    // Clear their immediate surroundings once, after placement.
+    let seen = 0;
+    scene.userData.clearSites = () => {
+      while (seen < scene.children.length) {
+        const site = scene.children[seen++];
+        if (!(site instanceof THREE.Group)) continue;
+        stand.patch({ x0: index(site.position.x) - 5, y0: index(site.position.z) - 5, w: 10, h: 10 });
+        scene.userData.invalidateShadows?.();
+      }
+    };
     let best = Infinity, target = -1;
     for (let i = 0; i < waterDepth.length; i++) {
       const x = i % n, y = Math.floor(i / n);
@@ -82,6 +109,14 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   geometry.setAttribute("color", col);
   const grass = new THREE.Color("#deb85c"), moss = new THREE.Color(basin ? "#826128" : "#11644a");
   const c = new THREE.Color(), v = new THREE.Vector3();
+  const sedge = new THREE.Color(basin ? "#729045" : "#29704b");
+  function riparian(i: number, color: THREE.Color) {
+    if (!floodplain) return;
+    const { distance, surface } = floodplain;
+    const reach = 1 - smoothstep(distance[i], 1, basin ? 8 : 11);
+    const damp = 1 - smoothstep(heights[i] - surface[i], 0.5, 3.2);
+    color.lerp(sedge, reach * damp * (basin ? 0.94 : 0.69));
+  }
   let soakedVersion = -1;
   function update(rect: Rect) {
     const x0 = Math.max(0, rect.x0 - 3), x1 = Math.min(n, rect.x0 + rect.w + 3);
@@ -108,6 +143,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
         soil(c, h, Math.sqrt(dx * dx + dz * dz), hollow);
         const exposure = THREE.MathUtils.clamp(-hollow + dx * 0.33, -1, 1);
         c.lerp(exposure > 0 ? grass : moss, Math.abs(exposure) * (1 - smoothstep(h, 13, 25)) * 0.6);
+        riparian(i, c);
         v.set(dx, 1, dz).normalize();
         col.setXYZ(i, c.r, c.g, c.b);
         pos.setY(i, h);
@@ -168,7 +204,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   };
   mesh.receiveShadow = true;
   mesh.castShadow = true;
-  const ranges = createRanges(n, cell, heights, colors, normal);
+  const ranges = createRanges(n, cell, heights, colors, normal, wet);
   const texture = gridTexture(n, heights); // shares the array, so edits reach the water shader
   scene.add(mesh, ranges.mesh);
 
@@ -179,6 +215,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     patch(rect: Rect) {
       update(rect);
       stones?.patch(rect);
+      trees?.patch(rect);
       scene.userData.invalidateShadows?.();
       texture.needsUpdate = true;
       if (rect.x0 <= 3 || rect.y0 <= 3 || rect.x0 + rect.w >= n - 3 || rect.y0 + rect.h >= n - 3) {

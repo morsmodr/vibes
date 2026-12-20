@@ -96,6 +96,12 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
       indices.push(index);
     }
   }
+  return scatter(mesh, indices, n);
+}
+
+// Both the trees and the loose rock clear from a freshly worked patch.
+export function scatter(mesh: THREE.InstancedMesh, indices: number[], n: number) {
+  const pose = new THREE.Matrix4(), color = new THREE.Color();
   mesh.count = indices.length;
   mesh.receiveShadow = mesh.castShadow = true;
   function patch(rect: Rect) {
@@ -105,9 +111,9 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
       // Fill the hole with the last instance, keeping the draw compact.
       const last = --mesh.count;
       indices[j] = indices[last];
-      mesh.getMatrixAt(last, pose.matrix);
+      mesh.getMatrixAt(last, pose);
       mesh.getColorAt(last, color);
-      mesh.setMatrixAt(j, pose.matrix);
+      mesh.setMatrixAt(j, pose);
       mesh.setColorAt(j, color);
       mesh.instanceMatrix.needsUpdate = true;
       mesh.instanceColor!.needsUpdate = true;
