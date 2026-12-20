@@ -220,6 +220,8 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 
 - **Checks on the shared M4.** Compared 42, 777 and 5 in sun and storm on desktop and phone viewports. Against the previous view, seed 42 uncapped WebGPU completion after 150 warm frames went from 2.25 to 2.49 ms at 1280×800 and 1.99 to 2.22 ms at 390×844 at 2×. Both renderers held about 60 fps in spring. Brush p95 went from 18.4 to 18.3 ms, still above 18 ms. No physical phone test. The separate read-only inflow method (#20) passed all seven revised metrics before the view changes.
 
+- **Homes and fields (#21).** The view now owns the marker visuals. Replace the flags and raised discs with small camera symbols and crops following the terrain triangles. A merged cottage keeps its roof height and shows a drying high-water mark from the same 3×3 footprint used by the rules. Its walls intersect the rendered flood. The overview camera keeps its own pins. Checked four planted fields on seed 1, two spring losses and the five-pin overview in headless Chrome. The desktop close-up accepted brush edits. Uncapped WebGPU completion with four fields at 1280×800 moved from 2.48 to 2.51 ms on the shared M4.
+
 ### Stream 3: interface
 
 - **The screen follows `design/target-frame.html`.** `src/hud/hud.ts` builds it, `src/hud/year.ts` draws the year curve from the rates in `src/weather.ts`, and `src/view/markers.ts` draws fields, their flags and the ring under the pointer.

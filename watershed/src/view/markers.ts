@@ -1,98 +1,257 @@
-// What the player puts on the land: fields with their flags, and the ring under the pointer.
-// Pink marks the player's hand, so homes (which the player does not place) never carry it.
-
 import type { YearState } from "../contract.ts";
 import * as THREE from "three/webgpu";
+import { attribute, mix, positionLocal, smoothstep, texture, uniform, uv, vec3 } from "three/tsl";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { FARM_RADIUS, type Farm } from "../farms.ts";
+import { HOME } from "../tuning.ts";
+import { waterDepth } from "./land.ts";
+import { groundLight } from "./atmosphere.ts";
+import { basin } from "./place.ts";
 
-const FLAG = "#ff4f93";
-const FIELD = { healthy: new THREE.Color("#6f9a3a"), dry: new THREE.Color("#d2b24c"), dead: new THREE.Color("#6e5f4f") };
-const POLE_HEIGHT = 6.5;
+const BRUSH = "#ff4f93";
 const RING_POINTS = 48;
+const ROOF = 1.8;
+const FIELD = { healthy: new THREE.Color("#92bd42"), dry: new THREE.Color("#dfac45"), dead: new THREE.Color("#775438") };
 
-const fieldGeo = new THREE.CylinderGeometry(FARM_RADIUS, FARM_RADIUS + 0.6, 1, 24).translate(0, -0.3, 0);
-const poleGeo = new THREE.CylinderGeometry(0.14, 0.14, POLE_HEIGHT, 6).translate(0, POLE_HEIGHT / 2, 0);
-const poleMat = new THREE.MeshBasicMaterial({ color: "#1d2a27" });
-const pennantGeo = new THREE.BufferGeometry();
-pennantGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([0, POLE_HEIGHT, 0, 0, POLE_HEIGHT - 2.4, 0, 3.8, POLE_HEIGHT - 1.2, 0]), 3));
-const pennantMat = new THREE.MeshBasicMaterial({ color: FLAG, side: THREE.DoubleSide }); // unlit: the flag reads the same in sun and storm
+// One merged draw per cottage. Extend the foundation down into the slope,
+// leaving the roof in place even when the water reaches the eaves.
+function cottage() {
+  const parts: THREE.BufferGeometry[] = [];
+  function box(w: number, h: number, d: number, x: number, y: number, z: number, tint: string, tilt = 0) {
+    const part = new THREE.BoxGeometry(w, h, d).rotateX(tilt).translate(x, y, z);
+    const c = new THREE.Color(tint);
+    const colors = new THREE.BufferAttribute(new Float32Array(part.attributes.position.count * 3), 3);
+    for (let i = 0; i < colors.count; i++) colors.setXYZ(i, c.r, c.g, c.b);
+    part.setAttribute("color", colors);
+    parts.push(part);
+    return part;
+  }
+  box(2.55, 1.86, 1.89, 0, 0.19, 0, "#fff0cb");
+  box(2.61, 1.75, 1.96, 0, -0.725, 0, "#776353");
+  const gable = box(2.55, 0.57, 1.89, 0, 1.35, 0, "#edd4ab");
+  const ends = gable.attributes.position;
+  for (let i = 0; i < ends.count; i++) if (ends.getY(i) > 1.35) ends.setZ(i, 0);
+  gable.computeVertexNormals();
+  const tile = basin ? "#934b2a" : "#a34527";
+  for (const side of [-1, 1]) {
+    box(2.95, 0.13, 1.4, 0, 1.39, side * 0.59, tile, side * 0.5);
+    box(2.97, 0.1, 0.08, 0, 1.04, side * 1.19, "#613b2e");
+    box(0.72, 0.28, 0.46, -0.3, 0.01, side * 1.05, "#ac9073");
+    box(0.41, 0.82, 0.06, -0.3, 0.51, side * 0.96, "#412d22");
+    box(0.42, 0.41, 0.06, 0.68, 0.66, side * 0.96, "#29424a");
+    box(0.11, 0.48, 0.08, 0.96, 0.66, side * 0.96, "#466366");
+    box(0.11, 0.48, 0.08, 0.4, 0.66, side * 0.96, "#466366");
+    box(0.08, 0.48, 0.62, side * 1.27, 0.67, 0, "#365361");
+  }
+  // A small timber lean-to breaks up the silhouette and puts the
+  // threshold just above the water when the bank first gets wet.
+  box(1.48, 0.13, 0.77, -0.45, 0.92, 1.33, "#684233", 0.25);
+  for (const x of [-1.09, 0.19]) box(0.09, 2.4, 0.09, x, -0.37, 1.59, "#6d4d35");
+  box(2.97, 0.09, 0.14, 0, 1.75, 0, "#693325");
+  box(0.31, 0.93, 0.33, -0.79, 1.58, -0.37, "#695448");
+  box(0.41, 0.1, 0.42, -0.79, 2.03, -0.37, "#483731");
+  return mergeGeometries(parts);
+}
 
-const LOWERED = -(POLE_HEIGHT - 2.9); // how far the pennant slides down the pole when its field dies
+// The bed and furrows are sampled on the same triangles as the terrain.
+// R holds crop coverage, G the shading within each row and A the plot edge.
+function furrows(angle: number, seed: number) {
+  const size = 192;
+  const bytes = new Uint8Array(size * size * 4);
+  const sin = Math.sin(angle), cos = Math.cos(angle);
+  const lane = 0.36 * Math.sin(seed);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = 4 * (x + y * size);
+    const u = x / size * 2 - 1, v = y / size * 2 - 1;
+    const a = u * cos - v * sin;
+    const b = v * cos + u * sin - 0.055 * Math.sin(a * 3 + seed);
+    const edge = a ** 4 + (b * 1.2) ** 4 + 0.4 * (u * u + v * v);
+    const stripe = Math.cos((b + a * 0.04) * Math.PI * 16);
+    const fleck = Math.sin(7 * x + 4 * y) * Math.sin(y * 4.3 - x * 11);
+    const patch = Math.sin(a * 14 + seed) * Math.sin(b * 11 - a * 4);
+    const growth = Math.min(1, 0.79 + 0.26 * fleck + 0.19 * patch);
+    const headland = THREE.MathUtils.smoothstep(edge + 0.12 * fleck, 0.45, 0.77);
+    const track = THREE.MathUtils.smoothstep(Math.abs(a - lane), 0.003, 0.029);
+    const row = THREE.MathUtils.smoothstep(stripe, -0.91, -0.18);
+    bytes[i] = 255 * (1 - headland) * growth * row * track;
+    bytes[i + 1] = 255 * (0.65 + stripe * 0.12 + fleck * 0.13 + patch * 0.09);
+    bytes[i + 3] = edge < 0.87 + fleck * 0.16 ? 255 : 0;
+  }
+  const map = new THREE.DataTexture(bytes, size, size);
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
 
-interface FieldView { x: number; y: number; group: THREE.Group; flag: THREE.Group; pennant: THREE.Mesh; soil: THREE.MeshStandardMaterial }
+type Sign = "home" | "crop" | "flood" | "lost" | "withered";
+const signs = new Map<Sign, THREE.CanvasTexture>();
+function symbol(kind: Sign) {
+  const cached = signs.get(kind);
+  if (cached) return cached;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const c = canvas.getContext("2d")!;
+  c.fillStyle = kind === "lost" || kind === "withered" ? "#8e4127" : "#142d28";
+  c.strokeStyle = "#fff7d9";
+  c.lineWidth = 3;
+  c.beginPath();
+  c.arc(32, 31, 26, 0, Math.PI * 2);
+  c.fill();
+  c.stroke();
+  c.fillStyle = "#fff7d9";
+  if (kind === "home") c.fill(new Path2D("M13 31 L32 14 L51 31 H46 V46 H35 V34 H29 V46 H18 V31 Z"));
+  if (kind === "crop") c.fill(new Path2D("M30 48 L30 36 Q14 37 14 20 Q30 20 32 31 Q32 15 51 14 Q51 34 35 35 L35 48 Z"));
+  c.lineWidth = 4;
+  c.lineCap = "round";
+  if (kind === "withered") c.stroke(new Path2D("M22 21 L42 41 M42 21 L22 41"));
+  if (kind === "flood" || kind === "lost") {
+    c.stroke(new Path2D("M16 31 Q20 26 25 31 T35 31 T45 31 L49 30 M16 41 Q20 36 25 41 T35 41 T45 41 L49 40"));
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  signs.set(kind, map);
+  return map;
+}
+
+function locator() {
+  const sign = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: symbol("home"), transparent: true, depthTest: false, depthWrite: false, fog: false, sizeAttenuation: false,
+  }));
+  sign.renderOrder = 5;
+  sign.layers.set(1);
+  return sign;
+}
 
 /** heightAt gives the ground height at a fractional cell. */
 export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: number, cell: number, heightAt: (x: number, y: number) => number) {
+  // Only the player camera needs symbols. The homes overview has its own pins.
+  camera.layers.enable(1);
   const half = (n - 1) / 2;
-  const fields: FieldView[] = [];
 
   const ringGeo = new THREE.BufferGeometry();
   ringGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array((RING_POINTS + 1) * 3), 3)); // closed: the last point repeats the first
-  const ring = new THREE.Line(ringGeo, new THREE.LineBasicMaterial({ color: FLAG, depthTest: false }));
+  const ring = new THREE.Line(ringGeo, new THREE.LineBasicMaterial({ color: BRUSH, depthTest: false }));
   ring.renderOrder = 10;
   ring.frustumCulled = false; // its points move every frame
   ring.visible = false;
   scene.add(ring);
 
+  const shape = cottage();
   function addField(f: Farm) {
-    const soil = new THREE.MeshStandardMaterial({ color: FIELD.dry.clone(), roughness: 1 });
-    const disc = new THREE.Mesh(fieldGeo, soil);
-    disc.receiveShadow = true;
-    const flag = new THREE.Group();
-    const pennant = new THREE.Mesh(pennantGeo, pennantMat);
-    flag.add(new THREE.Mesh(poleGeo, poleMat), pennant);
-    const group = new THREE.Group();
-    group.add(disc, flag);
-    group.position.set((f.x - half) * cell, heightAt(f.x, f.y), (f.y - half) * cell);
-    flag.scale.setScalar(0.01);
+    const crop = uniform(FIELD.dry.clone());
+    const wet = uniform(0);
+    const material = new THREE.MeshStandardNodeMaterial({ alphaTest: 0.5, roughness: 0.91 });
+    const { x, y } = f;
+    // Run the furrows along the contour at the field margin.
+    const radius = Math.round(FARM_RADIUS / cell);
+    const margin = radius + 2;
+    const dx = heightAt(x + margin, y) - heightAt(x - margin, y);
+    const dy = heightAt(x, y + margin) - heightAt(x, y - margin);
+    const texel = texture(furrows(Math.atan2(-dx, dy) + 0.13 * Math.sin(x + y), x + y), uv());
+    const earth = vec3(0.207, 0.124, 0.049);
+    const tone = mix(earth, crop, texel.r).mul(texel.g.add(0.32));
+    material.colorNode = tone.mul(groundLight.mul(0.81).add(0.35)).mul(wet.mul(-0.51).add(1));
+    material.opacityNode = texel.a;
+    const size = radius * 2;
+    const geometry = new THREE.PlaneGeometry(size * cell, size * cell, size, size);
+    geometry.rotateX(-Math.PI / 2);
+    const group = new THREE.Group(), sign = locator();
+    const plot = new THREE.Mesh(geometry, material);
+    plot.receiveShadow = true;
+    group.add(plot, sign);
+    function seat() {
+      const floor = heightAt(x, y);
+      group.position.set((x - half) * cell, floor, (y - half) * cell);
+      const pos = geometry.attributes.position;
+      for (let j = 0; j <= size; j++) for (let i = 0; i <= size; i++) {
+        pos.setY(j * (size + 1) + i, heightAt(x + i - radius, y + j - radius) - floor + 0.045);
+      }
+      pos.needsUpdate = true;
+      geometry.computeVertexNormals();
+      geometry.computeBoundingSphere();
+    }
+    seat();
     scene.add(group);
-    fields.push({ x: f.x, y: f.y, group, flag, pennant, soil });
+    return { group, sign, crop, wet, seat };
   }
 
-  const homes: THREE.Group[] = [];
-  const wall = new THREE.BoxGeometry(3.2, 2.3, 2.8).translate(0, 0.75, 0);
-  const roofHeight = 1.9, roofCentre = 2.84;
-  const roof = new THREE.ConeGeometry(3, roofHeight, 4).rotateY(Math.PI / 4).translate(0, roofCentre, 0);
-  const slate = new THREE.MeshStandardMaterial({ color: "#37444c" });
-  const lime = new THREE.MeshStandardMaterial({ color: "#fff5dc" });
-  const soaked = new THREE.MeshStandardMaterial({ color: "#696760" });
+  function addHome(h: YearState["homes"][number]) {
+    const group = new THREE.Group(), sign = locator();
+    const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.86 });
+    const highWater = uniform(-1), damage = uniform(0);
+    const dry = smoothstep(highWater.sub(0.11), highWater.add(0.07), positionLocal.y);
+    const tint = attribute("color", "vec3");
+    material.colorNode = tint.mul(dry.mul(0.62).add(0.38)).mul(damage.mul(-0.53).add(1));
+    const house = new THREE.Mesh(shape, material);
+    house.rotation.y = 0.87 * Math.sin(h.x + 0.3 * h.y);
+    house.castShadow = house.receiveShadow = true;
+    function seat() {
+      group.position.set((h.x - half) * cell, heightAt(h.x, h.y), (h.y - half) * cell);
+    }
+    seat();
+    group.add(house, sign);
+    scene.add(group);
+    return { group, sign, highWater, damage, seat };
+  }
+
+  // Use the same 3×3 footprint as the rules. The UI contract only
+  // exposes the location and loss, not the Home simulation state.
+  function standingWater(x: number, y: number) {
+    if (!waterDepth) return 0;
+    let sum = 0;
+    for (let j = y - 1; j <= y + 1; j++) {
+      const p = j * n + x;
+      sum += waterDepth[p - 1] + waterDepth[p] + waterDepth[p + 1];
+    }
+    return sum / 9;
+  }
+
+  const fields: ReturnType<typeof addField>[] = [];
+  const homes: ReturnType<typeof addHome>[] = [];
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const target = new THREE.Color();
+  function locate(site: { group: THREE.Group; sign: THREE.Sprite }, kind: Sign, top: number) {
+    const { sign, group } = site;
+    const unit = 2 / (innerHeight * camera.projectionMatrix.elements[5]);
+    const pixel = unit * camera.position.distanceTo(group.position);
+    const opacity = kind === "home" ? THREE.MathUtils.smoothstep(pixel, 0.14, 0.23) : 1;
+    sign.visible = opacity > 0;
+    sign.material.opacity = opacity;
+    sign.scale.setScalar(unit * (kind === "home" ? 15 : 18));
+    sign.position.y = top + pixel * 15;
+    sign.material.map = symbol(kind);
+  }
   return {
-    /** Shows the fields: adds new ones, raises their flags and eases their colour toward their health. */
     update(farms: Farm[], houses: YearState["homes"], dt: number) {
+      const ease = still.matches ? 1 : 1 - Math.exp(-dt * 5);
       for (const h of houses) {
-        let house = homes[h.id];
-        if (!house) {
-          house = homes[h.id] = new THREE.Group();
-          house.add(new THREE.Mesh(wall, lime), new THREE.Mesh(roof, slate));
-          house.children.forEach(part => { part.castShadow = true; });
-          house.position.set((h.x - half) * cell, heightAt(h.x, h.y), (h.y - half) * cell);
-          scene.add(house);
-        }
-        (house.children[0] as THREE.Mesh).material = h.loss ? soaked : lime;
-        house.scale.y = h.loss ? 0.6 : 1;
+        const site = homes[h.id] ??= addHome(h);
+        const depth = standingWater(h.x, h.y);
+        // A damp high-water mark recedes slowly, but the actual water mesh
+        // determines what disappears below the surface.
+        site.highWater.value = Math.max(depth, site.highWater.value - dt * 0.075);
+        site.damage.value += ((h.loss ? 1 : 0) - site.damage.value) * ease;
+        locate(site, h.loss ? "lost" : depth >= HOME.floodDepth ? "flood" : "home", Math.max(ROOF + 0.34, depth));
       }
-      while (fields.length < farms.length) addField(farms[fields.length]);
-      const ease = still.matches ? 1 : 1 - Math.exp(-dt * 4);
       farms.forEach((f, i) => {
-        const v = fields[i];
+        const site = fields[i] ??= addField(f);
+        const depth = waterDepth?.[f.y * n + f.x] ?? 0;
         if (f.state === "dead") target.copy(FIELD.dead);
         else target.copy(FIELD.dry).lerp(FIELD.healthy, f.health);
-        v.soil.color.lerp(target, ease);
-        v.pennant.position.y += ((f.state === "dead" ? LOWERED : 0) - v.pennant.position.y) * ease;
-        const s = v.flag.scale.x;
-        v.flag.scale.setScalar(still.matches ? 1 : s + (1 - s) * (1 - Math.exp(-dt * 8))); // the flag goes up when the field is planted
-        v.flag.rotation.y = Math.atan2(camera.position.x - v.group.position.x, camera.position.z - v.group.position.z); // face the camera
+        site.crop.value.lerp(target, ease);
+        site.wet.value += ((f.state === "flooded" ? 1 : Math.min(1, depth * 3)) - site.wet.value) * ease;
+        const lost = f.cause === "withered" ? "withered" : "lost";
+        locate(site, f.state === "dead" ? lost : f.state === "flooded" ? "flood" : "crop", depth + 0.68);
       });
     },
     roof(id: number) {
-      const house = homes[id];
-      return house.localToWorld(new THREE.Vector3(0, roofCentre + roofHeight / 2, 0));
+      return homes[id].group.localToWorld(new THREE.Vector3(0, ROOF, 0));
     },
-    /** Puts the fields back on the ground after it changed under them. */
     reseat() {
-      for (const v of fields) v.group.position.y = heightAt(v.x, v.y);
+      for (const field of fields) field.seat();
+      for (const house of homes) house.seat();
     },
     /** Draws the ring on the ground around a cell, with its radius in cells. Pass null to hide it. */
     ring(at: { x: number; y: number } | null, radius = 0) {
