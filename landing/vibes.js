@@ -36,18 +36,24 @@ function show() {
     const video = panel.querySelector("video");
     if (video) on ? video.play().catch(() => {}) : video.pause();
     on ? drawings.get(panel)?.start() : drawings.get(panel)?.stop();
+    // Start loading the apps either side, so moving to one does not wait on the network.
+    if (video && moving && Math.abs(panels.indexOf(panel) - panels.indexOf(current)) === 1) video.preload = "auto";
     links.get(panel).toggleAttribute("aria-current", panel === current);
   }
 }
 
-// The app on screen is the one crossing the middle of the window.
-const middle = new IntersectionObserver((entries) => {
-  const entry = entries.find((e) => e.isIntersecting);
-  if (!entry) return;
-  current = entry.target;
+// The app on screen. Chrome says which app a scroll will settle on as soon as it knows (a swipe that
+// will carry on, a key, a wheel notch), so the next app is already playing when it arrives.
+// Elsewhere, and after every scroll, it is the app nearest the top of the window.
+function settle(panel = panels.reduce((a, b) => Math.abs(b.offsetTop - scrollY) < Math.abs(a.offsetTop - scrollY) ? b : a)) {
+  if (panel === current || !panels.includes(panel)) return;
+  current = panel;
   show();
-}, { rootMargin: "-50% 0px -50% 0px" });
-for (const panel of panels) middle.observe(panel);
+}
+for (const type of ["scrollsnapchanging", "scrollsnapchange"]) document.addEventListener(type, (event) => settle(event.snapTargetBlock));
+addEventListener("scrollend", () => settle());
+addEventListener("scroll", () => { if (!("onscrollsnapchanging" in window)) settle(); }, { passive: true });
+addEventListener("load", () => settle());
 
 // A name in the list goes straight to its app.
 list.addEventListener("click", (event) => {
