@@ -258,7 +258,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     seat();
     group.add(house, sign, reflection);
     scene.add(group);
-    return { group, sign, highWater, damage, warn, seat };
+    return { group, sign, highWater, damage, light, warn, seat };
   }
 
   // Use the same 3×3 footprint as the rules. The UI contract only
@@ -312,8 +312,11 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         locate(site, f.state === "dead" ? lost : f.state === "flooded" ? "flood" : "crop", depth + 0.68);
       });
     },
-    roof(id: number) {
-      return homes[id].group.localToWorld(new THREE.Vector3(0, ROOF, 0));
+    warning(id: number) {
+      return homes[id].light.value;
+    },
+    roof(id: number, out = new THREE.Vector3()) {
+      return homes[id].group.localToWorld(out.set(0, ROOF, 0));
     },
     reseat() {
       for (const field of fields) field.seat();

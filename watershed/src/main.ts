@@ -15,6 +15,7 @@ import { createWater, type DepthAt } from "./view/water.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";
 import { DETAIL_RADIUS } from "./hud/earthwork.ts";
 import type { Traces } from "./hud/runoff.ts";
+import { createEdgeLights } from "./hud/edges.ts";
 import { createHomeMap } from "./hud/homes.ts";
 import { createHud, type Tool } from "./hud/hud.ts";
 
@@ -256,6 +257,7 @@ const hud = createHud(root, {
     act({ type: "start" });
   },
 });
+const edgeLights = createEdgeLights(root, camera);
 const homeMap = createHomeMap(root, camera, {
   n: N,
   height: heightAt,
@@ -327,6 +329,8 @@ renderer.setAnimationLoop(() => {
 
   if (homeMap.open) renderer.render(scene, homeMap.camera);
   else render();
+  // Project with the final camera for this frame, including the orbit and zoom.
+  if (game?.mode === "playing" && markers) edgeLights(game, markers);
   timing.frameMs = performance.now() - t0;
   frames++;
   const now = performance.now();
