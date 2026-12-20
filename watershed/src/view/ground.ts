@@ -57,9 +57,9 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   const bar = smoothstep(0.095, 0.81, shore.add(grain.mul(0.49)).add(sand.a.sub(0.5).mul(0.19)))
     .mul(deposit.mul(0.55).add(0.45));
   const gravel = mix(sand, chip, coarse.mul(basin ? 0.38 : 0.67));
-  const gritColor = mix(basin ? vec3(0.166, 0.105, 0.074) : vec3(0.165, 0.141, 0.108),
+  const gritColor = mix(basin ? vec3(0.117, 0.072, 0.038) : vec3(0.102, 0.086, 0.066),
     basin ? vec3(0.53, 0.44, 0.35) : vec3(0.73, 0.68, 0.53),
-    smoothstep(0.03, 0.92, gravel.a.mul(0.54).add(noise).add(grain).add(deposit.mul(0.33)))).mul(gravel.b.add(0.36));
+    smoothstep(0.03, 0.92, gravel.a.mul(0.54).add(noise).add(grain).add(deposit.mul(0.33)))).mul(gravel.b.mul(1.24).add(0.21));
   const sheltered = smoothstep(-0.17, 0.17, noise.add(wash).add(spur.mul(0.56)).add(n.x.mul(0.18)));
   const tint = mix(vec3(0.49, 0.698, 0.9), vec3(1.04, 0.944, 0.89), sheltered);
   // Let the finer texture follow soil exposure. Keep the cellular
@@ -79,9 +79,13 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     const scrub = smoothstep(0.045, 0.63, shore.add(grain.mul(0.73)).add(noise.mul(0.34)));
     bank = mix(bench, vec3(0.061, 0.109, 0.065), scrub.mul(0.78));
   }
-  const mud = wet.mul(bar.oneMinus()).mul(0.73);
-  const soil = mix(bank, vec3(0.11, 0.071, 0.046), mud);
-  let land = mix(mix(soil, gritColor, bar), stone, rock);
+  // A damp fringe under the gravel, broken by the same grains as the bed.
+  // It retreats with the soil's drying time after the river drops.
+  const stain = smoothstep(0.008, 0.5, wet.add(grain.mul(0.32)).add(gravel.a.sub(0.5).mul(0.18)))
+    .mul(shore.max(wet)).mul(close);
+  const soil = mix(bank, vec3(0.11, 0.071, 0.046), stain.mul(0.8));
+  const sediment = mix(soil, gritColor, bar.max(stain.mul(0.72)));
+  let land = mix(sediment, stone, rock);
 
   // Project the slopes of the blended layers onto the local tangent plane.
   const a = top.rg.sub(0.5).mul(weights.y);
@@ -118,7 +122,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   const tangent = detail.sub(n.mul(dot(n, detail)));
   const material = new THREE.MeshPhongNodeMaterial({ shininess: 23 });
   material.normalNode = transformNormalToView(normalize(n.add(tangent)));
-  material.colorNode = land.mul(basin ? groundLight.mul(vec3(0.81, 0.96, 1.13)) : groundLight).mul(wet.mul(-0.44).add(1));
-  material.specularNode = vec3(wet.max(rock.mul(storm)).mul(0.048).add(0.002));
+  material.colorNode = land.mul(basin ? groundLight.mul(vec3(0.81, 0.96, 1.13)) : groundLight).mul(wet.max(stain).mul(-0.47).add(1));
+  material.specularNode = vec3(wet.max(stain).max(rock.mul(storm)).mul(0.063).add(0.002));
   return material;
 }
