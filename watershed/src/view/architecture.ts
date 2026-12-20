@@ -32,13 +32,15 @@ export function houseTexture() {
 const beam = 0x68412e, dark = 0x422d25, cream = 0xfff1ce;
 const sides = [-1, 1];
 type Point = [number, number, number];
+type Lamp = { room: number; brightness: number; dusk: number };
 
 // Build in world units, with the entrance facing +Z. Each wall can be
 // detailed face-on by turning the work through a quarter turn. All parts,
 // including the emissive panes, end up in one indexed draw per home.
-function model(accent: number, stone: number) {
+function model(accent: number, stone: number, lamp: Lamp) {
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const uvs: number[] = [], panes: number[] = [], finishes: number[] = [];
+  const windows: { x: number; y: number; heading: number; pane: number; end: number }[] = [];
   const tint = new THREE.Color();
   let cos = 1, sin = 0, heading = 0;
   function turn(quarter: number) {
@@ -47,7 +49,7 @@ function model(accent: number, stone: number) {
     sin = Math.round(Math.sin(quarter * Math.PI / 2));
   }
   function face(color: number, finish: number, a: Point, b: Point, c: Point, d?: Point) {
-    const start = panes.length;
+    const start = positions.length / 3;
     tint.setHex(color);
     const width = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
     const points = d ? [a, b, c, d] : [a, b, c];
@@ -58,7 +60,7 @@ function model(accent: number, stone: number) {
       // valley shadow map is too coarse for the underside of a window.
       const shade = glass ? (i < 2 ? .45 : 1.8) : 1.25 + .26 * Math.min(y, 1);
       colors.push(tint.r * shade, tint.g * shade, tint.b * shade);
-      panes.push(glass ? 1 : 0);
+      panes.push(glass ? 1 : 0, 0);
       for (let k = 1; k <= 4; k++) finishes.push(k === finish ? 1.65 : 0);
       const dx = x - a[0], dy = y - a[1], dz = z - a[2];
       const u = (dx * (b[0] - a[0]) + dy * (b[1] - a[1]) + dz * (b[2] - a[2])) / width;
@@ -92,9 +94,12 @@ function model(accent: number, stone: number) {
   function window(x: number, y: number, z: number, w: number, h: number, shutters = false) {
     box(x, y, z + .012, w + .09, h + .085, .055, dark);
     const l = x - w / 2, r = x + w / 2, b = y - h / 2, t = y + h / 2, front = z + .042;
+    const pane = panes.length;
     face(0x477480, Glass, [l, b, front], [r, b, front], [r, t, front], [l, t, front]);
     box(x, y, z + .05, .025, h, .025, cream);
     box(x, y - h / 2 - .035, z + .055, w + .15, .055, .105, cream);
+    // Leave the small attic light above the chalet balcony dark.
+    if (h > .2) windows.push({ x, y, heading, pane, end: panes.length });
     if (shutters) for (const s of sides) box(x + s * (w / 2 + .12), y, z + .03, .14, h + .06, .06, accent, Timber);
   }
   const threshold = { x: 0, z: 0 };
@@ -148,6 +153,24 @@ function model(accent: number, stone: number) {
   }
 
   function geometry(fenceStart: number) {
+    // Choose a real front room, then its nearest side window on the same
+    // floor. A side wall's local X runs toward the back on the right.
+    const front = windows.filter(w => w.heading === 0);
+    const room = front[Math.floor(lamp.room * front.length)];
+    const side = Math.sign(room.x);
+    const adjacent = side && windows.filter(w => w.heading === side && Math.abs(w.y - room.y) < .2)
+      .sort((a, b) => side * (a.x - b.x))[0];
+    function lightWindow({ pane, end }: typeof room, glow: number) {
+      // The first channel is the flood mask. Grade the second from a
+      // warm lower corner to cooler glass, with a trace on sash and sill.
+      const corners = [1, .8, .2, .32];
+      for (let i = pane; i < end; i += 2) {
+        panes[i + 1] = glow * (corners[(i - pane) / 2] ?? .09);
+      }
+    }
+    lightWindow(room, lamp.brightness);
+    if (adjacent) lightWindow(adjacent, lamp.brightness * .68);
+
     // Put the fence before the house and the path after it. Each end
     // can then be clipped independently with the same indexed draw.
     indices.unshift(...indices.splice(fenceStart));
@@ -156,7 +179,7 @@ function model(accent: number, stone: number) {
     shape.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
     shape.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
     shape.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-    shape.setAttribute("pane", new THREE.Float32BufferAttribute(panes, 1));
+    shape.setAttribute("pane", new THREE.Float32BufferAttribute(panes, 2));
     shape.setAttribute("finish", new THREE.Float32BufferAttribute(finishes, 4));
     shape.computeVertexNormals();
     return shape;
@@ -496,12 +519,18 @@ export function village(seed: number, basin: boolean) {
   }
   const offset = Math.floor(random() * 3);
   const order = random() < .5 ? [0, 1, 2, 1, 0] : [0, 1, 2, 0, 1];
+  // Stagger the households across the range from a shower to a full storm.
+  const lamps = order.map((_, id) => ({
+    dusk: .32 + .09 * ((2 * id + offset) % order.length + random()),
+    brightness: .72 + .28 * random(),
+    room: random(),
+  }));
   return (id: number, ground: Ground) => {
     const repeat = id >= 3;
     const index = order[id];
     const design = designs[index];
     const paint = paints[(offset + index + Number(repeat)) % 3];
-    const house = model(paint, basin ? 0xbc815c : 0x938576);
+    const house = model(paint, basin ? 0xbc815c : 0x938576, lamps[id]);
     design(house, repeat);
     const details = seededRandom(Math.imul(seed, 0x85ebca6b) ^ (id + 1) * 73991);
     const side = details() < .5 ? -1 : 1;
@@ -514,6 +543,6 @@ export function village(seed: number, basin: boolean) {
     }
     const site = yard(house, ground, basin, design === farmhouse || design === ranch, side, details);
     site.shape.name = design.name;
-    return site;
+    return { ...site, dusk: lamps[id].dusk };
   };
 }

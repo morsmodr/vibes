@@ -6,7 +6,7 @@ import { FARM_RADIUS, type Farm } from "../farms.ts";
 import { HOME } from "../tuning.ts";
 import { sandbags, savedHome } from "../hud/icons.ts";
 import { gridGeometry, waterDepth } from "./land.ts";
-import { groundLight } from "./atmosphere.ts";
+import { groundLight, storm } from "./atmosphere.ts";
 import { basin, key } from "./place.ts";
 import { chimneySmoke } from "./smoke.ts";
 import { houseTexture, village } from "./architecture.ts";
@@ -24,7 +24,7 @@ function bagRing() {
   for (let i = 0; i < p.count; i++) p.setXYZ(i, round(p.getX(i)) * .49, round(p.getY(i)) * .2, round(p.getZ(i)) * .34);
   sack.computeVertexNormals();
   sack.setAttribute("finish", new THREE.BufferAttribute(new Float32Array(p.count * 4), 4));
-  sack.setAttribute("pane", new THREE.BufferAttribute(new Float32Array(p.count), 1));
+  sack.setAttribute("pane", new THREE.BufferAttribute(new Float32Array(p.count * 2), 2));
   const parts = [];
   for (let i = 0; i < 32; i++) {
     const upper = i >= 16;
@@ -218,8 +218,10 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     const grain = texture(finishes, uv()).sub(.5).dot(attribute("finish", "vec4"));
     const tint = attribute("color", "vec3").mul(grain.add(1));
     material.colorNode = tint.mul(dry.mul(0.62).add(0.38)).mul(damage.mul(-0.53).add(1));
-    const light = uniform(0);
-    material.emissiveNode = vec3(2.5, 1.25, 0.25).mul(attribute("pane", "float")).mul(light);
+    const light = uniform(0), lamp = uniform(0);
+    const pane = attribute("pane", "vec2");
+    const warning = vec3(2.5, 1.25, 0.25).mul(pane.x).mul(light);
+    material.emissiveNode = warning.add(vec3(.68, .285, .105).mul(pane.y).mul(lamp));
     const reflection = new THREE.Mesh(gridGeometry(reach * 2 + 1, cell), new THREE.MeshBasicMaterial({
       map: lightMap, transparent: true, depthWrite: false, fog: false, toneMapped: false,
     }));
@@ -279,7 +281,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     seat();
     group.add(house, sign, reflection, wall);
     scene.add(group);
-    return { group, chimney, sign, highWater, damage, light, warn, seat, wall, placed: 0 };
+    return { group, chimney, sign, highWater, damage, light, lamp, dusk: site.dusk, warn, seat, wall, placed: 0 };
   }
 
   // Use the same 3×3 footprint as the rules. The UI contract only
@@ -371,6 +373,10 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         site.highWater.value = Math.max(depth, site.highWater.value - dt * 0.075);
         site.damage.value += ((h.loss ? 1 : 0) - site.damage.value) * ease;
         site.warn(mode === "playing" && !h.loss, depth, HOME.floodDepth + (h.sandbag ?? 0), dt);
+        // Follow the already eased cloud cover. Only flood danger lights
+        // every pane, spills onto the bank or triggers an edge warning.
+        const dim = THREE.MathUtils.smoothstep(storm.value, site.dusk, site.dusk + .23);
+        site.lamp.value = h.loss ? 0 : dim * Math.max(0, 1 - 3.5 * site.light.value);
         // Show a placement only after the worker accepts it. Keep the bags
         // on the ground even when a later flood overtops the doorstep.
         if (h.sandbag && !site.wall.visible) {
