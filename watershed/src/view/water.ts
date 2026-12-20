@@ -6,7 +6,7 @@ import * as THREE from "three/webgpu";
 import { clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, mix, normalize, positionLocal, positionWorld, pow, reflect, select, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
 import { treeCover } from "./reflection.ts";
 import { gridGeometry } from "./land.ts";
-import { cloudOffset } from "./wind.ts";
+import { cloudOffset, windRipples } from "./wind.ts";
 import { clock, daylight, field, lowSun, skyColor, storm, sunshine } from "./atmosphere.ts";
 
 type IntNode = THREE.Node<"int">;
@@ -127,6 +127,12 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const crest = dot(wave.gb, flow);
     const slope = wave.gb.mul(0.71).add(flow.mul(crest.mul(0.92)));
     const tilt = fall.mul(0.56).add(slope.mul(chop)).add(flow.mul(wave.a.mul(rapid).mul(0.52))).toVar();
+    // Break the wind lines with the existing current texture. Only tilt
+    // reflections, leaving the shoreline, foam and signed flow intact.
+    const wind = windRipples(positionLocal.xz, clock, storm, wave.r.mul(12).add(bend.mul(24)));
+    const open = smoothstep(0.08, 0.54, vDepth).mul(rapid.oneMinus());
+    const resolved = smoothstep(0.0016, 0.006, view.y.div(distance));
+    tilt.addAssign(wind.mul(open).mul(resolved));
     // Individual impacts in sheltered pools. The ring travels outwards
     // from a jittered fixed point and vanishes before the next drop.
     const splash = float(0).toVar();
