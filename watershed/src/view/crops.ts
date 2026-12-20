@@ -1,5 +1,6 @@
 import * as THREE from "three/webgpu";
-import { attribute, mix, positionLocal, texture, uniform, vec3 } from "three/tsl";
+import { attribute, float, int, mix, positionLocal, positionWorld, smoothstep, texture, uniform, varying, vec3 } from "three/tsl";
+import type { DepthAt } from "./water.ts";
 import type { Farm } from "../farms.ts";
 import { seededRandom } from "../random.ts";
 import { field, groundLight } from "./atmosphere.ts";
@@ -17,30 +18,44 @@ const palette = {
 };
 type Vertex = [number, number, number];
 
-function cropMaterial() {
+// Use the same four depth samples as the river grid around each root.
+// Interpolate saturation, not water height: one deep cell should not
+// blacken a whole bed, and only the water surface can show a flood.
+function saturation(n: number, cell: number, depthAt: DepthAt) {
+  const p = positionWorld.xz.div(cell).add((n-1)/2).clamp(0, n-1);
+  const uv = p.fract();
+  const sample = (dx: number, dy: number) =>
+    smoothstep(.01, .26, depthAt(int(p.x.add(dx).min(n-1)), int(p.y.add(dy).min(n-1))));
+  return varying(mix(mix(sample(0,0), sample(1,0), uv.x), mix(sample(0,1), sample(1,1), uv.x), uv.y));
+}
+
+function cropMaterial(n: number, cell: number, depthAt?: DepthAt) {
   const material = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide, alphaTest: .5 });
   // Every crop has the same vertex layout. Reuse the compiled graph while
   // binding the health, stress and water of this particular field per draw.
   const state = uniform(new THREE.Vector3()).onObjectUpdate(({ object }) => object!.userData.cropState);
-  const growth = state.x, stress = state.y, wet = state.z;
+  const growth = state.x, stress = state.y;
+  const wet = state.z.max(depthAt ? saturation(n, cell, depthAt) : float(0));
   const cover = attribute("canopy", "vec3");
   material.positionNode = positionLocal.add(vec3(0, cover.y.mul(growth.sub(1)), 0));
   const base = attribute("color", "vec3");
-  const tint = mix(base, vec3(.31,.145,.048), cover.x.mul(stress));
+  const spent = mix(vec3(.37,.204,.067), vec3(.154,.089,.046), wet);
+  const tint = mix(base, spent, cover.x.mul(stress));
   // A mipmapped grain breaks up the soil and feathers its last few
   // inches back to the native ground. Leave flood coverage to the water.
   const grit = texture(field, positionLocal.xz.mul(.31));
-  const surface = tint.mul(grit.g.mul(.88).add(grit.a.mul(.62)).add(.25)).mul(wet.mul(-.55).add(1));
+  const shade = wet.mul(mix(float(.55), float(.27), cover.x)).oneMinus();
+  const surface = tint.mul(grit.g.mul(.88).add(grit.a.mul(.62)).add(.25)).mul(shade);
   material.opacityNode = cover.z.add(grit.b.sub(.5).mul(.86));
   material.colorNode = surface.mul(groundLight.mul(.41).add(.58));
   material.emissiveNode = surface.mul(cover.x.mul(.14).add(.055));
   return material;
 }
-const material = cropMaterial();
 
 // Let the valley's initial compile pass include the shared field shader.
 // Match the attribute layout without drawing a field or building any rows.
-export function primeCrops(scene: THREE.Scene) {
+export function primeCrops(scene: THREE.Scene, n: number, cell: number, depthAt?: DepthAt) {
+  const material = cropMaterial(n, cell, depthAt);
   const geometry = new THREE.BufferGeometry();
   for (const name of ["position", "normal", "color", "canopy"]) {
     geometry.setAttribute(name, new THREE.Float32BufferAttribute([0, 0, 0], 3));
@@ -53,21 +68,25 @@ export function primeCrops(scene: THREE.Scene) {
   mesh.frustumCulled = false;
   mesh.onAfterRender = () => { mesh.visible = false; };
   scene.add(mesh);
+  return material;
 }
 
-export function cropMesh(plot: Plot, elevation: (x: number, y: number) => number) {
+export function cropMesh(plot: Plot, material: THREE.MeshLambertNodeMaterial, elevation: (x: number, y: number) => number) {
   const { crop } = plot;
   const random = seededRandom(plot.seed);
   const { point, rows, row } = layout(plot);
   const [leaf, tip, soil] = palette[crop];
   const positions: number[] = [], colors: number[] = [], canopy: number[] = [], indices: number[] = [];
   const color = new THREE.Color();
+  const verge = new THREE.Color(basin ? 0xc69160 : 0x788049);
   // All detail is batched with the bed. Retain the height above each
   // root so a later earth edit can reseat the entire field in one pass.
   const heights: number[] = [];
   function vertex([u, v, h]: Vertex, paint: number, shade: number, living: boolean, margin = 1) {
     const { x, y } = point(u, v);
-    color.setHex(paint).multiplyScalar(shade);
+    color.setHex(paint);
+    if (margin < 1) color.lerp(verge, 1 - margin);
+    color.multiplyScalar(shade);
     colors.push(color.r, color.g, color.b);
     positions.push(x, 0, y);
     canopy.push(living ? 1 : 0, living ? h : 0, margin);
@@ -109,10 +128,15 @@ export function cropMesh(plot: Plot, elevation: (x: number, y: number) => number
     const phase = (v/1.78 + .5) * rows;
     const ridge = .5 - .5 * Math.cos(phase * Math.PI * 2);
     const edge = Math.max(Math.abs(u), Math.abs(v));
-    const cover = edge < .94 && ridge > (crop === "alfalfa" ? .07 : crop === "hay" ? .04 : .32);
-    const h = .036 + (cover ? ridge * (crop === "chile" ? .13 : .065) : 0);
-    const shade = (.64 + .43*ridge) * (.87 + .28*random());
-    const k = vertex([u, v, h], cover ? leaf : soil, shade, cover, Math.min(1, (1-edge)*7));
+    const roughness = .028*Math.sin(11*u + 5*v + plot.seed) + .022*Math.sin(13*v - 4*u);
+    const margin = THREE.MathUtils.smoothstep(1 - edge + roughness, 0, .17);
+    const grass = crop === "alfalfa" || crop === "hay";
+    const cover = margin > .78 && ridge > (grass ? .07 : .44);
+    const planted = cover && (grass || crop === "rye");
+    const h = .022 + margin * (.014 + (cover ? ridge * (crop === "chile" ? .13 : .065) : 0));
+    // A shaded root line under individual plants, lighter furrows between.
+    const shade = (grass ? .64 + .43*ridge : .94 - .38*ridge) * (.87 + .28*random());
+    const k = vertex([u, v, h], planted ? leaf : soil, shade, planted, margin);
     if (i && j) indices.push(k-sections-2, k-1, k, k-sections-2, k, k-sections-1);
   }
   for (let i = 0; i < rows; i++) {
@@ -124,11 +148,15 @@ export function cropMesh(plot: Plot, elevation: (x: number, y: number) => number
       const rye = crop === "rye", hay = crop === "hay";
       const width = rye ? .081 : hay ? .059 : .162;
       const height = rye ? .55 : hay ? .25 : .24;
+      // Leave a narrow headland to turn on. Vary how far each row
+      // reaches, tapering the stalks into the grass at both ends.
+      const shift = .027 * Math.cos(plot.seed + i*3.7);
       let previous = 0;
       for (let j = 0; j <= 48; j++) {
-        const u = (j/48 - .5) * 1.78;
+        const u = (j/48 - .5) * 1.73 + shift;
         const center = v + (random()-.5)*.024;
-        const h = height * (.82 + .28*random());
+        const end = THREE.MathUtils.smoothstep(Math.min(j,48-j), 0, 4);
+        const h = height * (.82 + .28*random()) * (.19 + .81*end);
         const start = heights.length;
         for (let k = -2; k <= 2; k++) {
           const edge = Math.abs(k)/2;
@@ -170,11 +198,13 @@ export function cropMesh(plot: Plot, elevation: (x: number, y: number) => number
           quad([u,z+.085,.23],[u+.007,z+.085,.23],[u+.029,z+.07,.43],[u+.008,z+.07,.44],0xe44524,true);
         }
       } else if (crop === "maize") {
-        const h = 1.03*size;
+        const h = 1.17*size;
         quad([u-.008,z,0],[u+.008,z,0],[u+.004,z,h],[u-.004,z,h],leaf,true);
         for (const side of [-1,1]) {
-          const end = z + side*.096;
-          quad([u-.018,z,.26],[u+.018,z,.26],[u+.02,end,h*.69],[u-.02,end,h*.69],leaf,true);
+          const end = z + side*.108;
+          const elbow = z + side*.069;
+          quad([u-.014,z,.26],[u+.014,z,.26],[u+.027,elbow,h*.68],[u-.027,elbow,h*.68],leaf,true);
+          quad([u-.027,elbow,h*.68],[u+.027,elbow,h*.68],[u+.017,end,h*.61],[u+.01,end,h*.61],leaf,true);
           quad([u,z,.51],[u,z+.028,.51],[u+side*.06,z+.01,h*.86],[u+side*.08,z,h*.81],tip,true);
         }
         quad([u-.006,z,h-.07],[u+.006,z,h-.07],[u+.024,z,h+.12],[u-.02,z,h+.15],0xf1cd78,true);
@@ -182,16 +212,34 @@ export function cropMesh(plot: Plot, elevation: (x: number, y: number) => number
     }
   }
   if (crop === "hay") for (const [u, v] of [[-.59,row(1)],[.49,row(3)]]) {
+    // Cut hay stays on the drying pole as the surrounding meadow changes.
     pole(u,v,1.37);
-    mound(u,v,.14,.16,0,1.19,0xd4a450);
+    mound(u,v,.14,.16,0,1.19,0xc5994d,false);
+    mound(u,v,.11,.13,.58,.66,0xdfb666,false);
   }
-  // Break the perimeter with small clumps of native grass and gravel.
-  for (let i = 0; i < 94; i++) {
-    const s = i%2 ? 1 : -1;
-    const a = random()*1.94-.97, b = (.94 + .1*random())*s;
-    const [u,v] = i%4 < 2 ? [a,b] : [b,a];
-    if (basin && random() < .7) mound(u,v,.024,.018,-.02,.09,0xc49972,false);
-    else quad([u-.024,v,0],[u+.024,v,0],[u+.022,v,.08+random()*.17],[u+.012,v,.12],basin ? 0xb19c63 : 0x82934d);
+  // Cluster native growth and stones on the margins, leaving gaps
+  // between them. They neither grow nor wither with the planted crop.
+  for (let i = 0; i < 21; i++) {
+    const side = i%2 ? 1 : -1;
+    const along = random()*1.74-.87;
+    const width = .055 + random()*.095;
+    for (let j = 0; j < 5; j++) {
+      const a = THREE.MathUtils.clamp(along + (random()-.5)*width*2, -.97, .97);
+      const b = (.91 + random()*.084)*side;
+      const [u, v] = i%4 < 2 ? [a,b] : [b,a];
+      if (j === 0 || (basin && j === 2)) {
+        const r = .012 + .018*random();
+        const paint = basin ? 0xc79467 : 0x999582;
+        quad([u-r,v,-.04], [u,v-r,.01], [u+r,v,.02], [u,v,r*4], paint);
+        quad([u-r,v,-.04], [u,v+r,.01], [u+r,v,.02], [u,v,r*4], paint);
+      } else {
+        const h = .08 + random()*(basin ? .19 : .27);
+        const tint = basin ? (j%2 ? 0xa59a60 : 0xc5a363) : (j%2 ? 0xa8a958 : 0x6d843e);
+        const lean = (random()-.5)*.05;
+        quad([u-.013,v,0], [u+.013,v,0], [u+lean+.006,v+.014,h], [u+lean,v+.012,h*.93], tint);
+        quad([u,v-.014,0], [u,v+.014,0], [u-.01,v+lean,h*.8], [u-.01,v+lean-.005,h*.86], tint);
+      }
+    }
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -211,11 +259,14 @@ export function cropMesh(plot: Plot, elevation: (x: number, y: number) => number
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
   }
-  function update(farm: Farm, ease: number, depth: number) {
+  function update(farm: Farm, ease: number) {
     const flooded = farm.state === "flooded", dead = farm.state === "dead";
     state.x += ((dead ? .11 : (.24 + .76*farm.health) * (flooded ? .64 : 1)) - state.x) * ease;
     state.y += ((dead ? 1 : (1-farm.health) * (farm.state === "dry" ? .92 : .35)) - state.y) * ease;
-    state.z += ((flooded ? 1 : Math.min(1,depth*3)) - state.z) * ease;
+    // Damp soil also reflects rain or nearby irrigation without requiring
+    // standing water. Receding floods leave a darker bed while it dries.
+    const moisture = flooded ? .68 : farm.state === "damp" ? .31 : 0;
+    state.z += (moisture - state.z) * ease;
   }
   return { mesh, seat, update };
 }

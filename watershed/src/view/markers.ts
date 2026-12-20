@@ -2,6 +2,7 @@ import type { Loss, YearState } from "../contract.ts";
 import * as THREE from "three/webgpu";
 import { attribute, positionLocal, smoothstep, texture, uniform, uv, vec3 } from "three/tsl";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import type { DepthAt } from "./water.ts";
 import type { Proposal } from "../planting.ts";
 import { cropMesh, primeCrops } from "./crops.ts";
 import { FARM_RADIUS, type Farm } from "../farms.ts";
@@ -126,7 +127,7 @@ function locator() {
 }
 
 /** heightAt gives the ground height at a fractional cell. */
-export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: number, cell: number, heightAt: (x: number, y: number) => number) {
+export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: number, cell: number, heightAt: (x: number, y: number) => number, depthAt?: DepthAt) {
   // Only the player camera needs symbols. The homes overview has its own pins.
   camera.layers.enable(1);
   const half = (n - 1) / 2;
@@ -138,7 +139,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   ring.frustumCulled = false; // its points move every frame
   ring.visible = false;
   scene.add(ring);
-  primeCrops(scene);
+  const cropMaterial = primeCrops(scene, n, cell, depthAt);
 
   const markYard = markYards(n, cell, basin);
   const cottage = village(key, basin), finishes = houseTexture(), bags = bagRing();
@@ -152,7 +153,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   function buildField({ x, y, plot }: Proposal | Farm) {
     const group = new THREE.Group(), sign = locator();
     plot ??= { crop: basin ? "chile" : "rye", seed: key, angle: 0 };
-    const bed = cropMesh(plot, (u, v) => surface(x + u/cell, y + v/cell) - group.position.y);
+    const bed = cropMesh(plot, cropMaterial, (u, v) => surface(x + u/cell, y + v/cell) - group.position.y);
     group.add(bed.mesh, sign);
     function seat() {
       group.position.set((x - half) * cell, heightAt(x, y), (y - half) * cell);
@@ -383,7 +384,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
       farms.forEach((f, i) => {
         const site = fields[i] ??= addField(f);
         const depth = waterDepth?.[f.y * n + f.x] ?? 0;
-        site.update(f, ease, depth);
+        site.update(f, ease);
         const lost = f.cause === "withered" ? "withered" : "lost";
         locate(site, f.state === "dead" ? lost : f.state === "flooded" ? "flood" : "crop", depth + 0.68);
       });
