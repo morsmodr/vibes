@@ -73,6 +73,27 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   sun.shadow.bias = -0.0005;
   scene.add(sun);
 
+  // The sun changes intensity but never direction. Keep the shadow map
+  // until a caster appears, disappears, moves or is reshaped by the brush.
+  sun.shadow.autoUpdate = false;
+  const casters = new Map<THREE.Object3D, THREE.Matrix4>();
+  scene.onBeforeRender = () => {
+    let count = 0;
+    scene.traverseVisible(object => {
+      if (!object.castShadow) return;
+      count++;
+      const saved = casters.get(object);
+      if (saved?.equals(object.matrixWorld)) return;
+      casters.set(object, (saved ?? new THREE.Matrix4()).copy(object.matrixWorld));
+      sun.shadow.needsUpdate = true;
+    });
+    if (count !== casters.size) {
+      casters.clear();
+      sun.shadow.needsUpdate = true;
+    }
+  };
+  scene.userData.invalidateShadows = () => { sun.shadow.needsUpdate = true; };
+
   function resize() {
     const w = innerWidth, h = innerHeight;
     renderer.setSize(w, h, false);

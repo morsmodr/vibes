@@ -21,7 +21,19 @@ function cloudMap() {
         lerp(at(x, y + 1), at(x + 1, y + 1), f), ease(v - y));
     }
   }
-  const t = new THREE.DataTexture(Uint8Array.from(sum, v => v * 255), size, size, THREE.RedFormat);
+  // Pack the periodic gradients alongside the height. The river samples
+  // these at a much shorter wavelength to perturb both reflection axes.
+  const data = new Uint8Array(size * size * 4);
+  for (let i = 0; i < sum.length; i++) {
+    const x = i % size;
+    const dx = sum[x ? i - 1 : i + size - 1] - sum[x < size - 1 ? i + 1 : i - size + 1];
+    const dy = sum[(i + sum.length - size) % sum.length] - sum[(i + size) % sum.length];
+    data[4 * i] = sum[i] * 255;
+    data[4 * i + 1] = THREE.MathUtils.clamp(128 + 3100 * dx, 0, 255);
+    data[4 * i + 2] = THREE.MathUtils.clamp(128 + 3100 * dy, 0, 255);
+    data[4 * i + 3] = 255;
+  }
+  const t = new THREE.DataTexture(data, size, size);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.generateMipmaps = true;
   t.minFilter = THREE.LinearMipmapLinearFilter;
@@ -45,11 +57,11 @@ function cloud(p: THREE.Node<"vec2">) {
 function cloudUV(point: THREE.Node<"vec3">) {
   return point.xz.add(lowSun.xz.mul(float(95).sub(point.y).div(0.88))).div(360).add(vec2(0.13, -0.26));
 }
-export const daylight = smoothstep(0.39, 0.62, cloud(cloudUV(positionWorld))).oneMinus();
+export const daylight = smoothstep(0.421, 0.575, cloud(cloudUV(positionWorld))).oneMinus();
 const p = positionWorld;
 // Preserve reflected light on the snow above the main cloud bank.
 const snowLight = smoothstep(80, 142, p.y).mul(sunshine).mul(0.38);
-export const groundLight = mix(vec3(0.21, 0.37, 0.54), vec3(1.54, 1.33, 0.94), daylight.mul(sunshine))
+export const groundLight = mix(vec3(0.142, 0.302, 0.475), vec3(1.54, 1.33, 0.94), daylight.mul(sunshine))
   .add(snowLight);
 
 const pale = uniform(new THREE.Color());
@@ -84,7 +96,7 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
     .mul(smoothstep(60, 200, distance)).mul(smoothstep(-0.3, 0.5, ray.z.negate()));
   const fringe = smoothstep(0.34, 0.69, length(screenUV.sub(0.5)));
   const mist = cloud(ray.xy.mul(vec2(0.7, 1.9)).add(cameraPosition.xz.div(410)));
-  const vapour = smoothstep(0.4, 0.68, mist).mul(fringe).mul(0.55);
+  const vapour = smoothstep(0.4, 0.68, mist).mul(fringe).mul(0.46).mul(smoothstep(39, 138, distance));
   // Cool vapour pools below the snow line. Keep summits clear of the
   // lower bank so that successive ridgelines separate even in backlight.
   const height = smoothstep(36, 145, positionWorld.y);
@@ -96,7 +108,7 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
     .mul(smoothstep(165, 375, distance)).mul(0.39);
   const lowMist = smoothstep(0.22, 0.68, mist).mul(smoothstep(215, 445, distance))
     .mul(smoothstep(15, 75, positionWorld.y).oneMinus()).mul(0.39);
-  const light = sunshine.mul(beams.mul(0.56).add(away.mul(-7).exp().mul(0.37)));
+  const light = sunshine.mul(beams.mul(0.49).add(away.mul(-7).exp().mul(0.31)));
   const rainLight = pale.rgb.mul(vec3(0.78, 0.86, 0.9)).mul(curtain.mul(0.65).add(1));
   const cool = mix(rainLight, skyColor(ray), smoothstep(-0.04, 0.105, ray.y).mul(storm.pow(4)));
   const veil = mix(cool, amber, light.mul(1.85).min(1));

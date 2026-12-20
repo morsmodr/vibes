@@ -1,6 +1,7 @@
 import { basin } from "./place.ts";
 // The ground: a mesh of the heightfield, its colours, and the texture the water shader reads.
 
+import { talus } from "./stone.ts";
 import { ground } from "./ground.ts";
 import { createRanges } from "./ranges.ts";
 import { float, texture as sample, uv, vec2 } from "three/tsl";
@@ -42,9 +43,11 @@ function soil(c: THREE.Color, height: number, slope: number, hollow: number) {
 // The worker streams a single grid for the lifetime of the stage. Keep its
 // CPU view for camera placement and drying soil, without GPU readback.
 export let waterDepth: Float32Array | undefined;
+let depthTexture: THREE.DataTexture | undefined;
 export function floatTexture(n: number, data: Float32Array) {
   waterDepth = data;
-  return gridTexture(n, data);
+  depthTexture = gridTexture(n, data);
+  return depthTexture;
 }
 
 /** Adds the ground to the scene. heights is shared, not copied: edit it, then call patch. */
@@ -56,8 +59,11 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const aim = (x: number, y: number) => scene.userData.frameValley?.((x - half) * cell, (y - half) * cell,
     (wx: number, wz: number) => heights[index(wz) * n + index(wx)]);
   aim(focus.x, focus.y);
+  let stones: ReturnType<typeof talus> | undefined;
   scene.userData.firstWater = () => {
     if (!waterDepth?.some(d => d > 0.3)) return;
+    stones = talus(n, cell, heights, waterDepth);
+    scene.add(stones.mesh);
     let best = Infinity, target = -1;
     for (let i = 0; i < waterDepth.length; i++) {
       const x = i % n, y = Math.floor(i / n);
@@ -76,26 +82,32 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   geometry.setAttribute("color", col);
   const grass = new THREE.Color("#deb85c"), moss = new THREE.Color(basin ? "#826128" : "#11644a");
   const c = new THREE.Color(), v = new THREE.Vector3();
+  let soakedVersion = -1;
   function update(rect: Rect) {
     const x0 = Math.max(0, rect.x0 - 3), x1 = Math.min(n, rect.x0 + rect.w + 3);
     const y0 = Math.max(0, rect.y0 - 3), y1 = Math.min(n, rect.y0 + rect.h + 3);
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const i = y * n + x, h = heights[i];
-        const left = heights[y * n + Math.max(0, x - 1)], right = heights[y * n + Math.min(n - 1, x + 1)];
-        const back = heights[Math.max(0, y - 1) * n + x], front = heights[Math.min(n - 1, y + 1) * n + x];
-        // Use the broader grade on alluvial fans. The fine normal matters
-        // on rock and at the waterline, but exaggerates tiny drainage cuts.
-        const west = heights[y * n + Math.max(0, x - 3)], east = heights[y * n + Math.min(n - 1, x + 3)];
-        const north = heights[Math.max(0, y - 3) * n + x], south = heights[Math.min(n - 1, y + 3) * n + x];
-        const grade = Math.hypot(left - right, back - front) / (2 * cell);
-        const fine = Math.max(smoothstep(h, 12, 26), smoothstep(grade, 0.43, 1.08));
-        const dx = THREE.MathUtils.lerp((west - east) / 3, left - right, fine) / (2 * cell);
-        const dz = THREE.MathUtils.lerp((north - south) / 3, back - front, fine) / (2 * cell);
-        const hollow = (west + east + north + south - 4 * h) / (5 * cell);
-        soil(c, h, Math.hypot(dx, dz), hollow);
-        const exposure = THREE.MathUtils.clamp(-hollow + dx * 0.25, -1, 1);
-        c.lerp(exposure > 0 ? grass : moss, Math.abs(exposure) * (1 - smoothstep(h, 13, 25)) * 0.44);
+        if (waterDepth && waterDepth[i] >= 0.075) soakedVersion = -1;
+        // Average across each side of a footprint, rather than following
+        // individual grid-aligned rills. Preserve the short grade on cliffs.
+        const w = Math.max(0, x - 3), e = Math.min(n - 1, x + 3);
+        const a = Math.max(0, y - 3) * n, b = Math.min(n - 1, y + 3) * n;
+        const nw = heights[a + w], ne = heights[a + e], sw = heights[b + w], se = heights[b + e];
+        const west = heights[y * n + w], east = heights[y * n + e];
+        const north = heights[a + x], south = heights[b + x];
+        const broadX = (nw + 3 * west + sw - ne - 3 * east - se) / (30 * cell);
+        const broadZ = (nw + 3 * north + ne - sw - 3 * south - se) / (30 * cell);
+        const fineX = (heights[i - (x > 0 ? 1 : 0)] - heights[i + (x < n - 1 ? 1 : 0)]) / (2 * cell);
+        const fineZ = (heights[i - (y > 0 ? n : 0)] - heights[i + (y < n - 1 ? n : 0)]) / (2 * cell);
+        const fine = 0.12 + 0.88 * smoothstep(fineX * fineX + fineZ * fineZ, 0.22, 0.97);
+        const dx = THREE.MathUtils.lerp(broadX, fineX, fine);
+        const dz = THREE.MathUtils.lerp(broadZ, fineZ, fine);
+        const hollow = (nw + ne + sw + se + 2 * (west + east + north + south) - 12 * h) / (19 * cell);
+        soil(c, h, Math.sqrt(dx * dx + dz * dz), hollow);
+        const exposure = THREE.MathUtils.clamp(-hollow + dx * 0.33, -1, 1);
+        c.lerp(exposure > 0 ? grass : moss, Math.abs(exposure) * (1 - smoothstep(h, 13, 25)) * 0.6);
         v.set(dx, 1, dz).normalize();
         col.setXYZ(i, c.r, c.g, c.b);
         pos.setY(i, h);
@@ -116,15 +128,28 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const wetness = sample(wet, vec2(uv().x, float(1).sub(uv().y)).mul((n - 1) / n).add(0.5 / n));
   const material = ground(wetness.r, wetness.g);
   const mesh = new THREE.Mesh(geometry, material);
-  const neighbors = [-n, n, -1, 1];
+  const neighbors = [-n, n, -1, 1, -n - 1, -n + 1, n - 1, n + 1];
+  // Soil dries over seconds. Let the river animate at full rate and
+  // refresh its damp fringe at most 24 times per second.
+  let elapsed = 0;
+  let drying = false;
   const saturation = new Float32Array(n * n);
   scene.userData.soak = (dt: number) => {
-    if (!waterDepth) return;
+    // The worker pauses during planning. A stroke away from the river
+    // needs neither a full-grid soil pass nor another texture upload.
+    if (!waterDepth || !depthTexture || (!drying && depthTexture.version === soakedVersion)) return;
+    elapsed += dt;
+    if (elapsed < 1 / 24 && soakedVersion !== -1) return;
+    soakedVersion = depthTexture.version;
+    drying = false;
     // Keep the decay in floats. Rounding a byte every frame makes the
     // drying time depend on frame rate and can leave a permanent stain.
-    const retention = Math.exp(-dt / 4);
+    const retention = Math.exp(-elapsed / 4);
+    elapsed = 0;
     for (let i = 0; i < saturation.length; i++) {
-      saturation[i] = Math.max(saturation[i] * retention, Math.min(1, waterDepth[i] * 4));
+      const target = Math.min(1, waterDepth[i] * 4);
+      saturation[i] = Math.max(saturation[i] * retention, target);
+      if (saturation[i] - target > 1 / 255) drying = true;
       moisture[2 * i] = saturation[i] * 255;
       moisture[2 * i + 1] = Math.min(255, waterDepth[i] * 1900);
     }
@@ -132,11 +157,11 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     // touching the same river stays rock, not an apron of sand.
     for (let i = n; i < saturation.length - n; i++) {
       if (waterDepth[i] < 0.075 || i % n === 0 || i % n === n - 1) continue;
-      const top = heights[i] + waterDepth[i] + 0.45;
+      const top = heights[i] + waterDepth[i] + 0.48;
       for (const offset of neighbors) {
         const j = i + offset;
         const index = 2 * j + 1;
-        moisture[index] = Math.max(moisture[index], Math.min(255, (top - heights[j]) * 480));
+        moisture[index] = Math.max(moisture[index], Math.min(255, (top - heights[j]) * 430));
       }
     }
     wet.needsUpdate = true;
@@ -153,6 +178,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     /** Shows the cells of rect after their heights changed. */
     patch(rect: Rect) {
       update(rect);
+      stones?.patch(rect);
+      scene.userData.invalidateShadows?.();
       texture.needsUpdate = true;
       if (rect.x0 <= 3 || rect.y0 <= 3 || rect.x0 + rect.w >= n - 3 || rect.y0 + rect.h >= n - 3) {
         ranges.patch();

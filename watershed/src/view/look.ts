@@ -1,4 +1,5 @@
 // One post-warmup snapshot. No game loop, tools, clock or worker.
+import "../style.css";
 import { key } from "./place.ts";
 import { ivec2, textureLoad } from "three/tsl";
 import { createWorld } from "../game.ts";
@@ -18,7 +19,9 @@ const water = floatTexture(n, depth);
 scene.add(createWater(n, SIZE / n, texture, (x, y) => textureLoad(water, ivec2(x, y)).r));
 
 function frame() {
-  camera.setViewOffset(innerWidth, innerHeight, 0, (innerWidth <= 640 ? 204 : 148) / 2, innerWidth, innerHeight);
+  // Use the planning HUD's responsive inset without drawing the controls.
+  const bank = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bank"));
+  camera.setViewOffset(innerWidth, innerHeight, 0, bank / 2, innerWidth, innerHeight);
 }
 addEventListener("resize", frame);
 frame();

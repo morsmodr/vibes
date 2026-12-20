@@ -3,7 +3,7 @@
 // surface to estimate current without reading back the simulation fluxes.
 
 import * as THREE from "three/webgpu";
-import { clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, max, mix, normalize, positionLocal, positionWorld, pow, reflect, select, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
+import { clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, mix, normalize, positionLocal, positionWorld, pow, reflect, select, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
 import { gridGeometry } from "./land.ts";
 import { clock, daylight, field, lowSun, skyColor, storm, sunshine } from "./atmosphere.ts";
 
@@ -40,44 +40,62 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   const fall = varying(vec2(left.delta.sub(right.delta), back.delta.sub(front.delta))
     .mul(smoothstep(0, 0.1, d)).div(2 * cell));
 
+  // Estimate the opposite bank's angular height along the mirror ray.
+  // Three probes per vertex let a pool reflect the actual cut through
+  // the hillside, including new cuts, without a second scene render.
+  const mirror = normalize(positionWorld.xz.sub(cameraPosition.xz).add(0.0001));
+  function horizon(distance: number) {
+    const uv = ivec2(vec2(x, y).add(mirror.mul(distance / cell)).add(0.5));
+    const [u, v] = clampXY(uv.x, uv.y);
+    return textureLoad(terrainTex, ivec2(u, v)).r.sub(center).div(distance);
+  }
+  const bank = varying(horizon(3).max(horizon(8)).max(horizon(18)));
+
   material.colorNode = Fn(() => {
-    // Thin rain films stay invisible; water fades in as it gathers into channels.
-    const film = smoothstep(0.025, 0.26, vDepth);
+    const film = smoothstep(0.024, 0.19, vDepth);
     If(film.lessThanEqual(0), () => { Discard(); });
     const view = normalize(cameraPosition.sub(positionWorld));
-    const flow = fall.div(fall.length().add(0.018));
-    // Crossfade two short displacements so the pattern can follow bends
-    // indefinitely without stretching or jumping back to its origin.
-    const phase = clock.mul(0.7).fract();
+    const speed = fall.length();
+    const flow = fall.div(speed.add(0.037));
+    const rapid = smoothstep(0.048, 0.345, speed);
+    // Blend overlapping flow cycles. Offset the clock spatially so the
+    // entire river never slackens at once.
+    const phase = clock.mul(0.52).add(positionWorld.x.mul(0.013)).add(positionWorld.z.mul(0.024)).fract();
     function ripples(t: THREE.Node<"float">) {
-      const q = positionWorld.xz.sub(flow.mul(t.mul(2.9)));
-      // Two wavelengths fold around each other, breaking up the reflected
-      // sun without stamping identical waves across the whole channel.
-      const broad = texture(field, q.mul(vec2(0.112, 0.224))).level(float(0)).r;
-      const small = texture(field, q.mul(vec2(0.25, 0.51)).add(broad.mul(0.1))).level(float(0)).r;
-      return broad.add(small).sub(1).mul(4.2);
+      const q = positionWorld.xz.sub(flow.mul(t.sub(0.5).mul(3.4)));
+      const broad = texture(field, q.mul(vec2(0.019, 0.036))).level(float(0));
+      const chop = texture(field, q.mul(vec2(0.041, 0.108)).add(broad.r.mul(0.09))).level(float(0.8));
+      return broad.rgb.mul(0.64).add(chop.rgb.mul(0.36)).sub(0.5);
     }
     const wave = mix(ripples(phase), ripples(phase.add(0.5).fract()), phase.mul(2).sub(1).abs());
     const energy = flow.length();
-    const tilt = wave.mul(storm.mul(0.037).add(energy.mul(0.047)).add(0.008));
-    const normal = normalize(vec3(fall.x.add(tilt.mul(0.5)), 1, fall.y.add(tilt)));
+    const chop = energy.mul(0.42).add(rapid.mul(0.37)).add(storm.mul(0.21)).add(0.045);
+    const tilt = fall.mul(0.46).add(wave.gb.mul(chop).mul(vec2(0.68, 1)));
+    const normal = normalize(vec3(tilt.x, 1, tilt.y));
     const reflection = reflect(view.negate(), normal);
-    const fresnel = pow(dot(normal, view).clamp(0, 1).oneMinus(), 3);
-    const deep = smoothstep(0.18, 1.35, vDepth);
-    const body = mix(vec3(0.072, 0.385, 0.37), vec3(0.013, 0.155, 0.208), deep)
-      .mul(storm.mul(-0.23).add(1));
-    const water = mix(body, skyColor(reflection), fresnel.mul(0.76).add(0.04));
-    const toward = max(dot(flow, view.xz), 0);
-    const path = pow(max(dot(reflection, lowSun), 0), 10);
-    const crests = smoothstep(0.68, 1.38, wave);
-    const sparkle = crests.mul(toward.mul(2.3).add(0.62)).mul(energy).add(0.17);
-    const light = path.mul(sparkle).mul(sunshine).mul(daylight.mul(0.51).add(0.72));
-    const whitewater = smoothstep(0.12, 0.88, fall.length())
-      .mul(smoothstep(-0.9, 1.25, wave.add(energy.mul(0.46))));
-    const color = mix(water, vec3(0.79, 0.91, 0.9), whitewater)
-      .add(vec3(2.2, 1.32, 0.37).mul(light)).add(crests.mul(energy).mul(0.072));
-    const opacity = smoothstep(0.07, 0.68, vDepth).mul(0.49).add(0.48);
-    return vec4(color, opacity.max(whitewater).mul(film));
+    const cosine = dot(normal, view).clamp(0, 1);
+    const fresnel = pow(cosine.oneMinus(), 5).mul(0.98).add(0.02);
+    const visible = smoothstep(-0.12, 0.16, reflection.y.sub(bank.mul(reflection.xz.length())));
+    const reflected = mix(vec3(0.033, 0.088, 0.073), skyColor(reflection), visible);
+
+    // Transmission through the water column. The real gravel below the
+    // transparent mesh supplies the bed colour where the path is short.
+    const path = vDepth.div(view.y.max(0.32));
+    const deep = smoothstep(0.23, 2.8, path);
+    const body = mix(vec3(0.054, 0.393, 0.337), vec3(0.005, 0.115, 0.151), deep)
+      .mul(daylight.mul(0.86).add(0.67)).mul(storm.mul(-0.23).add(1));
+    const scatter = path.mul(-1.54).exp().oneMinus();
+    const glint = dot(reflection, lowSun).clamp();
+    const sunlight = daylight.mul(sunshine).mul(visible).mul(rapid.oneMinus());
+    // Long, unresolved facets carry a softer glint below the disc.
+    const streak = smoothstep(0.025, 0.26, wave.b.negate()).mul(energy);
+    const spark = pow(glint, 135).mul(4.7).add(pow(glint, 11).mul(streak.mul(2.15).add(0.15)));
+    const light = vec3(1.79, 1.06, 0.365).mul(spark).mul(sunlight);
+    const bubbles = wave.r.mul(3.6).add(wave.b).add(wave.g.mul(0.6)).add(rapid.mul(0.31));
+    const foam = smoothstep(-0.28, 0.72, bubbles).mul(0.78).add(0.18).mul(rapid);
+    const water = mix(body, reflected, fresnel.mul(0.87).add(0.115)).add(light);
+    const white = vec3(0.7, 0.89, 0.91).mul(storm.mul(-0.5).add(daylight.mul(0.27)).add(0.77));
+    return vec4(mix(water, white, foam), scatter.max(fresnel).max(foam).mul(film));
   })();
   return new THREE.Mesh(gridGeometry(n, cell), material);
 }
