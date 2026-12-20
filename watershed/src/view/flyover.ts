@@ -89,7 +89,7 @@ export function firstPaint() {
 }
 
 export function descent(land: (progress: number, eye: ReturnType<typeof eyeAt>) => void) {
-  const lead = 260, duration = 1740;
+  const lead = 200, duration = 1800;
   let previous: number | undefined;
   let elapsed = 0;
   let settling = false;

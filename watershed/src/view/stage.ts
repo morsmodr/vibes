@@ -69,18 +69,16 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       end = fit();
     };
     fly = descent((t, eye) => {
-      // The overhead catchment opens towards the pass. Ease the last
-      // few degrees of tilt as the horizon enters the frame.
-      const arc = Math.sin(Math.PI * t);
+      // Carry the turn in one direction. Ease the horizontal sweep
+      // before the horizon arrives so the pass settles without a recoil.
       controls.target.set(end.target.x * t, 12 + 17 * t, end.target.z * t);
       const dx = end.eye.x - end.target.x, dz = end.eye.z - end.target.z;
       const yaw = Math.atan2(dx, dz);
-      // Keep the horizontal radius positive through a wide portrait turn.
-      const angle = THREE.MathUtils.lerp(Math.atan2(eye.x, eye.z), yaw, t)
-        - .33 * arc * Math.max(0, 1 - Math.abs(yaw));
-      const radius = THREE.MathUtils.lerp(Math.hypot(eye.x, eye.z), Math.hypot(dx, dz), t) + 20 * arc;
+      const turn = t * (1.6 - 0.6 * t);
+      const angle = THREE.MathUtils.lerp(Math.atan2(eye.x, eye.z), yaw, turn);
+      const radius = THREE.MathUtils.lerp(Math.hypot(eye.x, eye.z), Math.hypot(dx, dz), turn);
       camera.position.set(controls.target.x + Math.sin(angle) * radius,
-        end.eye.y + (eye.y - end.eye.y) * (1 - t) ** 2, controls.target.z + Math.cos(angle) * radius);
+        end.eye.y + (eye.y - end.eye.y) * (1 - t) ** 1.72, controls.target.z + Math.cos(angle) * radius);
       camera.lookAt(controls.target);
       camera.updateMatrixWorld();
       if (t === 1) fly = undefined;

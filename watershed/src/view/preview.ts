@@ -68,9 +68,9 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
       float detail = grain(uv*2.7 + fleck*.014) + .52*grain(uv*6.8);
       float ridge = abs(bank(p*.74+fleck*.08));
       float gullies = smoothstep(.14,.43,height) * (ridge - .16);
-      vec3 grass = ${basin ? "vec3(.65,.49,.32)" : "vec3(.41,.51,.265)"};
+      vec3 grass = ${basin ? "vec3(.54,.392,.285)" : "vec3(.32,.425,.243)"};
       vec3 rock = ${basin ? "vec3(.48,.26,.17)" : "vec3(.24,.33,.34)"};
-      vec3 peaks = ${basin ? "vec3(.96,.65,.38)" : "vec3(.92,.95,.97)"};
+      vec3 peaks = ${basin ? "vec3(.84,.51,.28)" : "vec3(.73,.79,.83)"};
       vec3 stone = mix(grass, rock, smoothstep(.08,.39,height));
       stone = mix(stone, peaks, smoothstep(.45,.7,height));
       // Recover small breaks in the slope without enlarging the height mesh.
@@ -78,18 +78,18 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
                                + textureOffset(terrain,fine,ivec2(0, 1)).b);
       float shine = smoothstep(.13,.97,soil.b + .55*relief + gullies*.46 + fleck*.11);
       vec3 ground = stone * (vec3(.3,.44,.62) + shine*vec3(1.1,.84,.52) + fleck*.29 + detail*.068);
-      vec3 water = ${basin ? "vec3(.40,.47,.41)" : "vec3(.22,.43,.43)"};
-      float shore = soil.g + .09*detail;
-      float channel = smoothstep(.47,.7,shore)*(1.-smoothstep(0.,.09,margin));
+      vec3 water = ${basin ? "vec3(.355,.343,.274)" : "vec3(.155,.38,.415)"};
+      float shore = soil.g + .053*detail;
+      float channel = smoothstep(.52,.84,shore)*(1.-smoothstep(0.,.09,margin));
       ground += vec3(.18,.12,.05)*smoothstep(.25,.59,shore)*shine;
-      ground = mix(ground,water+shine*.16+fleck*.17+detail*.125,channel);
+      ground = mix(ground,water+shine*.08+fleck*.1+detail*.085,channel*.7);
 
       // The lower haze stays in the folds of the relief. Nearer clouds
       // are independent composited layers above this one draw.
       vec2 shadow = (world.xz + sun.xz*((169.-world.y)/sun.y))*.00026;
       float veil = smoothstep(-.04,.33,bank(shadow) - height*.18);
-      ground *= mix(vec3(1.14,1.03,.94),vec3(.58,.72,.86),veil);
-      vec3 haze = ${basin ? "vec3(.77,.58,.45)" : "vec3(.57,.69,.79)"};
+      ground *= mix(vec3(1.03,.98,.95),vec3(.58,.72,.86),veil);
+      vec3 haze = ${basin ? "vec3(.65,.49,.43)" : "vec3(.57,.69,.79)"};
       color = vec4(mix(ground,haze,.12+.21*veil+.46*smoothstep(.02,.38,margin)),1.);
     }`);
   gl.linkProgram(program);
