@@ -13,6 +13,7 @@ import { createStage, SIZE } from "./view/stage.ts";
 import { createLand, floatTexture, type Land } from "./view/land.ts";
 import { createWater, type DepthAt } from "./view/water.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";
+import { createHomeMap } from "./hud/homes.ts";
 import { createHud, type Tool } from "./hud/hud.ts";
 
 // Every valley runs the same way on every device, so the same seed and the same moves give the
@@ -103,9 +104,10 @@ function pick(): { x: number; y: number } | null {
   return null;
 }
 
+const root = document.querySelector<HTMLDivElement>("#hud")!;
 let landed = false;
 let starting = false;
-const canEdit = () => landed && !starting && game?.mode === "planning";
+const canEdit = () => landed && !starting && !homeMap.open && game?.mode === "planning";
 function cancelTool() {
   pointer.down = false;
   pointer.inside = false;
@@ -225,7 +227,7 @@ function workerSim() {
 // --- The screen ---
 
 const day = new Date(`${challenge.day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-const hud = createHud(document.querySelector<HTMLDivElement>("#hud")!, {
+const hud = createHud(root, {
   day: `Year ${challenge.year} · ${day}`,
   practice: PRACTICE,
   onChoose: cancelTool,
@@ -233,6 +235,11 @@ const hud = createHud(document.querySelector<HTMLDivElement>("#hud")!, {
   debug: params.has("debug"),
   onTool: setTool,
   canEdit,
+  onHomes() {
+    if (!canEdit() || !game || !markers || pressed.size) return;
+    cancelTool();
+    homeMap.show(game, phases, markers.roof);
+  },
   onStart() {
     if (!canEdit()) return;
     starting = true;
@@ -240,6 +247,7 @@ const hud = createHud(document.querySelector<HTMLDivElement>("#hud")!, {
     act({ type: "start" });
   },
 });
+const homeMap = createHomeMap(root, camera);
 setTool(tool);
 
 // Keep the playable valley centred as the toolbar changes height.
@@ -275,7 +283,7 @@ renderer.setAnimationLoop(() => {
   const t0 = performance.now();
   const dt = Math.min(0.1, (t0 - last) / 1000);
   last = t0;
-  controls.update();
+  if (!homeMap.open) controls.update();
 
   const hit = canEdit() && (tool !== "plant" || (game?.farms.length ?? 0) < MAX_FARMS) ? pick() : null;
   markers?.ring(hit, (tool === "plant" ? FARM_RADIUS + 1 : BRUSH_RADIUS) / CELL);
@@ -300,7 +308,8 @@ renderer.setAnimationLoop(() => {
     markers?.update(game.farms, game.homes, dt);
   }
 
-  render();
+  if (homeMap.open) renderer.render(scene, homeMap.camera);
+  else render();
   timing.frameMs = performance.now() - t0;
   frames++;
   const now = performance.now();

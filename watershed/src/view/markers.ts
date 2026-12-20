@@ -51,7 +51,8 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
 
   const homes: THREE.Group[] = [];
   const wall = new THREE.BoxGeometry(3.2, 2.3, 2.8).translate(0, 0.75, 0);
-  const roof = new THREE.ConeGeometry(3, 1.9, 4).rotateY(Math.PI / 4).translate(0, 2.84, 0);
+  const roofHeight = 1.9, roofCentre = 2.84;
+  const roof = new THREE.ConeGeometry(3, roofHeight, 4).rotateY(Math.PI / 4).translate(0, roofCentre, 0);
   const slate = new THREE.MeshStandardMaterial({ color: "#37444c" });
   const lime = new THREE.MeshStandardMaterial({ color: "#fff5dc" });
   const soaked = new THREE.MeshStandardMaterial({ color: "#696760" });
@@ -84,6 +85,10 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         v.flag.scale.setScalar(still.matches ? 1 : s + (1 - s) * (1 - Math.exp(-dt * 8))); // the flag goes up when the field is planted
         v.flag.rotation.y = Math.atan2(camera.position.x - v.group.position.x, camera.position.z - v.group.position.z); // face the camera
       });
+    },
+    roof(id: number) {
+      const house = homes[id];
+      return house.localToWorld(new THREE.Vector3(0, roofCentre + roofHeight / 2, 0));
     },
     /** Puts the fields back on the ground after it changed under them. */
     reseat() {

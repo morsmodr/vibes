@@ -3,7 +3,7 @@ import { formatResult, type Result } from "../daily.ts";
 import { icon } from "./icons.ts";
 import { MAX_FARMS } from "../farms.ts";
 import type { YearState } from "../contract.ts";
-import { phaseAt, RUN_SECONDS, SEASONS, WEATHER, type Phase } from "../weather.ts";
+import { phaseAt, RUN_SECONDS, SEASON_SECONDS, SEASONS, WEATHER, type Phase } from "../weather.ts";
 import { YEAR_BASE, YEAR_HEIGHT, YEAR_WIDTH, yearPaths } from "./year.ts";
 
 export type Tool = "dig" | "fill" | "plant";
@@ -23,10 +23,11 @@ export interface HudOptions {
   debug: boolean;
   canEdit(): boolean;
   onStart(): void;
+  onHomes(): void;
   onTool(tool: Tool): void;
 }
 
-export function createHud(root: HTMLElement, { day, practice, debug, onTool, onStart, canEdit, hasProgress, onChoose }: HudOptions) {
+export function createHud(root: HTMLElement, { day, practice, debug, onTool, onStart, onHomes, canEdit, hasProgress, onChoose }: HudOptions) {
   root.innerHTML = `
     <div class="top">
       <div class="when">
@@ -34,7 +35,13 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
         <div class="season" id="season"></div>
         <button id="start">Start spring</button>
       </div>
-      <div class="harvest"><span class="homes">${icon("home")}<span id="homes"></span></span><span id="yield" hidden><b id="harvest">0</b> harvest</span></div>
+      <div class="harvest">
+        <button class="homes" aria-haspopup="dialog" aria-controls="home-map" title="Show homes on the map">
+          <span>${icon("home")}<span id="homes"></span>${icon("down")}</span>
+          <span id="floods" hidden></span>
+        </button>
+        <span id="yield" hidden><b id="harvest">0</b> harvest</span>
+      </div>
     </div>
     <div class="bank" id="bank">
       <div class="controls">
@@ -92,6 +99,8 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
   const losses = root.querySelector<HTMLDetailsElement>("#losses")!;
   const start = root.querySelector<HTMLButtonElement>("#start")!;
   const homes = $("homes");
+  const locate = root.querySelector<HTMLButtonElement>(".homes")!;
+  locate.onclick = () => { dismiss(); onHomes(); };
   const picker = createValleyPicker(root, day, hasProgress, onChoose);
   // A tap selects a tool immediately. Its explanation never requires a second tap.
   const hint = $("hint");
@@ -201,12 +210,19 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
           start.disabled = controls.inert;
           write(start, `Start ${season.toLowerCase()}`);
           losses.open = false;
-          losses.hidden = game.mode !== "planning" || !game.losses.length;
+          locate.disabled = controls.inert;
+          // The boundary tick belongs to the season that just finished.
+          const recent = controls.inert ? [] : game.losses.filter(l => l.atSec > (game.season - 1) * SEASON_SECONDS);
+          const fields = recent.filter(l => l.kind === "field");
+          const floods = recent.length - fields.length;
+          $("floods").hidden = !floods;
+          if (floods) write($("floods"), `${floods} flooded in ${SEASONS[game.season - 1].toLowerCase()}`);
+          losses.hidden = !fields.length;
           if (game.result) finish(game, game.result);
           if (!losses.hidden) {
-            const count = game.losses.length;
-            losses.querySelector("summary")!.textContent = count === 1 ? "1 loss" : `${count} losses`;
-            losses.querySelector("ol")!.replaceChildren(...game.losses.map(loss => {
+            const count = fields.length;
+            losses.querySelector("summary")!.textContent = count === 1 ? "1 field lost" : `${count} fields lost`;
+            losses.querySelector("ol")!.replaceChildren(...fields.map(loss => {
               const item = document.createElement("li");
               item.textContent = loss.reason;
               return item;

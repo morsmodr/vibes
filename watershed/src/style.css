@@ -61,11 +61,18 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .storm #start { color: var(--peat); }
 .storm #start::before { background: var(--paper); }
 
-.harvest, .homes { display: flex; align-items: center; }
+.harvest, .homes > span:first-child { display: flex; align-items: center; }
 .harvest { margin-left: auto; gap: 18px; min-height: 32px; font-size: 14px; }
 .harvest b { font-size: 23px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.homes { gap: 7px; font-size: 15px; font-weight: 600; }
+.homes { min-height: 44px; margin-block: -6px; text-align: right; font-size: 15px; font-weight: 600; text-shadow: inherit; }
+.homes:not(:disabled) { pointer-events: auto; }
+.homes:disabled { cursor: default; opacity: 1; color: inherit; }
+.homes > span:first-child { justify-content: end; gap: 6px; }
+#floods { font-size: 13px; }
+.homes:not(:disabled):hover #homes { text-decoration: underline; text-underline-offset: 4px; }
+.homes:disabled svg:last-child { display: none; }
 .homes svg { width: 18px; height: 18px; }
+.homes svg:last-child { width: 15px; height: 15px; stroke-width: 2.5; }
 #hint {
   position: fixed; bottom: calc(var(--bank) + env(safe-area-inset-bottom) + 6px);
   width: max-content; max-width: min(32ch, 90vw); padding: 10px 14px;
@@ -180,7 +187,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 
 /* Valley choices appear only on request. Native dialog keeps focus and touch
    away from the map, even while editing a numeric seed on a phone. */
-#hud:has(#valley-picker[open]) > :not(dialog) { opacity: 0; }
+#hud:has(dialog[open]) > :not(dialog) { opacity: 0; }
 #valley-picker {
   position: fixed; inset: max(18px, env(safe-area-inset-top)) auto auto var(--pad);
   margin: 0; padding: 0; width: min(340px, 100vw - 2 * var(--pad)); max-width: none;
@@ -236,4 +243,54 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   .landscapes svg { height: 34px; }
   .landscapes span { text-align: center; padding-left: 0; }
   #seed-help { margin-top: 4px; }
+}
+
+/* The overview is the same valley. Keep the roof pins clear of the text. */
+#home-map {
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; overflow: hidden; pointer-events: auto;
+  color: var(--peat); background: linear-gradient(#eff3eebd, transparent 16%);
+}
+#home-map[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+#home-map::backdrop { background: transparent; }
+#home-map header, #home-map footer:not([hidden]) {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: max(12px, env(safe-area-inset-top)) var(--pad) 8px;
+}
+#home-title { margin: 0; font: italic clamp(23px, 4vw, 32px)/1.1 var(--water); text-shadow: 0 1px 6px var(--mist); }
+#home-map header button {
+  min-height: 44px; white-space: nowrap; font-size: 14px; font-weight: 600;
+  color: var(--paper); padding: 0 15px; background: rgb(19 42 37 / .94);
+  border-block: 5px solid transparent; background-clip: padding-box; border-radius: 9px / 13px;
+}
+.home-pin { position: absolute; transform: translate(-50%, -50%); display: grid; place-items: center; width: 44px; height: 44px; }
+button.home-pin:focus-visible { border-radius: 50%; outline-offset: 0; }
+.home-pin span {
+  --pin: var(--peat); display: grid; place-items: center; position: relative;
+  width: 27px; height: 27px; border-radius: 50%; background: var(--pin);
+  color: var(--paper); box-shadow: 0 1px 6px #131d1c52;
+}
+.home-pin span::after { content: ""; position: absolute; bottom: -4px; border-top: 6px solid var(--pin); border-inline: 4px solid transparent; }
+.home-pin svg { width: 17px; height: 17px; }
+button.home-pin { z-index: 1; }
+button.home-pin span { --pin: #833b29; }
+button.home-pin:hover span { outline: 2px solid var(--paper); }
+.home-pin[aria-pressed="true"] { z-index: 2; }
+.home-pin[aria-pressed="true"] span { outline: 2px solid var(--paper); outline-offset: 3px; box-shadow: 0 1px 12px #29170eaa; }
+#home-map footer:not([hidden]) {
+  position: relative; justify-content: center; padding: 12px var(--pad) max(24px, env(safe-area-inset-bottom));
+  color: var(--paper); text-shadow: 0 1px 4px #091615;
+}
+#home-map footer::before {
+  content: ""; position: absolute; z-index: -1; inset: -70px 0 0;
+  background: linear-gradient(transparent, #0c211fbd 70px, #0c211fd9);
+}
+.flood-note { display: grid; max-width: 56ch; font-size: 16px; line-height: 1.35; }
+.flood-note div { grid-area: 1 / 1; }
+.flood-note strong { display: block; margin-bottom: 6px; font: italic 23px/1.12 var(--water); }
+#home-map footer button:not([hidden]) { min-width: 52px; min-height: 44px; display: grid; justify-items: center; font-weight: 600; font-size: 14px; }
+@media (max-width: 500px), (max-height: 480px) {
+  .flood-note { font-size: 14px; }
+  .flood-note strong { font-size: 20px; }
+  #home-map footer:not([hidden]) { gap: 8px; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
 }
