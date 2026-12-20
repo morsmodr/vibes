@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { act, advanceYear, createYear, type YearRun } from "../src/year.ts";
+import { SEASON_STEPS } from "../src/tuning.ts";
+
+const hash = (a: Float32Array) => {
+  let h = 2166136261;
+  const bytes = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 16777619);
+  return h >>> 0;
+};
+
+/** Plays the season in batches of the given size and returns how many calls it took. */
+function playSeason(year: YearRun, batch: number) {
+  let calls = 0;
+  while (year.game.mode === "playing") { advanceYear(year, batch); calls++; }
+  return calls;
+}
+
+test("a year is three seasons, each planned with the water still and then played", () => {
+  const year = createYear(42);
+  const g = year.game;
+  assert.equal(g.mode, "planning");
+  assert.equal(g.season, 0);
+  assert.equal(g.time, 0);
+
+  // Thinking takes no water steps, however long it lasts.
+  const still = hash(year.sim.depth);
+  advanceYear(year, 5000);
+  assert.equal(hash(year.sim.depth), still);
+  assert.equal(year.played, 0);
+
+  assert.ok("rect" in act(year, { type: "dig", x: 128, y: 200, radius: 6, amount: 1 }));
+  assert.deepEqual(act(year, { type: "start" }), { rect: null });
+  assert.equal(g.mode, "playing");
+  assert.ok("problem" in act(year, { type: "start" }));
+  assert.ok("problem" in act(year, { type: "fill", x: 128, y: 200, radius: 6, amount: 1 }));
+  assert.ok("problem" in act(year, { type: "plant", x: 128, y: 200 }));
+
+  for (const season of [0, 1, 2]) {
+    if (season > 0) {
+      assert.equal(g.mode, "planning");
+      assert.equal(g.season, season);
+      const before = hash(year.sim.depth);
+      advanceYear(year, 100);
+      assert.equal(hash(year.sim.depth), before, "the water waits for the player");
+      act(year, { type: "start" });
+    }
+    playSeason(year, 997); // a batch that doesn't divide the season, to check the season ends exactly
+    assert.equal(year.played, (season + 1) * SEASON_STEPS);
+    assert.equal(g.time, (season + 1) * 100);
+  }
+  assert.equal(g.mode, "over");
+  assert.equal(g.ended, true);
+  assert.ok("problem" in act(year, { type: "start" }));
+  assert.ok("problem" in act(year, { type: "dig", x: 100, y: 100, radius: 6, amount: 1 }));
+});
+
+test("actions outside the valley or with a broken brush are refused", () => {
+  const year = createYear(5);
+  assert.ok("problem" in act(year, { type: "dig", x: -40, y: 10, radius: 6, amount: 1 }));
+  assert.ok("problem" in act(year, { type: "fill", x: 10, y: Number.NaN, radius: 6, amount: 1 }));
+  assert.ok("problem" in act(year, { type: "fill", x: 10, y: 10, radius: 0, amount: 1 }));
+  assert.ok("problem" in act(year, { type: "fill", x: 10, y: 10, radius: 6, amount: Infinity }));
+});
+
+test("the batch sizes the caller uses do not change the season", () => {
+  const a = createYear(777), b = createYear(777);
+  for (const year of [a, b]) {
+    let planted = 0;
+    for (let x = 30; x < 230 && planted < 3; x += 7) for (let y = 120; y < 230 && planted < 3; y += 9) if ("rect" in act(year, { type: "plant", x, y })) planted++;
+    assert.equal(planted, 3);
+    act(year, { type: "start" });
+  }
+  playSeason(a, 16);
+  playSeason(b, 1013);
+  assert.equal(hash(a.sim.depth), hash(b.sim.depth));
+  assert.deepEqual(a.game, b.game);
+});
