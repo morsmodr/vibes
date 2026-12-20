@@ -1,3 +1,5 @@
+import { float } from "three/tsl";
+import { ground } from "./ground.ts";
 import * as THREE from "three/webgpu";
 
 // Square rings share the exact vertex spacing of the outermost playable row.
@@ -86,7 +88,7 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
     }
   }
   patch();
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1 }));
+  const mesh = new THREE.Mesh(geometry, ground(float(0), float(0)));
   return { mesh, patch };
 }
 

@@ -9,7 +9,7 @@ import { MAX_HEIGHT } from "../terrain.ts";
 export const SIZE = 256; // world units across the map, whatever the grid
 
 const CLEAR_SKY = new THREE.Color("#bedcea");
-const STORM_SKY = new THREE.Color("#8fa6bc");
+const STORM_SKY = new THREE.Color("#718799");
 const SUN_DIR = new THREE.Vector3(0.055, 0.88, -0.997).normalize();
 
 /** Direction to the sun, for materials that light themselves. */

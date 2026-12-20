@@ -184,6 +184,8 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 
 - **High divide.** Read the headwater relief once, build a broken divide around a pass and pool mist below snow height. The first ridge hid the sun on 777. The directional light shares the visible sun azimuth but sits higher to keep the playable ground lit. Compared all 12 postcards in colour and grayscale. Best 2.27 / 2.63 ms under load, capped around 60 fps. The bank push required rebasing onto the new rules. Two loaded CPU runs missed at 1.77 and 2.02 ms, the isolated retest passed at 0.782 ms.
 
+- **Materials.** The grayscale comparison exposed a noisy foreground. Use a wider normal on shallow fans, folded beds on rock, gravel at the wet edge and depth for transmission. Dropped the regular sine ripples for advected multiscale noise and froth weighted by local fall. The first rain curtains ended at the skyline, so blend them into the same overcast sky. At load 10.7 best 3.23 / 3.50 ms, capped 60 fps on WebGPU, one 55 fps WebGL2 reading.
+
 ### Stream 3: interface
 
 - **The screen follows `design/target-frame.html`.** `src/hud/hud.ts` builds it, `src/hud/year.ts` draws the year curve from the rates in `src/weather.ts`, and `src/view/markers.ts` draws fields, their flags and the ring under the pointer.

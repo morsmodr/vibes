@@ -23,12 +23,14 @@ function cloudMap() {
   }
   const t = new THREE.DataTexture(Uint8Array.from(sum, v => v * 255), size, size, THREE.RedFormat);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
   t.needsUpdate = true;
   return t;
 }
 
-const field = cloudMap();
+export const field = cloudMap();
 export const clock = uniform(0);
 export const storm = uniform(0);
 export const clearing = uniform(0);
@@ -43,17 +45,12 @@ function cloud(p: THREE.Node<"vec2">) {
 function cloudUV(point: THREE.Node<"vec3">) {
   return point.xz.add(lowSun.xz.mul(float(95).sub(point.y).div(0.88))).div(360).add(vec2(0.13, -0.26));
 }
-export const daylight = smoothstep(0.34, 0.62, cloud(cloudUV(positionWorld))).oneMinus();
-// Fine drainage and exposed beds break up the large colour washes.
-// Anchor the detail to the hills, independent of the moving cloud layer.
+export const daylight = smoothstep(0.39, 0.62, cloud(cloudUV(positionWorld))).oneMinus();
 const p = positionWorld;
-const strata = texture(field, p.xz.mul(0.021).add(p.y.mul(0.052))).r;
-const grain = texture(field, p.xz.mul(0.11).add(p.y.mul(0.13))).r;
-const mineral = strata.sub(0.5).mul(0.32).add(grain.sub(0.5).mul(0.23));
 // Preserve reflected light on the snow above the main cloud bank.
 const snowLight = smoothstep(80, 142, p.y).mul(sunshine).mul(0.38);
-export const groundLight = mix(vec3(0.34, 0.53, 0.67), vec3(1.29, 1.17, 0.92), daylight.mul(sunshine))
-  .add(snowLight).mul(mineral.add(1));
+export const groundLight = mix(vec3(0.21, 0.37, 0.54), vec3(1.54, 1.33, 0.94), daylight.mul(sunshine))
+  .add(snowLight);
 
 const pale = uniform(new THREE.Color());
 const amber = vec3(1.47, 0.92, 0.35);
@@ -61,12 +58,12 @@ const amber = vec3(1.47, 0.92, 0.35);
 const gapCentre = cloudUV(cameraPosition.add(lowSun.mul(182)));
 
 export function skyColor(direction: THREE.Node<"vec3">) {
-  const cover = cloud(direction.xy.sub(lowSun.xy).mul(1.45, 2.4).add(gapCentre)).sub(storm.mul(0.17));
+  const cover = cloud(direction.xy.sub(lowSun.xy).mul(vec2(1.45, 2.4)).add(gapCentre)).sub(storm.mul(0.23));
   const opening = smoothstep(0.31, 0.65, cover).oneMinus();
   const radius = length(direction.sub(lowSun));
   const halo = sunshine.mul(radius.mul(-4.3).exp().mul(opening.mul(0.32).add(0.79)));
   const disc = smoothstep(0.009, 0.016, radius).oneMinus();
-  const sky = pale.mul(opening.mul(0.4).add(0.77));
+  const sky = pale.mul(opening.mul(0.68).add(0.64));
   return mix(sky, amber, halo).add(disc.add(radius.mul(-30).exp().mul(0.45)).mul(sunshine));
 }
 
@@ -81,21 +78,27 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   // converge on the sun, so the openings fan out towards the valley floor.
   const fan = ray.x.sub(lowSun.x).div(lowSun.y.sub(ray.y).max(0.045)).add(0.19);
   const slit = cloud(gapCentre.add(vec2(fan.mul(0.35), 0)));
-  const beams = smoothstep(0.29, 0.723, slit).oneMinus().mul(away.mul(-2.1).exp())
+  const beams = smoothstep(0.32, 0.75, slit).oneMinus().mul(away.mul(-2.1).exp())
     .mul(smoothstep(0.01, 0.137, lowSun.y.sub(ray.y)))
     .mul(smoothstep(0.35, 1.24, fan.add(0.28).abs()).oneMinus())
     .mul(smoothstep(60, 200, distance)).mul(smoothstep(-0.3, 0.5, ray.z.negate()));
   const fringe = smoothstep(0.34, 0.69, length(screenUV.sub(0.5)));
-  const mist = cloud(ray.xy.mul(0.7, 1.9).add(cameraPosition.xz.div(410)));
+  const mist = cloud(ray.xy.mul(vec2(0.7, 1.9)).add(cameraPosition.xz.div(410)));
   const vapour = smoothstep(0.4, 0.68, mist).mul(fringe).mul(0.55);
   // Cool vapour pools below the snow line. Keep summits clear of the
   // lower bank so that successive ridgelines separate even in backlight.
   const height = smoothstep(36, 145, positionWorld.y);
-  const fogDistance = distance.mul(storm.mul(0.56).add(1)).mul(height.mul(-0.31).add(1));
+  const fogDistance = distance.mul(storm.mul(0.65).add(1)).mul(height.mul(-0.31).add(1));
   const haze = smoothstep(106, 1010, fogDistance).pow(0.78);
+  // Advect a descending rain curtain through the back of the valley.
+  const shower = cloud(ray.xy.mul(vec2(1.28, 0.31)).add(vec2(clock.mul(0.005), clock.mul(0.025))));
+  const curtain = smoothstep(0.57, 0.85, shower).mul(storm)
+    .mul(smoothstep(165, 375, distance)).mul(0.39);
   const lowMist = smoothstep(0.22, 0.68, mist).mul(smoothstep(215, 445, distance))
     .mul(smoothstep(15, 75, positionWorld.y).oneMinus()).mul(0.39);
   const light = sunshine.mul(beams.mul(0.56).add(away.mul(-7).exp().mul(0.37)));
-  const veil = mix(pale.rgb.mul(vec3(0.78, 0.86, 0.9)), amber, light.mul(1.85).min(1));
-  scene.fogNode = fog(veil, mix(haze, float(1), vapour.add(lowMist).add(light).min(1)));
+  const rainLight = pale.rgb.mul(vec3(0.78, 0.86, 0.9)).mul(curtain.mul(0.65).add(1));
+  const cool = mix(rainLight, skyColor(ray), smoothstep(-0.04, 0.105, ray.y).mul(storm.pow(4)));
+  const veil = mix(cool, amber, light.mul(1.85).min(1));
+  scene.fogNode = fog(veil, mix(haze, float(1), vapour.add(lowMist).add(curtain).add(light).min(1)));
 }

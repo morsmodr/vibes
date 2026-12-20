@@ -1,8 +1,8 @@
 // The ground: a mesh of the heightfield, its colours, and the texture the water shader reads.
 
-import { groundLight } from "./atmosphere.ts";
+import { ground } from "./ground.ts";
 import { createRanges } from "./ranges.ts";
-import { float, mix, texture as sample, uv, vec2 } from "three/tsl";
+import { float, texture as sample, uv, vec2 } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { valleyFocus, type Rect } from "../terrain.ts";
 
@@ -19,9 +19,9 @@ function gridTexture(n: number, data: Float32Array) {
   return t;
 }
 
-const meadow = new THREE.Color("#acc475");
-const reeds = new THREE.Color("#68a565");
-const forest = new THREE.Color("#2c664f");
+const meadow = new THREE.Color("#abb96b");
+const reeds = new THREE.Color("#60984e");
+const forest = new THREE.Color("#195639");
 const stone = new THREE.Color("#677777");
 const scree = new THREE.Color("#98968c");
 const snow = new THREE.Color("#fff9dc");
@@ -73,19 +73,29 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const col = new THREE.BufferAttribute(colors, 3);
   const normal = geometry.attributes.normal as THREE.BufferAttribute;
   geometry.setAttribute("color", col);
+  const grass = new THREE.Color("#deb85c"), moss = new THREE.Color("#11644a");
   const c = new THREE.Color(), v = new THREE.Vector3();
   function update(rect: Rect) {
-    const x0 = Math.max(0, rect.x0 - 2), x1 = Math.min(n, rect.x0 + rect.w + 2);
-    const y0 = Math.max(0, rect.y0 - 2), y1 = Math.min(n, rect.y0 + rect.h + 2);
+    const x0 = Math.max(0, rect.x0 - 3), x1 = Math.min(n, rect.x0 + rect.w + 3);
+    const y0 = Math.max(0, rect.y0 - 3), y1 = Math.min(n, rect.y0 + rect.h + 3);
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const i = y * n + x, h = heights[i];
         const left = heights[y * n + Math.max(0, x - 1)], right = heights[y * n + Math.min(n - 1, x + 1)];
         const back = heights[Math.max(0, y - 1) * n + x], front = heights[Math.min(n - 1, y + 1) * n + x];
-        const dx = (left - right) / (2 * cell), dz = (back - front) / (2 * cell);
+        // Use the broader grade on alluvial fans. The fine normal matters
+        // on rock and at the waterline, but exaggerates tiny drainage cuts.
+        const west = heights[y * n + Math.max(0, x - 3)], east = heights[y * n + Math.min(n - 1, x + 3)];
+        const north = heights[Math.max(0, y - 3) * n + x], south = heights[Math.min(n - 1, y + 3) * n + x];
+        const grade = Math.hypot(left - right, back - front) / (2 * cell);
+        const fine = Math.max(smoothstep(h, 12, 26), smoothstep(grade, 0.43, 1.08));
+        const dx = THREE.MathUtils.lerp((west - east) / 3, left - right, fine) / (2 * cell);
+        const dz = THREE.MathUtils.lerp((north - south) / 3, back - front, fine) / (2 * cell);
+        const hollow = (west + east + north + south - 4 * h) / (5 * cell);
+        soil(c, h, Math.hypot(dx, dz), hollow);
+        const exposure = THREE.MathUtils.clamp(-hollow + dx * 0.25, -1, 1);
+        c.lerp(exposure > 0 ? grass : moss, Math.abs(exposure) * (1 - smoothstep(h, 13, 25)) * 0.44);
         v.set(dx, 1, dz).normalize();
-        const hollow = (left + right + back + front - 4 * h) / cell;
-        soil(c, h, Math.sqrt(dx * dx + dz * dz), hollow);
         col.setXYZ(i, c.r, c.g, c.b);
         pos.setY(i, h);
         normal.setXYZ(i, v.x, v.y, v.z);
@@ -98,31 +108,41 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   }
   update({ x0: 0, y0: 0, w: n, h: n });
   // sample the same CPU depth as the surface, but interpolate the soil response
-  const moisture = new Uint8Array(n * n);
-  const wet = new THREE.DataTexture(moisture, n, n, THREE.RedFormat);
+  const moisture = new Uint8Array(2 * n * n);
+  const wet = new THREE.DataTexture(moisture, n, n, THREE.RGFormat);
   wet.minFilter = wet.magFilter = THREE.LinearFilter;
   wet.needsUpdate = true;
-  const wetness = sample(wet, vec2(uv().x, float(1).sub(uv().y)).mul((n - 1) / n).add(0.5 / n)).r;
-  const material = new THREE.MeshStandardNodeMaterial({ vertexColors: true });
-  material.colorNode = groundLight.mul(mix(float(1), float(0.54), wetness));
-  material.roughnessNode = mix(float(0.95), float(0.48), wetness);
+  const wetness = sample(wet, vec2(uv().x, float(1).sub(uv().y)).mul((n - 1) / n).add(0.5 / n));
+  const material = ground(wetness.r, wetness.g);
   const mesh = new THREE.Mesh(geometry, material);
+  const neighbors = [-n, n, -1, 1];
   const saturation = new Float32Array(n * n);
   scene.userData.soak = (dt: number) => {
     if (!waterDepth) return;
     // Keep the decay in floats. Rounding a byte every frame makes the
     // drying time depend on frame rate and can leave a permanent stain.
     const retention = Math.exp(-dt / 4);
-    for (let i = 0; i < moisture.length; i++) {
-      saturation[i] = Math.max(saturation[i] * retention, Math.min(1, waterDepth[i] * 5));
-      moisture[i] = saturation[i] * 255;
+    for (let i = 0; i < saturation.length; i++) {
+      saturation[i] = Math.max(saturation[i] * retention, Math.min(1, waterDepth[i] * 4));
+      moisture[2 * i] = saturation[i] * 255;
+      moisture[2 * i + 1] = Math.min(255, waterDepth[i] * 1900);
+    }
+    // Spread a narrow sediment line up the gently sloping bank. A cliff
+    // touching the same river stays rock, not an apron of sand.
+    for (let i = n; i < saturation.length - n; i++) {
+      if (waterDepth[i] < 0.075 || i % n === 0 || i % n === n - 1) continue;
+      const top = heights[i] + waterDepth[i] + 0.45;
+      for (const offset of neighbors) {
+        const j = i + offset;
+        const index = 2 * j + 1;
+        moisture[index] = Math.max(moisture[index], Math.min(255, (top - heights[j]) * 480));
+      }
     }
     wet.needsUpdate = true;
   };
   mesh.receiveShadow = true;
   mesh.castShadow = true;
   const ranges = createRanges(n, cell, heights, colors, normal);
-  ranges.mesh.material.colorNode = groundLight;
   const texture = gridTexture(n, heights); // shares the array, so edits reach the water shader
   scene.add(mesh, ranges.mesh);
 
@@ -133,7 +153,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     patch(rect: Rect) {
       update(rect);
       texture.needsUpdate = true;
-      if (rect.x0 <= 2 || rect.y0 <= 2 || rect.x0 + rect.w >= n - 2 || rect.y0 + rect.h >= n - 2) {
+      if (rect.x0 <= 3 || rect.y0 <= 3 || rect.x0 + rect.w >= n - 3 || rect.y0 + rect.h >= n - 3) {
         ranges.patch();
       }
     },

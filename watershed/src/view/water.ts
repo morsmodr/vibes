@@ -3,9 +3,9 @@
 // surface to estimate current without reading back the simulation fluxes.
 
 import * as THREE from "three/webgpu";
-import { clamp, cameraPosition, Discard, dot, Fn, If, int, ivec2, max, mix, normalize, positionLocal, positionWorld, pow, reflect, select, sin, smoothstep, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
+import { clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, max, mix, normalize, positionLocal, positionWorld, pow, reflect, select, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
 import { gridGeometry } from "./land.ts";
-import { clock, daylight, lowSun, skyColor, storm, sunshine } from "./atmosphere.ts";
+import { clock, daylight, field, lowSun, skyColor, storm, sunshine } from "./atmosphere.ts";
 
 type IntNode = THREE.Node<"int">;
 /** Water depth at a cell, as a shader node. */
@@ -51,28 +51,33 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const phase = clock.mul(0.7).fract();
     function ripples(t: THREE.Node<"float">) {
       const q = positionWorld.xz.sub(flow.mul(t.mul(2.9)));
-      const p = q.mul(0.49).add(sin(q.yx.mul(0.68)).mul(0.32));
-      return sin(p.y.mul(8).add(sin(p.x.mul(4))).add(p.x.mul(1.5)))
-        .add(sin(p.x.mul(6).sub(p.y.mul(4))).mul(0.6))
-        .add(sin(p.y.mul(13).add(p.x.mul(2.6))).mul(0.35));
+      // Two wavelengths fold around each other, breaking up the reflected
+      // sun without stamping identical waves across the whole channel.
+      const broad = texture(field, q.mul(vec2(0.112, 0.224))).level(float(0)).r;
+      const small = texture(field, q.mul(vec2(0.25, 0.51)).add(broad.mul(0.1))).level(float(0)).r;
+      return broad.add(small).sub(1).mul(4.2);
     }
     const wave = mix(ripples(phase), ripples(phase.add(0.5).fract()), phase.mul(2).sub(1).abs());
     const energy = flow.length();
-    const tilt = wave.mul(storm.mul(0.037).add(energy.mul(0.055)).add(0.012));
+    const tilt = wave.mul(storm.mul(0.037).add(energy.mul(0.047)).add(0.008));
     const normal = normalize(vec3(fall.x.add(tilt.mul(0.5)), 1, fall.y.add(tilt)));
     const reflection = reflect(view.negate(), normal);
     const fresnel = pow(dot(normal, view).clamp(0, 1).oneMinus(), 3);
-    const deep = smoothstep(0.16, 1.8, vDepth);
-    const body = mix(vec3(0.055, 0.43, 0.42), vec3(0.015, 0.19, 0.28), deep)
+    const deep = smoothstep(0.18, 1.35, vDepth);
+    const body = mix(vec3(0.072, 0.385, 0.37), vec3(0.013, 0.155, 0.208), deep)
       .mul(storm.mul(-0.23).add(1));
-    const water = mix(body, skyColor(reflection), fresnel.mul(0.76).add(0.055));
+    const water = mix(body, skyColor(reflection), fresnel.mul(0.76).add(0.04));
     const toward = max(dot(flow, view.xz), 0);
     const path = pow(max(dot(reflection, lowSun), 0), 10);
-    const crests = smoothstep(0.68, 1.44, wave);
-    const sparkle = crests.mul(toward.mul(1.25).add(0.43)).mul(energy).add(0.36);
+    const crests = smoothstep(0.68, 1.38, wave);
+    const sparkle = crests.mul(toward.mul(2.3).add(0.62)).mul(energy).add(0.17);
     const light = path.mul(sparkle).mul(sunshine).mul(daylight.mul(0.51).add(0.72));
-    const color = water.add(vec3(2.1, 1.23, 0.29).mul(light)).add(crests.mul(flow.length()).mul(0.105));
-    return vec4(color, mix(0.7, 0.97, deep).mul(film));
+    const whitewater = smoothstep(0.12, 0.88, fall.length())
+      .mul(smoothstep(-0.9, 1.25, wave.add(energy.mul(0.46))));
+    const color = mix(water, vec3(0.79, 0.91, 0.9), whitewater)
+      .add(vec3(2.2, 1.32, 0.37).mul(light)).add(crests.mul(energy).mul(0.072));
+    const opacity = smoothstep(0.07, 0.68, vDepth).mul(0.49).add(0.48);
+    return vec4(color, opacity.max(whitewater).mul(film));
   })();
   return new THREE.Mesh(gridGeometry(n, cell), material);
 }
