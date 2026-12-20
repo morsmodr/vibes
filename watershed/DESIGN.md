@@ -204,6 +204,8 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 
 - **Materials.** The grayscale comparison exposed a noisy foreground. Use a wider normal on shallow fans, folded beds on rock, gravel at the wet edge and depth for transmission. Dropped the regular sine ripples for advected multiscale noise and froth weighted by local fall. The first rain curtains ended at the skyline, so blend them into the same overcast sky. At load 10.7 best 3.23 / 3.50 ms, capped 60 fps on WebGPU, one 55 fps WebGL2 reading.
 
+- **Two landscapes.** Preserve alpine date seeds. Basin practice keys use the next uint32 range and choose the driest of twelve seeded rule forecasts with a preference for short storms. This changes the actual forecast, without changing the rates. First attempt flattened the channel on 777. Leaving two units below the wash gave outlet depths of 0.39, 0.11 and 0.35 for 42, 777 and 5. The warmup took 446–474 ms in those game views at about 60 fps. Six metrics passed including 0.765 ms simulation and 17.1 ms p95 brushing.
+
 ### Stream 3: interface
 
 - **The screen follows `design/target-frame.html`.** `src/hud/hud.ts` builds it, `src/hud/year.ts` draws the year curve from the rates in `src/weather.ts`, and `src/view/markers.ts` draws fields, their flags and the ring under the pointer.

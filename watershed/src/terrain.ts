@@ -1,3 +1,4 @@
+import { landscapeOf } from "./view/landscape.ts";
 import { seededRandom } from "./random.ts";
 
 // Seeded terrain: a tilted, domain-warped mix of ridged mountains and rolling hills,
@@ -59,6 +60,14 @@ export const MAX_HEIGHT = 56;
 
 /** Heights in world units, row-major n×n (row = z, col = x). */
 export function generateTerrain(n: number, seed: number): Float32Array {
+  const h = relief(n, seed);
+  erode(h, n, seed);
+  return h;
+}
+
+/** The same broad landforms at postcard and simulation resolution, before runoff. */
+export function relief(n: number, seed: number): Float32Array {
+  const basin = landscapeOf(seed) === "basin";
   const h = new Float32Array(n * n);
   let min = Infinity, max = -Infinity;
   for (let y = 0; y < n; y++) {
@@ -69,7 +78,19 @@ export function generateTerrain(n: number, seed: number): Float32Array {
       const back = 1 - wy; // high at the back (row 0), low at the front
       const mountains = ridged(wx * 3, wy * 3, seed + 13, 5) * smoothstep(0.2, 0.9, back);
       const hills = fbm(wx * 5, wy * 5, seed + 29, 5);
-      const value = back * 0.45 + mountains * 0.5 + hills * 0.22;
+      let value = back * 0.45 + mountains * 0.5 + hills * 0.22;
+      if (basin) {
+        // Resistant sandstone benches above a gently tilted trunk wash.
+        // Tributaries run between the outcrops into a much wider plain.
+        const wash = Math.abs(wx - 0.5 - 0.115 * Math.sin(7 * wy + seed % 11));
+        const shelf = smoothstep(0.09, 0.29, wash) * smoothstep(0.06, 0.52, back);
+        const rock = hills + mountains * 0.25 + shelf * 0.42 + back * 0.12;
+        const mesa = 0.18 * smoothstep(0.2, 0.31, rock) + 0.19 * smoothstep(0.4, 0.52, rock)
+          + 0.13 * smoothstep(0.59, 0.69, rock);
+        const flat = 1 - smoothstep(0.32, 0.69, back);
+        value = (0.3 + 0.08 * flat) * (1 - v) + 0.105 * (1 - 0.8 * flat) * hills
+          + 0.055 * mountains + mesa * smoothstep(0.13, 0.33, back) + 0.08 * wash;
+      }
       h[y * n + x] = value;
       if (value < min) min = value;
       if (value > max) max = value;
@@ -77,9 +98,10 @@ export function generateTerrain(n: number, seed: number): Float32Array {
   }
   for (let i = 0; i < h.length; i++) {
     const t = Math.max(0, (h[i] - min) / (max - min)); // float32 rounding can dip below min
-    h[i] = Math.pow(t, 1.4) * MAX_HEIGHT;
+    // Leave enough elevation above zero for an incised outlet through
+    // the broad, nearly flat wash. Otherwise the bed hits the floor early.
+    h[i] = Math.pow(t, 1.4) * MAX_HEIGHT + (basin ? 2 : 0);
   }
-  erode(h, n, seed);
   return h;
 }
 
