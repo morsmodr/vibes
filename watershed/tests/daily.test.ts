@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { challengeAt, challengeOfSeed, compareScores, formatResult, recordResult, type Result } from "../src/daily.ts";
+import { challengeAt, challengeOfSeed, compareScores, formatResult, homesVsLeftAlone, recordResult, type Result } from "../src/daily.ts";
 
 const first: Result = {
   day: "2027-01-03", year: 15, seed: 20270103, homesSaved: 4, harvest: 847.125, earthUsed: 92, seasons: ["🟢", "🟡", "🔴"],
@@ -78,4 +78,13 @@ test("share text shows only the year, scores and three season symbols", () => {
   assert.equal(formatResult(first),
     "Watershed, Year 15\n🏡 4/5 homes · 🌾 847.13 harvest · ⛏️ 92 earth moved\n🟢 🟡 🔴");
   assert.equal(formatResult({ ...first, day: "practice", year: 0, seed: 42 }).split("\n")[0], "Watershed, practice valley 42");
+});
+
+test("once known, the share text compares homes with the valley left alone", () => {
+  assert.equal(formatResult({ ...first, leftAlone: 2 }).split("\n")[1], "🏡 4/5 homes (2 more than left alone) · 🌾 847.13 harvest · ⛏️ 92 earth moved");
+  assert.equal(homesVsLeftAlone(3, 4), "1 fewer than left alone");
+  assert.equal(homesVsLeftAlone(4, 4), "as many as left alone");
+  const s = storage();
+  recordResult(s, { ...first, leftAlone: 7 });
+  assert.equal(recordResult(s, first).first.leftAlone, undefined, "an impossible left-alone count is not kept");
 });

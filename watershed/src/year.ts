@@ -9,7 +9,7 @@ import { brush, flatten, type Rect } from "./terrain.ts";
 import { createWorld, DT } from "./game.ts";
 import { phaseAt, rainAt, SEASON_SECONDS, SEASONS, WEATHER, type PhaseKind } from "./weather.ts";
 import { FARM_RADIUS, placementProblem, updateFarms } from "./farms.ts";
-import type { Action, Outcome, Year, YearState } from "./contract.ts";
+import type { Action, Loss, Outcome, Year, YearState } from "./contract.ts";
 import { earthCost, patch, trySpend } from "./earthworks.ts";
 import { farmYield, fertilityMap } from "./fertility.ts";
 import { challengeOfSeed } from "./daily.ts";
@@ -195,6 +195,19 @@ function endSeason(y: YearRun): void {
     earthUsed: g.earth.used,
     seasons: [symbol(0), symbol(1), symbol(2)],
   };
+}
+
+/**
+ * The same valley with nobody acting: what the player's year is measured against. Takes about
+ * 14,400 water steps (11 s in Node at 256²), so run it off the main thread, in its own worker.
+ */
+export function leftAlone(seed: number): { homesSaved: number; losses: Loss[] } {
+  const y = createYear(seed);
+  while (y.game.mode !== "over") {
+    if (y.game.mode === "planning") act(y, { type: "start" });
+    advanceYear(y, SEASON_STEPS);
+  }
+  return { homesSaved: y.game.result!.homesSaved, losses: y.game.losses.filter((l) => l.kind === "home") };
 }
 
 /** Names a new field by its setting, as homes are named: "riverside", then "second riverside". */

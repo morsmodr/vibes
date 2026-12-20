@@ -21,6 +21,7 @@ export interface Result extends Score {
   year: number; // the challenge's Year N, or 0 for practice
   seed: number;
   seasons: readonly [string, string, string]; // one symbol a season: 🟢 nothing lost, 🟡 a field lost, 🔴 a home lost
+  leftAlone?: number; // homes the same valley keeps if nobody acts (leftAlone in src/year.ts), once known
 }
 
 export interface DayRecord {
@@ -50,14 +51,15 @@ export function compareScores(a: Score, b: Score): number {
 
 function isResult(value: unknown, day: string): value is Result {
   if (!value || typeof value !== "object") return false;
-  const { day: savedDay, year, seed, homesSaved, harvest, earthUsed, seasons } = value as Partial<Result>;
+  const { day: savedDay, year, seed, homesSaved, harvest, earthUsed, seasons, leftAlone } = value as Partial<Result>;
   return savedDay === day
     && typeof year === "number" && Number.isInteger(year) && year >= 0
     && typeof seed === "number" && Number.isFinite(seed)
     && typeof homesSaved === "number" && Number.isInteger(homesSaved) && homesSaved >= 0 && homesSaved <= 5
     && typeof harvest === "number" && Number.isFinite(harvest) && harvest >= 0
     && typeof earthUsed === "number" && Number.isFinite(earthUsed) && earthUsed >= 0
-    && Array.isArray(seasons) && seasons.length === 3 && seasons.every((s) => typeof s === "string");
+    && Array.isArray(seasons) && seasons.length === 3 && seasons.every((s) => typeof s === "string")
+    && (leftAlone === undefined || (Number.isInteger(leftAlone) && leftAlone >= 0 && leftAlone <= 5));
 }
 
 function parseRecord(raw: string | null, day: string): DayRecord | null {
@@ -94,11 +96,17 @@ export function recordResult(store: Pick<Storage, "getItem" | "setItem">, result
 }
 
 /** The share text: the year, the three scores and a symbol a season. Never where or what the weather was. */
+/** How the player's homes compare with the valley left alone, as words: "2 more than left alone". */
+export function homesVsLeftAlone(homesSaved: number, leftAlone: number): string {
+  const d = homesSaved - leftAlone;
+  return d === 0 ? "as many as left alone" : `${Math.abs(d)} ${d > 0 ? "more" : "fewer"} than left alone`;
+}
+
 export function formatResult(result: Result): string {
-  const { year, seed, homesSaved, harvest, earthUsed, seasons } = result;
+  const { year, seed, homesSaved, harvest, earthUsed, seasons, leftAlone } = result;
   return [
     year > 0 ? `Watershed, Year ${year}` : `Watershed, practice valley ${seed}`,
-    `🏡 ${homesSaved}/5 homes · 🌾 ${Number(harvest.toFixed(2))} harvest · ⛏️ ${Number(earthUsed.toFixed(2))} earth moved`,
+    `🏡 ${homesSaved}/5 homes${leftAlone === undefined ? "" : ` (${homesVsLeftAlone(homesSaved, leftAlone)})`} · 🌾 ${Number(harvest.toFixed(2))} harvest · ⛏️ ${Number(earthUsed.toFixed(2))} earth moved`,
     seasons.join(" "),
   ].join("\n");
 }

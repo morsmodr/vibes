@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act, advanceYear, createYear, quote, type YearRun } from "../src/year.ts";
+import { act, advanceYear, createYear, leftAlone, quote, type YearRun } from "../src/year.ts";
 import { BANK_HEIGHT, SEASON_STEPS } from "../src/tuning.ts";
 
 const hash = (a: Float32Array) => {
@@ -127,4 +127,11 @@ test("a quote names the earth an action would cost and changes nothing", () => {
   act(year, stroke);
   assert.ok(Math.abs(year.game.earth.used - q.cost) < 1e-9, "act charges what the quote said");
   assert.deepEqual(quote(year, { ...stroke, x: h.x + 2 }), { problem: "Too close to a home" });
+});
+
+test("the valley left alone loses the homes the river reaches, each with a sentence", () => {
+  const alone = leftAlone(42);
+  assert.equal(alone.homesSaved + alone.losses.length, 5);
+  assert.ok(alone.losses.length > 0 && alone.losses.length < 5, "seed 42 left alone keeps some homes and loses some");
+  for (const l of alone.losses) assert.match(l.reason, /^The .+ home flooded/);
 });
