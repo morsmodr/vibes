@@ -1,0 +1,374 @@
+import * as THREE from "three/webgpu";
+import { seededRandom } from "../random.ts";
+
+// One repeating, mip-filtered sample. Each channel holds a different relief
+// pattern so fine courses disappear into their base colour in the valley view.
+const Plain = 0, Shingle = 1, Timber = 2, Tile = 3, Plaster = 4, Glass = 5;
+export function houseTexture() {
+  const n = 128, bytes = new Uint8ClampedArray(n * n * 4);
+  const random = seededRandom(7391);
+  const boards = Array.from({ length: 16 }, () => random() * 32 - 16);
+  const shakes = Array.from({ length: 16 * 8 }, () => random() * 56 - 28);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = (y * n + x) * 4;
+    const row = y >> 4, joint = (x + (row % 2) * 8) % n;
+    const grit = (random() - .5) * 25;
+    const seam = y % 16 < 2 ? -52 : y % 16 === 2 ? 24 : 4;
+    bytes[i] = 128 + grit + seam + shakes[row * 8 + (joint >> 4)] - (joint % 16 === 0 ? 32 : 0);
+    bytes[i + 1] = 128 + boards[y >> 3] + grit * .4 + 9 * Math.sin(y * 3 + Math.sin(x * Math.PI / 32))
+      + (y % 8 === 0 ? -54 : 8);
+    bytes[i + 2] = 128 + grit + seam * .6 + 42 * Math.sin(x * Math.PI / 8) + 13 * Math.cos(x * Math.PI / 4);
+    bytes[i + 3] = 128 + grit + 8 * Math.sin(y * Math.PI / 16) * Math.sin(x * Math.PI / 32);
+  }
+  const map = new THREE.DataTexture(new Uint8Array(bytes.buffer), n, n);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
+const beam = 0x68412e, dark = 0x422d25, cream = 0xfff1ce;
+const sides = [-1, 1];
+type Point = [number, number, number];
+
+// Build in world units, with the entrance facing +Z. Each wall can be
+// detailed face-on by turning the work through a quarter turn. All parts,
+// including the emissive panes, end up in one indexed draw per home.
+function model(accent: number, stone: number) {
+  const positions: number[] = [], colors: number[] = [], indices: number[] = [];
+  const uvs: number[] = [], panes: number[] = [], finishes: number[] = [];
+  const tint = new THREE.Color();
+  let cos = 1, sin = 0, heading = 0;
+  function turn(quarter: number) {
+    heading = quarter;
+    cos = Math.round(Math.cos(quarter * Math.PI / 2));
+    sin = Math.round(Math.sin(quarter * Math.PI / 2));
+  }
+  function face(color: number, finish: number, a: Point, b: Point, c: Point, d?: Point) {
+    const start = panes.length;
+    tint.setHex(color);
+    const width = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const points = d ? [a, b, c, d] : [a, b, c];
+    for (const [i, [x, y, z]] of points.entries()) {
+      positions.push(cos * x + sin * z, y, cos * z - sin * x);
+      const glass = finish === Glass;
+      // Bounce light on the shaded walls, fading below the sill. The
+      // valley shadow map is too coarse for the underside of a window.
+      const shade = glass ? (i < 2 ? .45 : 1.8) : 1.25 + .26 * Math.min(y, 1);
+      colors.push(tint.r * shade, tint.g * shade, tint.b * shade);
+      panes.push(glass ? 1 : 0);
+      for (let k = 1; k <= 4; k++) finishes.push(k === finish ? 1.65 : 0);
+      const dx = x - a[0], dy = y - a[1], dz = z - a[2];
+      const u = (dx * (b[0] - a[0]) + dy * (b[1] - a[1]) + dz * (b[2] - a[2])) / width;
+      uvs.push(u * .75, Math.sqrt(Math.max(0, dx * dx + dy * dy + dz * dz - u * u)) * .75);
+    }
+    indices.push(start, start + 1, start + 2);
+    if (d) indices.push(start, start + 2, start + 3);
+  }
+
+  function box(x: number, y: number, z: number, w: number, h: number, d: number, color: number, finish = Plain, slope = 0) {
+    const l = x - w / 2, r = x + w / 2, f = z + d / 2, b = z - d / 2;
+    const low = y - h / 2 - slope * d / 2, high = y - h / 2 + slope * d / 2;
+    const a: Point = [l, low, f], e: Point = [l, low + h, f];
+    const p: Point = [r, low, f], q: Point = [r, low + h, f];
+    const u: Point = [l, high, b], v: Point = [l, high + h, b];
+    const j: Point = [r, high, b], k: Point = [r, high + h, b];
+    face(color, finish, a, p, q, e);
+    face(color, finish, j, u, v, k);
+    face(color, finish, p, j, k, q);
+    face(color, finish, u, a, e, v);
+    face(color, finish, e, q, k, v);
+    face(color, finish, u, j, p, a);
+  }
+
+  function base(w: number, d: number, top: number, wall: number, finish = Plaster) {
+    // Long buried foot for the downhill side of a bank.
+    box(0, -.73, 0, w + .06, 1.78, d + .06, stone, Shingle);
+    box(0, (top + .15) / 2, 0, w, top - .15, d, wall, finish);
+  }
+
+  function window(x: number, y: number, z: number, w: number, h: number, shutters = false) {
+    box(x, y, z + .012, w + .09, h + .085, .055, dark);
+    const l = x - w / 2, r = x + w / 2, b = y - h / 2, t = y + h / 2, front = z + .042;
+    face(0x477480, Glass, [l, b, front], [r, b, front], [r, t, front], [l, t, front]);
+    box(x, y, z + .05, .025, h, .025, cream);
+    box(x, y - h / 2 - .035, z + .055, w + .15, .055, .105, cream);
+    if (shutters) for (const s of sides) box(x + s * (w / 2 + .12), y, z + .03, .14, h + .06, .06, accent, Timber);
+  }
+  function door(x: number, z: number, paint = accent) {
+    box(x, .49, z + .025, .49, .82, .08, dark);
+    box(x, .49, z + .072, .37, .72, .035, paint, Timber);
+    box(x + .115, .49, z + .105, .04, .045, .045, 0xe6b062);
+    box(x, -.69, z + .15, .62, 1.68, .32, stone, Shingle);
+  }
+  function chimney(x: number, z: number, top: number, color = cream) {
+    box(x, top - .47, z, .25, .86, .29, color, Plaster);
+    box(x, top - .04, z, .34, .09, .37, dark);
+    box(x, top + .025, z, .23, .045, .25, 0x302727);
+  }
+
+  // Ridge runs along X. A short hip at each end clips the farmhouse peak.
+  function roof(length: number, span: number, eave: number, rise: number, wallEnd: number,
+    gable: number, covering: number, finish: number, clip = 0) {
+    const axis = heading, peak = eave + rise, ridge = length - clip;
+    for (const s of sides) {
+      turn(axis + (s === 1 ? 0 : 2));
+      const a: Point = [-length, eave, span], b: Point = [length, eave, span];
+      const c: Point = [ridge, peak, 0], d: Point = [-ridge, peak, 0];
+      face(covering, finish, a, b, c, d);
+      face(dark, Plain, d, c, b, a);
+      box(0, eave - .055, span, length * 2 + .035, .12, .075, beam);
+      turn(axis + s);
+      face(gable, Timber, [-span, eave, wallEnd], [span, eave, wallEnd], [0, peak, wallEnd]);
+      if (clip) {
+        face(covering, finish, [-span, eave, length], [span, eave, length], [0, peak, ridge]);
+        face(dark, Plain, [span, eave, length], [-span, eave, length], [0, peak, ridge]);
+        box(0, eave - .055, length, span * 2, .12, .075, beam);
+      }
+      // Projecting bargeboards along the exposed roof ends.
+      if (!clip) {
+        turn(axis);
+        for (const sign of sides) {
+          box(s * length, peak - rise / 2 - .05, sign * span / 2, .075, .125, span, beam, Timber, sign * rise / span);
+        }
+      }
+    }
+    turn(axis);
+    // Close the eaves below the triangular ends, including the overhang.
+    box(0, eave, 0, wallEnd * 2, .045, span * 2, beam, Timber);
+    box(0, peak, 0, ridge * 2 + .06, .09, .13, covering, finish);
+    turn(0);
+  }
+
+  function geometry() {
+    const shape = new THREE.BufferGeometry();
+    shape.setIndex(indices);
+    shape.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    shape.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    shape.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    shape.setAttribute("pane", new THREE.Float32BufferAttribute(panes, 1));
+    shape.setAttribute("finish", new THREE.Float32BufferAttribute(finishes, 4));
+    shape.computeVertexNormals();
+    return shape;
+  }
+  return { turn, box, face, base, window, door, chimney, roof, geometry };
+}
+
+type House = ReturnType<typeof model>;
+
+// The gallery stands out against limewash. Timber cheeks carry the roof
+// past the balcony, so the end of the ridge faces the valley.
+function chalet({ base, box, face, turn, window, door, roof, chimney }: House, second: boolean) {
+  const wood = second ? 0xa4623c : 0x8c4f32;
+  base(2.28, 1.82, .94, cream);
+  box(0, 1.25, 0, 2.34, .64, 1.88, wood, Timber);
+  door(0, .91);
+  for (const s of sides) {
+    window(s * .74, .61, .91, .32, .34, true);
+    window(s * .56, 1.3, .94, .46, .37);
+    box(s * .99, .89, 1.08, .1, .15, .52, dark);
+    box(s * 1.12, 1.61, 1.14, .1, .12, .5, beam);
+    // Small troughs of geraniums outside the rail.
+    box(s * .66, 1.14, 1.4, .73, .11, .13, 0xb56940);
+    box(s * .66, 1.22, 1.4, .68, .085, .12, 0x537033);
+    for (let j = -3; j <= 3; j++) {
+      const x = s * .66 + j * .092, y = 1.25 + .026 * Math.sin(j * 2 + s);
+      const colour = second ? 0xffbc53 : (j % 2 ? 0xde351c : 0xff6742);
+      const tip: Point = [x + .01, y + .07, 1.41];
+      const bud: Point[] = [[x - .066, y, 1.44], [x, y - .037, 1.49], [x + .063, y, 1.44], [x, y, 1.36]];
+      for (let k = 0; k < 4; k++) face(colour, Plain, bud[k], bud[(k + 1) % 4], tip);
+    }
+    turn(s);
+    for (const x of [-.43, .43]) {
+      window(x, .61, 1.14, .32, .35);
+      window(x, 1.28, 1.17, .32, .33);
+    }
+    turn(0);
+  }
+  box(0, .96, 1.11, 2.36, .09, .5, beam);
+  box(0, 1.22, 1.33, 2.39, .065, .09, 0xcb8750);
+  for (let i = -7; i <= 7; i++) box(i * .154, 1.1, 1.33, .098, .22, .055, wood);
+  turn(2);
+  for (const x of [-.62, .62]) window(x, .6, .91, .39, .38, true);
+  window(0, 1.31, .94, .55, .36);
+  turn(1);
+  roof(1.4, 1.51, 1.56, .65, .94, wood, second ? 0x995341 : 0x804435, Shingle);
+  box(0, 1.65, .97, 2.02, .07, .09, 0xc18b5a);
+  window(0, 1.86, .94, .27, .19);
+  chimney(second ? -.69 : .69, -.39, 2.4);
+}
+
+function farmhouse({ base, box, door, turn, window, roof, chimney }: House, second: boolean) {
+  base(2.46, 1.84, 1.19, second ? 0xf0d7ae : cream);
+  door(0, .92, beam);
+  for (const s of sides) {
+    turn(s);
+    window(0, .66, 1.23, .5, .42, true);
+    window(0, 1.43, 1.23, .29, .22);
+    turn(s + 1);
+    for (const x of [-.78, .78]) window(x, .64, .92, .38, .42, true);
+    box(0, 1.07, .95, 2.54, .11, .13, beam);
+  }
+  turn(0);
+  box(0, .99, 1.13, .84, .085, .53, beam, Timber, .23);
+  roof(1.62, 1.18, 1.19, .86, 1.23, 0xa7683e, second ? 0xab5031 : 0xbf633f, Shingle, .38);
+  chimney(second ? .78 : -.78, -.32, 2.22);
+}
+
+function herdersHut({ base, box, turn, window, door, roof, chimney }: House, second: boolean) {
+  base(1.95, 2.04, 1.09, second ? 0xc4b49f : 0xd6c9b0, Shingle);
+  door(-.42, 1.02, beam);
+  window(.47, .63, 1.02, .36, .37, true);
+  for (const s of sides) {
+    turn(s);
+    if (s < 0) window(.04, .61, .975, .5, .4, true);
+    turn(s + 1);
+    window(0, 1.42, 1.02, .32, .29);
+    box(0, 1.09, 1.04, 1.99, .09, .13, beam);
+  }
+  turn(2);
+  window(0, .64, 1.02, .55, .39, true);
+  turn(1);
+  roof(1.27, 1.25, 1.09, .98, 1.02, 0x915934, second ? 0x8f8d86 : 0x637488, Shingle);
+  // A low woodshed tucked against the long wall.
+  box(1.2, -.43, 0, .47, 2.24, 1.33, beam, Timber);
+  turn(1);
+  box(0, .77, 1.25, 1.56, .095, .62, 0x7b7770, Shingle, .41);
+  turn(0);
+  chimney(-.49, -.48, 2.13, 0xc6b6a2);
+}
+
+// An offset upper room and continuous parapets give two readable terraces.
+function adobe({ base, box, face, turn, window, door, chimney }: House, second: boolean) {
+  const earth = second ? 0xe3a971 : 0xeac08a;
+  function terrace(x: number, z: number, w: number, d: number, y: number) {
+    // Roll the stucco over the edge of each parapet.
+    box(x, y, z, w - .16, .06, d - .16, 0xb48058, Plaster);
+    function rim(inset: number, height: number): Point[] {
+      const a = w / 2 - inset, b = d / 2 - inset;
+      return [[x - a, y + height, z + b], [x + a, y + height, z + b],
+        [x + a, y + height, z - b], [x - a, y + height, z - b]];
+    }
+    const rings = [rim(0, -.025), rim(0, .12), rim(.036, .16), rim(.094, .16), rim(.13, .12), rim(.13, 0)];
+    for (let i = 1; i < rings.length; i++) for (let j = 0; j < 4; j++) {
+      const a = rings[i - 1], b = rings[i], k = (j + 1) % 4;
+      face(earth, Plaster, a[j], a[k], b[k], b[j]);
+    }
+    // Round ends of the vigas exposed through both walls.
+    for (let i = -2; i <= 2; i++) {
+      const cx = x + i * w / 5, cy = y - .105;
+      const end = (j: number, s: number): Point => [cx + .055 * Math.cos(j * Math.PI / 3),
+        cy + .055 * Math.sin(j * Math.PI / 3), z + s * (d / 2 + .125)];
+      for (let j = 0; j < 6; j++) {
+        face(dark, Plain, end(j, -1), end(j + 1, -1), end(j + 1, 1), end(j, 1));
+        for (const s of sides) face(beam, Plain, [cx, cy, end(j, s)[2]], end(j, s), end(j + s, s));
+      }
+    }
+  }
+  base(2.58, 1.96, 1.165, earth);
+  terrace(0, 0, 2.58, 1.96, 1.19);
+  const x = second ? .41 : -.41;
+  box(x, 1.565, -.19, 1.42, .74, 1.25, earth, Plaster);
+  terrace(x, -.19, 1.42, 1.25, 1.96);
+  window(x, 1.56, .435, .41, .3);
+  chimney(x, -.52, 2.34, earth);
+  door(0, .98);
+  for (const s of sides) {
+    window(s * .79, .64, .98, .41, .4);
+    turn(s);
+    window(0, .66, 1.29, .47, .38);
+    window(.19 * s, 1.55, .71 + s * x, .28, .28);
+    turn(2);
+    window(s * .67, .64, .98, .37, .37);
+    turn(0);
+  }
+}
+
+function casita({ base, box, face, turn, window, door, roof, chimney }: House, second: boolean) {
+  const wall = second ? 0xffe3ae : 0xfff5d8;
+  const clay = second ? 0xd76e3e : 0xc45431;
+  base(2.54, 1.68, 1.37, wall);
+  roof(1.41, 1.03, 1.37, .46, 1.27, wall, clay, Tile);
+  door(0, .84);
+  for (const s of sides) {
+    window(s * .74, .59, .84, .34, .37);
+    turn(s);
+    window(0, .68, 1.27, .49, .45, true);
+    turn(2);
+    window(s * .63, .65, .84, .45, .4);
+    turn(0);
+  }
+  chimney(second ? -.93 : .93, -.29, 2.06, wall);
+  // Three open arches, with a shaded soffit visible from below.
+  box(0, 1.18, 1.11, 2.68, .09, .66, clay, Tile, .27);
+  box(0, -.75, 1.12, 2.55, 1.78, .58, 0xb87850, Plaster);
+  for (const x of [-1.17, -.39, .39, 1.17]) {
+    box(x, .59, 1.29, .14, 1.04, .15, wall, Plaster);
+    box(x, .715, 1.29, .19, .08, .19, 0xffdb9f);
+  }
+  for (const x of [-.78, 0, .78]) {
+    const arc = (i: number, z: number): Point => [x - .32 * Math.cos(i * Math.PI / 8), .74 + .29 * Math.sin(i * Math.PI / 8), z];
+    for (let i = 0; i < 8; i++) {
+      const a = arc(i, 1.365), b = arc(i + 1, 1.365), c = arc(i + 1, 1.215), d = arc(i, 1.215);
+      face(wall, Plaster, a, b, [b[0], 1.11, b[2]], [a[0], 1.11, a[2]]);
+      face(wall, Plaster, c, d, [d[0], 1.11, d[2]], [c[0], 1.11, c[2]]);
+      face(0xcfaa7c, Plaster, a, d, c, b);
+    }
+  }
+}
+
+function ranch({ base, box, turn, window, door, roof, chimney }: House, second: boolean) {
+  const siding = second ? 0xf1cd88 : 0xc48450;
+  const iron = second ? 0x955546 : 0x6b858b;
+  base(2.58, 1.65, 1.34, siding, Timber);
+  roof(1.42, 1.01, 1.34, .48, 1.29, siding, iron, Plaster);
+  door(0, .825);
+  for (const s of sides) {
+    window(s * .76, .66, .825, .4, .52);
+    turn(s);
+    window(0, .68, 1.29, .38, .48, true);
+    turn(2);
+    window(s * .67, .65, .825, .39, .47);
+    turn(0);
+    box(s * 1.26, .77, .82, .09, 1.19, .1, cream);
+    box(s * 1.26, .77, -.82, .09, 1.19, .1, cream);
+  }
+  // Full-width stoop and standing seams catch the low sun.
+  box(0, -.72, 1.065, 2.55, 1.77, .53, beam, Timber);
+  box(0, 1.14, 1.135, 2.77, .085, .67, iron, Plaster, .32);
+  for (const x of [-1.19, -.39, .39, 1.19]) {
+    box(x, .6, 1.28, .08, .95, .08, cream);
+    box(x, .97, 1.28, .19, .1, .1, cream);
+  }
+  for (let i = -4; i <= 4; i++) for (const s of sides) {
+    box(i * .305, 1.59, s * .505, .027, .034, 1.01, second ? 0xca8664 : 0xabb8b5, Plain, s * .48 / 1.01);
+  }
+  chimney(second ? .99 : -.99, -.37, 2.08, 0x995a43);
+}
+
+export function village(seed: number, basin: boolean) {
+  const designs = basin ? [adobe, casita, ranch] : [chalet, farmhouse, herdersHut];
+  const paints = basin ? [0x328887, 0x407384, 0x4c9386] : [0x3b6a56, 0x994336, 0x47747a];
+  // Shuffle independent of the simulation. The second pass starts on a
+  // different design, and gives each repeat different paint and trim.
+  const random = seededRandom(Math.imul(seed, 0x9e3779b1) ^ 0xeda184);
+  for (let i = designs.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [designs[i], designs[j]] = [designs[j], designs[i]];
+  }
+  const offset = Math.floor(random() * 3);
+  const order = random() < .5 ? [0, 1, 2, 1, 0] : [0, 1, 2, 0, 1];
+  return (id: number) => {
+    const repeat = id >= 3;
+    const index = order[id];
+    const design = designs[index];
+    const paint = paints[(offset + index + Number(repeat)) % 3];
+    const house = model(paint, basin ? 0xbc815c : 0x938576);
+    design(house, repeat);
+    const shape = house.geometry();
+    shape.name = design.name;
+    return shape;
+  };
+}

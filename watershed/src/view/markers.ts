@@ -7,53 +7,13 @@ import { HOME } from "../tuning.ts";
 import { sandbags, savedHome } from "../hud/icons.ts";
 import { gridGeometry, waterDepth } from "./land.ts";
 import { groundLight } from "./atmosphere.ts";
-import { basin } from "./place.ts";
+import { basin, key } from "./place.ts";
+import { houseTexture, village } from "./architecture.ts";
 
 const BRUSH = "#ff4f93";
 const RING_POINTS = 48;
 const ROOF = 1.8;
 const FIELD = { healthy: new THREE.Color("#92bd42"), dry: new THREE.Color("#dfac45"), dead: new THREE.Color("#775438") };
-
-// One merged draw per cottage. Extend the foundation down into the slope,
-// leaving the roof in place even when the water reaches the eaves.
-function cottage() {
-  const parts: THREE.BufferGeometry[] = [];
-  function box(w: number, h: number, d: number, x: number, y: number, z: number, tint: string, tilt = 0, pane = false) {
-    const part = new THREE.BoxGeometry(w, h, d).rotateX(tilt).translate(x, y, z);
-    const c = new THREE.Color(tint);
-    const colors = new THREE.BufferAttribute(new Float32Array(part.attributes.position.count * 3), 3);
-    for (let i = 0; i < colors.count; i++) colors.setXYZ(i, c.r, c.g, c.b);
-    part.setAttribute("color", colors);
-    part.setAttribute("pane", new THREE.BufferAttribute(new Float32Array(colors.count).fill(pane ? 1 : 0), 1));
-    parts.push(part);
-    return part;
-  }
-  box(2.55, 1.86, 1.89, 0, 0.19, 0, "#fff0cb");
-  box(2.61, 1.75, 1.96, 0, -0.725, 0, "#776353");
-  const gable = box(2.55, 0.57, 1.89, 0, 1.35, 0, "#edd4ab");
-  const ends = gable.attributes.position;
-  for (let i = 0; i < ends.count; i++) if (ends.getY(i) > 1.35) ends.setZ(i, 0);
-  gable.computeVertexNormals();
-  const tile = basin ? "#934b2a" : "#a34527";
-  for (const side of [-1, 1]) {
-    box(2.95, 0.13, 1.4, 0, 1.39, side * 0.59, tile, side * 0.5);
-    box(2.97, 0.1, 0.08, 0, 1.04, side * 1.19, "#613b2e");
-    box(0.72, 0.28, 0.46, -0.3, 0.01, side * 1.05, "#ac9073");
-    box(0.41, 0.82, 0.06, -0.3, 0.51, side * 0.96, "#412d22");
-    box(0.42, 0.41, 0.06, 0.68, 0.66, side * 0.96, "#29424a", 0, true);
-    box(0.11, 0.48, 0.08, 0.96, 0.66, side * 0.96, "#466366");
-    box(0.11, 0.48, 0.08, 0.4, 0.66, side * 0.96, "#466366");
-    box(0.08, 0.48, 0.62, side * 1.27, 0.67, 0, "#365361", 0, true);
-  }
-  // A small timber lean-to breaks up the silhouette and puts the
-  // threshold just above the water when the bank first gets wet.
-  box(1.48, 0.13, 0.77, -0.45, 0.92, 1.33, "#684233", 0.25);
-  for (const x of [-1.09, 0.19]) box(0.09, 2.4, 0.09, x, -0.37, 1.59, "#6d4d35");
-  box(2.97, 0.09, 0.14, 0, 1.75, 0, "#693325");
-  box(0.31, 0.93, 0.33, -0.79, 1.58, -0.37, "#695448");
-  box(0.41, 0.1, 0.42, -0.79, 2.03, -0.37, "#483731");
-  return mergeGeometries(parts);
-}
 
 // Two staggered courses in a single draw, sharing the cottage's wet shading.
 function bagRing() {
@@ -62,6 +22,7 @@ function bagRing() {
   const round = (v: number) => Math.sign(v) * Math.abs(v) ** .6;
   for (let i = 0; i < p.count; i++) p.setXYZ(i, round(p.getX(i)) * .49, round(p.getY(i)) * .2, round(p.getZ(i)) * .34);
   sack.computeVertexNormals();
+  sack.setAttribute("finish", new THREE.BufferAttribute(new Float32Array(p.count * 4), 4));
   sack.setAttribute("pane", new THREE.BufferAttribute(new Float32Array(p.count), 1));
   const parts = [];
   for (let i = 0; i < 32; i++) {
@@ -206,7 +167,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   ring.visible = false;
   scene.add(ring);
 
-  const shape = cottage(), bags = bagRing();
+  const cottage = village(key, basin), finishes = houseTexture(), bags = bagRing();
   function addField(f: Farm) {
     const crop = uniform(FIELD.dry.clone());
     const wet = uniform(0);
@@ -252,7 +213,8 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.86 });
     const highWater = uniform(-1), damage = uniform(0);
     const dry = smoothstep(highWater.sub(0.11), highWater.add(0.07), positionLocal.y);
-    const tint = attribute("color", "vec3");
+    const grain = texture(finishes, uv()).sub(.5).dot(attribute("finish", "vec4"));
+    const tint = attribute("color", "vec3").mul(grain.add(1));
     material.colorNode = tint.mul(dry.mul(0.62).add(0.38)).mul(damage.mul(-0.53).add(1));
     const light = uniform(0);
     material.emissiveNode = vec3(2.5, 1.25, 0.25).mul(attribute("pane", "float")).mul(light);
@@ -287,7 +249,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
       }
       pos.needsUpdate = spill.needsUpdate = true;
     }
-    const house = new THREE.Mesh(shape, material);
+    const house = new THREE.Mesh(cottage(h.id), material);
     const wall = new THREE.Mesh(bags, material);
     wall.visible = false;
     wall.receiveShadow = true;
