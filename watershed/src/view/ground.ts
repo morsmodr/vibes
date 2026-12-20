@@ -61,7 +61,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     basin ? vec3(0.53, 0.44, 0.35) : vec3(0.73, 0.68, 0.53),
     smoothstep(0.03, 0.92, gravel.a.mul(0.54).add(noise).add(grain).add(deposit.mul(0.33)))).mul(gravel.b.add(0.36));
   const sheltered = smoothstep(-0.17, 0.17, noise.add(wash).add(spur.mul(0.56)).add(n.x.mul(0.18)));
-  const tint = mix(vec3(0.51, 0.705, 0.82), vec3(1.13, 1.02, 0.88), sheltered);
+  const tint = mix(vec3(0.49, 0.698, 0.9), vec3(1.04, 0.944, 0.89), sheltered);
   // Let the finer texture follow soil exposure. Keep the cellular
   // pattern of the pebbles out of the continuous turf.
   const blades = beyond ? reliefMap : texture(field, axis.mul(vec2(0.036, 0.051)).add(valley.mul(0.53)).add(noise.mul(0.17)));
@@ -104,13 +104,13 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     const exposure = smoothstep(0.04, 0.41, grade.add(grain.mul(0.27)));
     const gully = reliefMap.a.sub(0.5);
     const cleft = reliefMap.gb.sub(0.5);
-    const outcrop = exposure.mul(0.64).add(gully.mul(1.35)).add(0.65);
-    const ridge = basin ? mix(vec3(0.19, 0.054, 0.033), vec3(0.57, 0.238, 0.117), seam)
-      : mix(vec3(0.07, 0.087, 0.126), vec3(0.39, 0.35, 0.29), mineral);
+    const outcrop = exposure.mul(0.54).add(gully.mul(1.19)).add(0.68);
+    const ridge = basin ? mix(vec3(0.165, 0.048, 0.033), vec3(0.56, 0.23, 0.101), seam)
+      : mix(vec3(0.046, 0.071, 0.097), vec3(0.32, 0.275, 0.224), mineral);
     let bed = mix(land, ridge, exposure.mul(0.81)).mul(outcrop);
     if (!basin) {
-      const frost = p.y.add(gully.mul(37)).add(wash.mul(67)).sub(grade.mul(60));
-      bed = mix(bed, vec3(0.91, 0.94, 1), smoothstep(73, 91, frost));
+      const frost = p.y.add(gully.mul(47)).add(wash.mul(56)).sub(grade.mul(111));
+      bed = mix(bed, vec3(0.83, 0.9, 1), smoothstep(66, 83, frost));
     }
     land = mix(land, bed, outer);
     detail = detail.add(vec3(cleft.x, gully, cleft.y).mul(outer.mul(exposure.mul(0.77).add(0.23))));

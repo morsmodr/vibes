@@ -24,12 +24,12 @@ function gridTexture(n: number, data: Float32Array) {
   return t;
 }
 
-const meadow = new THREE.Color(basin ? "#b0a18a" : "#abb96b");
-const reeds = new THREE.Color(basin ? "#a88b76" : "#60984e");
-const forest = new THREE.Color(basin ? "#85514a" : "#195639");
+const meadow = new THREE.Color(basin ? "#b0a18a" : "#9ab16f");
+const reeds = new THREE.Color(basin ? "#a88b76" : "#63975f");
+const forest = new THREE.Color(basin ? "#85514a" : "#245846");
 const stone = new THREE.Color(basin ? "#865352" : "#677777");
-const scree = new THREE.Color(basin ? "#be8370" : "#98968c");
-const snow = new THREE.Color(basin ? "#dcaf90" : "#fff9dc");
+const scree = new THREE.Color(basin ? "#bb7c63" : "#918d82");
+const snow = new THREE.Color(basin ? "#d9a471" : "#e1e7e1");
 const { smoothstep } = THREE.MathUtils;
 
 /** A continuous mix from valley grasses to steep, exposed rock. */
@@ -38,7 +38,7 @@ function soil(c: THREE.Color, height: number, slope: number, hollow: number) {
   c.lerp(forest, smoothstep(height + slope * 4, 9, 23));
   c.lerp(stone, smoothstep(slope, 0.59, 1.4));
   c.lerp(scree, smoothstep(height, 25, 47) * 0.7);
-  c.lerp(snow, smoothstep(height - slope * 2.6, 27, 44));
+  c.lerp(snow, smoothstep(height - slope * (basin ? 2.6 : 5.2), 29, 48));
   // Sheltered gullies hold more moisture. High shoulders dry first.
   return c.multiplyScalar(1 - 0.26 * THREE.MathUtils.clamp(hollow, -0.6, 1));
 }
@@ -156,7 +156,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const col = new THREE.BufferAttribute(colors, 3);
   const normal = geometry.attributes.normal as THREE.BufferAttribute;
   geometry.setAttribute("color", col);
-  const grass = new THREE.Color(basin ? "#c5a17f" : "#ceb768"), moss = new THREE.Color(basin ? "#826128" : "#11644a");
+  const grass = new THREE.Color(basin ? "#c5a17f" : "#c6ae61"), moss = new THREE.Color(basin ? "#826128" : "#11644a");
   const c = new THREE.Color(), v = new THREE.Vector3();
   const sedge = new THREE.Color(basin ? "#465f44" : "#29704b");
   function riparian(i: number, color: THREE.Color) {
@@ -174,8 +174,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       for (let x = x0; x < x1; x++) {
         const i = y * n + x, h = heights[i];
         if (waterDepth && waterDepth[i] >= 0.075) soakedVersion = -1;
-        // Average across each side of a footprint, rather than following
-        // individual grid-aligned rills. Preserve the short grade on cliffs.
+        // Keep bank details at low elevations. Blend the high ridges
+        // toward their broader grade to soften isolated bright facets.
         const w = Math.max(0, x - 3), e = Math.min(n - 1, x + 3);
         const a = Math.max(0, y - 3) * n, b = Math.min(n - 1, y + 3) * n;
         const nw = heights[a + w], ne = heights[a + e], sw = heights[b + w], se = heights[b + e];
@@ -185,7 +185,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
         const broadZ = (nw + 3 * north + ne - sw - 3 * south - se) / (30 * cell);
         const fineX = (heights[i - (x > 0 ? 1 : 0)] - heights[i + (x < n - 1 ? 1 : 0)]) / (2 * cell);
         const fineZ = (heights[i - (y > 0 ? n : 0)] - heights[i + (y < n - 1 ? n : 0)]) / (2 * cell);
-        const fine = 0.19 + 0.81 * smoothstep(fineX * fineX + fineZ * fineZ, 0.12, 0.83);
+        const crest = smoothstep(h, 13, 34);
+        const fine = 0.19 + (0.81 - 0.61 * crest) * smoothstep(fineX * fineX + fineZ * fineZ, 0.12, 0.83);
         const dx = THREE.MathUtils.lerp(broadX, fineX, fine);
         const dz = THREE.MathUtils.lerp(broadZ, fineZ, fine);
         const hollow = (nw + ne + sw + se + 2 * (west + east + north + south) - 12 * h) / (19 * cell);

@@ -65,13 +65,17 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
         const pz = THREE.MathUtils.clamp((z * scale + half) / cell, 0, n - 1);
         const blend = THREE.MathUtils.smoothstep(d, 0, 38 + 18 * warp);
         const far = ridgeHeight(x, z, d, phase, left, right);
-        const h = THREE.MathUtils.lerp(read(heights, 1, 0, px, pz), far, blend);
+        const h = blend === 1 ? far : THREE.MathUtils.lerp(read(heights, 1, 0, px, pz), far, blend);
         pos.setXYZ(index, x, h, z);
         color.copy(grass).lerp(rock, THREE.MathUtils.smoothstep(d, 0, 220));
         const high = THREE.MathUtils.smoothstep(h, 48, 92);
         color.lerp(slate, high);
         const snowLine = 88 + 11 * warp + 5 * noise(x * 0.081, z * 0.072);
         color.lerp(ice, THREE.MathUtils.smoothstep(h, snowLine - 10, snowLine + 12));
+        if (blend === 1) {
+          colors.setXYZ(index, color.r, color.g, color.b);
+          continue;
+        }
         colors.setXYZ(index,
           THREE.MathUtils.lerp(read(inner, 3, 0, px, pz), color.r, blend),
           THREE.MathUtils.lerp(read(inner, 3, 1, px, pz), color.g, blend),
@@ -87,6 +91,27 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
         indices[at++] = previous.start + i % a;
         if ((j + 1) * a <= (i + 1) * b) indices[at++] = start + ++j % b;
         else indices[at++] = previous.start + ++i % a;
+      }
+    }
+    // Filter the sampled surface once at generation. Growing ring
+    // spacing makes this a wider filter farther from the playable rim.
+    // Weigh neighbours by horizontal distance so the long diagonals
+    // across rings don't pull a bluff out into a point.
+    const sums = new Float32Array(count), weights = new Float32Array(count);
+    for (let t = 0; t < indices.length; t += 3) {
+      for (let e = 0; e < 3; e++) {
+        const i = indices[t + e], j = indices[t + (e + 1) % 3];
+        const dx = pos.getX(i) - pos.getX(j), dz = pos.getZ(i) - pos.getZ(j);
+        const w = 1 / (dx * dx + dz * dz);
+        sums[i] += w * (pos.getY(j) - pos.getY(i));
+        weights[i] += w;
+      }
+    }
+    for (const { d, side, start } of rings) {
+      const amount = THREE.MathUtils.smoothstep(d, 1, 42)
+        * (0.53 + 0.23 * THREE.MathUtils.smoothstep(d, 300, 570));
+      for (let i = start; i < start + 4 * side; i++) {
+        pos.setY(i, pos.getY(i) + amount * sums[i] / weights[i]);
       }
     }
     pos.needsUpdate = colors.needsUpdate = true;
@@ -138,8 +163,16 @@ function ridgeHeight(x: number, z: number, distance: number, phase: number, left
   const fold = 0.5 + 0.5 * noise(x * 0.0051, z * 0.0069);
   // The main divide splits around a low, sunlit pass. Offset the subsidiary
   // peaks along the ridge so they separate as the camera orbits.
-  const ridge = (cx: number, cz: number, width: number, height: number) =>
-    Math.max(0, 1 - Math.hypot((x - cx) / width, (z - cz + 0.18 * (x - cx)) / 157)) * height;
+  const ridge = (cx: number, cz: number, width: number, height: number) => {
+    // Long dip slope, shorter scarp. Ease the crest and let the toe
+    // flatten where it runs out into the pass.
+    const along = THREE.MathUtils.clamp((x - cx) / width, -1.5, 1.5);
+    const across = (z - cz + 0.29 * (x - cx)) / 157;
+    const r = Math.sqrt(0.003 + along * along * (0.94 + 0.26 * Math.sign(cx) * along)
+      + across * across * 1.08);
+    const t = Math.max(0, 1 - r);
+    return height * t * (1.26 - 0.20 * t);
+  };
   const divide = z < -190 ? Math.max(
     ridge(left, -426, 153 + 28 * shift, 92 + 42 * balance),
     ridge(left - 83, -440, 141, 65 + 26 * Math.cos(phase)),
@@ -151,7 +184,11 @@ function ridgeHeight(x: number, z: number, distance: number, phase: number, left
   let v = 0;
   for (let i = 0, a = 0.5; i < 5; i++, a *= 0.53) {
     const footprint = distance * (1 << i);
-    const resolved = 1 - THREE.MathUtils.smoothstep(footprint, 1200, 3100);
+    const resolved = 1 - THREE.MathUtils.smoothstep(footprint, 760, 2250);
+    if (!resolved) {
+      v += a * 0.61;
+      continue;
+    }
     v += a * (0.61 + resolved * (0.39 - Math.abs(noise(u * 0.0102, w * 0.0117))));
     const next = u * 1.63 - w * 1.17;
     w = w * 1.63 + u * 1.17;
@@ -171,7 +208,9 @@ function ridgeHeight(x: number, z: number, distance: number, phase: number, left
     // Eroded caprock leaves a group of isolated pillars off one shoulder.
     const flank = balance > 0 ? right : left;
     const pillar = (cx: number, cz: number, r: number) => {
-      const t = Math.hypot(x - cx, z - cz) / r;
+      const t = Math.sqrt((x - cx) ** 2 + (z - cz) ** 2) / r;
+      // Even the widest foothill and its weathered edge end before 2r.
+      if (t >= 2) return 0;
       // Weathered buttresses beneath a narrower band of resistant rock.
       const flutes = 0.086 * noise(x * 0.114, z * 0.036) + 0.155 * noise(x * 0.044, z * 0.018);
       const face = t + flutes + 0.39 * (v - 0.6);
@@ -189,15 +228,16 @@ function ridgeHeight(x: number, z: number, distance: number, phase: number, left
       * (1 - THREE.MathUtils.smoothstep(divide, 0, 38));
     const shelf = 27 * noise(x * 0.007 - 23, z * 0.004 + drift);
     const extent = divide * 0.78 + folds + bench + terrace * (14 + shelf);
-    const blur = 44 * THREE.MathUtils.smoothstep(distance, 260, 660);
+    const blur = 3 + 38 * THREE.MathUtils.smoothstep(distance, 157, 605);
     return 4 + folds * (0.45 + 0.22 * terrace) + Math.max(towers * (0.98 + 0.055 * noise(x * 0.058, z * 0.014)), (29 - 8 * terrace) * THREE.MathUtils.smoothstep(extent, 44 - blur, 56 + blur)
       + 37 * THREE.MathUtils.smoothstep(extent, 87 - blur, 96 + blur));
   }
+  if (!divide) return 4 + folds;
   // Steep ravines descend from a broken crest. Keep the strongest cuts
   // on the main divide where the camera can resolve their silhouettes.
-  const ravine = Math.abs(noise(x * 0.038 + fold * 1.8, (z + 0.42 * x) * 0.012));
+  const ravine = Math.abs(noise(x * 0.032 + fold * 1.8, (z + 0.42 * x) * 0.011));
   // Ease the tallest summits back into the opening frame without a flat cap.
-  const h = 4 + folds + divide * (0.51 + 1.01 * v - ravine * 0.34);
-  const excess = Math.max(0, h - 132);
+  const h = 4 + folds + divide * (0.55 + 0.96 * v - ravine * 0.31);
+  const excess = Math.max(0, h - 127);
   return h - 0.64 * excess * excess / (excess + 23);
 }
