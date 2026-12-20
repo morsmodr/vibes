@@ -158,7 +158,7 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 ### Stream 3: interface
 
 - **The screen follows `design/target-frame.html`.** `src/hud/hud.ts` builds it, `src/hud/year.ts` draws the year curve from the rates in `src/weather.ts`, and `src/view/markers.ts` draws fields, their flags and the ring under the pointer.
-- **The plain address is today's valley** (`challengeAt` in `src/daily.ts`), run by the worker at 256² on every device and drawn with WebGPU where it exists. `?seed=` is a practice valley and keeps the GPU water at 512².
+- **The plain address is today's valley** (`challengeAt` in `src/daily.ts`), run by the worker at 256² on every device and drawn with WebGPU where it exists. `?seed=` is a practice valley.
 - **Shown only when the rules exist.** Homes, the earth meter, "Start spring", the loss sentences and "Copy result" are in the target but not on screen yet. They arrive with stream 1.
 - **Dropped:** the Look tool (the right button or two fingers turn the view), the little house on each field (homes will belong to the valley, not the player), the forecast bar, the end card, and the timing line unless the address has `?debug`.
 - **Changed from the target:** the past fades on the year curve, not the future. Season and weather are one phrase at the top left. The flag on a dead field slides down its pole.
@@ -167,3 +167,4 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 - **Measured, headless Chrome on Metal, M4 Air, a whole year each:** today's valley at 1280×800 gave 17,815 frames with p50 16.7, p95 16.8 and p99 17.5 ms. Practice seed 42 on the GPU at 390×844 gave 18,002 frames with p50 16.7, p95 17.6 and p99 18.4 ms. Each run had 4 frames over 25 ms, and each of those came 130 to 190 ms after one of the run's 4 screenshots.
 - **`npm run metrics`:** 6 of 6 on target. Frame interval p95 while brushing was 17.7 ms on this build and 17.6 ms on the build before, minutes apart on the same machine.
 - **Not checked:** a real phone, a real pinch, Safari, Firefox, or a visible window.
+- **Decided by Jugal (2026-12-19): every game runs the worker at 256².** `src/main.ts` no longer runs water on the GPU, so practice plays like the scored run, and `?n=` is gone. `src/gpu/water.ts` stays for `gpu.html` but the game does not import it.

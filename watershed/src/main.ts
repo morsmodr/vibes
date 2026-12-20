@@ -4,33 +4,30 @@ import type { FromWorker, GameState, Stats, ToWorker } from "./sim.worker.ts";
 import { MAX_HEIGHT, type Rect } from "./terrain.ts";
 import { phaseAt, RUN_SECONDS, WEATHER, type Phase } from "./weather.ts";
 import { FARM_RADIUS } from "./farms.ts";
-import { advance, brushAt, createWorld, placeFarm, STEPS_PER_SECOND, type World } from "./game.ts";
 import { challengeAt } from "./daily.ts";
-import { GpuWater } from "./gpu/water.ts";
 import { createStage, SIZE } from "./view/stage.ts";
 import { createLand, floatTexture, type Land } from "./view/land.ts";
 import { createWater, type DepthAt } from "./view/water.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";
 import { createHud, type Tool } from "./hud/hud.ts";
 
-// Today's valley is the same for everyone: the seed comes from the UTC date, and the water runs
-// in a worker at 256² on the CPU on every device. ?seed= opens a practice valley instead, where
-// the water runs on the GPU at 512² if WebGPU is there. ?cpu draws with WebGL2 and runs the
-// worker, as on a device without WebGPU. ?n= sets a practice valley's grid. ?debug shows timings.
+// Every valley runs the same way on every device, so the same seed and the same moves give the
+// same result: the water runs in a worker at 256² on the CPU, and the GPU only draws. The plain
+// address opens today's valley, seeded by the UTC date. ?seed= opens a practice valley.
+// ?cpu draws with WebGL2, as on a device without WebGPU. ?debug shows timings.
 const params = new URLSearchParams(location.search);
 const challenge = challengeAt(Date.now());
 const PRACTICE = params.has("seed");
 const SEED = PRACTICE ? Number(params.get("seed")) || Math.floor(Math.random() * 1e6) : challenge.seed;
 const WEBGPU = !params.has("cpu") && !!(await navigator.gpu?.requestAdapter().catch(() => null));
-const GPU = WEBGPU && PRACTICE; // the water runs on the GPU
-const N = PRACTICE ? Number(params.get("n")) || (GPU ? 512 : 256) : challenge.n;
+const N = challenge.n;
 const CELL = SIZE / N; // world units per cell
 
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 
-const { renderer, scene, camera, controls, setRain, render } = await createStage(canvas, WEBGPU);
+const { scene, camera, controls, setRain, render, renderer } = await createStage(canvas, WEBGPU);
 
-// --- World state: the GPU path's own world, or a copy of the worker's ---
+// --- World state: a copy of the worker's ---
 
 const half = (N - 1) / 2;
 let terrain: Float32Array | null = null; // for picking
@@ -154,49 +151,9 @@ function showGame(g: GameState) {
 interface Sim {
   brush(x: number, y: number, amount: number): void;
   farm(x: number, y: number): void;
-  tick(now: number): void;
 }
 
-/** WebGPU: the rules run here and the water on the GPU, paced to real time like the worker. */
-function gpuSim(): Sim {
-  const t0 = performance.now();
-  const world: World = createWorld(N, SEED, (n, t, d) => new GpuWater(renderer, n, t, d));
-  const water = world.sim as GpuWater;
-  const worldMs = performance.now() - t0;
-  showWorld(N, water.terrain, world.phases, (x, y) => water.depthBuffer.element(y.mul(N).add(x)));
-  showGame(world.game);
-  const start = performance.now();
-  let stepsDone = 0, syncing = false, synced = 0, windowStart = start, windowSteps = 0;
-  return {
-    brush(x, y, amount) { applyPatch(brushAt(world, x, y, BRUSH_RADIUS, amount)); },
-    farm(x, y) {
-      const result = placeFarm(world, x, y);
-      if ("problem" in result) return hud.notice(result.problem);
-      applyPatch(result.rect);
-      showGame(world.game);
-    },
-    tick(now) {
-      const due = Math.floor(((now - start) / 1000) * STEPS_PER_SECOND) - stepsDone;
-      const count = Math.min(due, 16);
-      if (count > 0) advance(world, count);
-      stepsDone += due; // drop steps we could not afford rather than spiralling
-      windowSteps += Math.max(0, count);
-      // Farms read a copy of the depth; refresh it ten times a second (about 1 ms at 512²).
-      if (!syncing && now - synced > 100) {
-        syncing = true;
-        water.sync().then(() => { syncing = false; synced = performance.now(); });
-      }
-      if (now - gameReceived > 100) showGame(world.game);
-      if (now - windowStart >= 500) {
-        stats = { msPerStep: NaN, msPerStepP95: NaN, stepsPerSecond: (windowSteps * 1000) / (now - windowStart), volume: water.volume(), worldMs };
-        windowStart = now;
-        windowSteps = 0;
-      }
-    },
-  };
-}
-
-/** Fallback: a worker runs the whole game on the CPU and streams depth into a texture. */
+/** A worker runs the whole game on the CPU and streams depth into a texture. */
 function workerSim(): Sim {
   const worker = new Worker(new URL("./sim.worker.ts", import.meta.url), { type: "module" });
   const send = (msg: ToWorker, transfer: Transferable[] = []) => worker.postMessage(msg, transfer);
@@ -231,7 +188,6 @@ function workerSim(): Sim {
   return {
     brush(x, y, amount) { send({ type: "brush", x, y, radius: BRUSH_RADIUS, amount }); },
     farm(x, y) { send({ type: "farm", x, y }); },
-    tick() {},
   };
 }
 
@@ -256,7 +212,7 @@ frameView();
 
 // --- Frame loop ---
 
-const sim: Sim = GPU ? gpuSim() : workerSim(); // after the HUD exists, since the GPU path shows its world at once
+const sim: Sim = workerSim();
 
 let frames = 0, fps = 0, fpsStart = performance.now(), last = performance.now();
 const timing = { frameMs: 0 }; // exposed for headless measurement
@@ -266,7 +222,8 @@ const timing = { frameMs: 0 }; // exposed for headless measurement
   get fps() { return fps; },
   get game() { return game; },
   get phases() { return phases; },
-  backend: GPU ? "webgpu" : "cpu",
+  backend: "cpu", // where the water runs
+  renderer: WEBGPU ? "webgpu" : "webgl2",
   seed: SEED,
   n: N,
 };
@@ -276,7 +233,6 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(0.1, (t0 - last) / 1000);
   last = t0;
   controls.update();
-  sim.tick(t0);
 
   const hit = pick();
   markers?.ring(hit, (tool === "plant" ? FARM_RADIUS + 1 : BRUSH_RADIUS) / CELL);
@@ -299,7 +255,6 @@ renderer.setAnimationLoop(() => {
     fps = (frames * 1000) / (now - fpsStart);
     frames = 0;
     fpsStart = now;
-    const where = GPU ? "GPU" : `CPU ${stats ? stats.msPerStep.toFixed(2) : "…"} ms/step`;
-    hud.debug(stats ? `${N}×${N}, seed ${SEED}, ${where}, ${Math.round(stats.stepsPerSecond)} steps/s, ${Math.round(fps)} fps` : `${N}×${N}, seed ${SEED}, generating terrain`);
+    hud.debug(stats ? `${N}×${N}, seed ${SEED}, ${stats.msPerStep.toFixed(2)} ms/step, ${Math.round(stats.stepsPerSecond)} steps/s, ${Math.round(fps)} fps, ${WEBGPU ? "WebGPU" : "WebGL2"}` : `${N}×${N}, seed ${SEED}, generating terrain`);
   }
 });

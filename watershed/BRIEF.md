@@ -8,6 +8,8 @@ Read this before any work in `watershed/`. It says what the game is for and what
 
 ## The game
 
+It is called **Watershed, Year N**. Each day is one year: Year 1 was 20 December 2026 (UTC), and the number goes up by one each UTC day.
+
 Every day, everyone gets the same valley and the same year of weather. You shape the land and plant fields before each season, then watch the water decide. At the end you paste your result to friends who played the same valley.
 
 It has to be five things. Each has a test.
@@ -30,7 +32,7 @@ It has to be five things. Each has a test.
 
 - **At stake:** five homes that belong to the valley, and up to five fields the player plants.
 - **Score order:** homes saved, then harvest, then least earth moved (`compareScores` in `src/daily.ts`).
-- **Fair for everyone:** scored runs use the 256×256 CPU simulation on every device (issues 10 to 14).
+- **Fair for everyone:** every game, today's valley and practice alike, runs the 256×256 CPU simulation on every device. The GPU only draws (issues 10 to 14).
 - **The water does not step while the player plans.** Otherwise the result would depend on how long someone took. It must still look alive, through drawn motion only.
 - **Practice is unlimited** on other seeds. The first run of the day is recorded.
 
@@ -66,7 +68,7 @@ It is a 2D painting of the intent. Match the feeling, not the pixels.
 - **Terrain is smooth and detailed up close.** No facets, no stair steps, no hard colour bands.
 - **Nothing is decorative.** Every effect is driven by the weather or the water.
 
-The daily challenge is what people see first, and it runs the 256×256 CPU simulation. Build the look on that path: 256×256 heights and depths, drawn smooth on the GPU.
+Every game runs the 256×256 CPU simulation. Build the look on that: 256×256 heights and depths, drawn smooth on the GPU.
 
 In today's build these work against the look: the earth walls around the map (`skirtMesh`), flat shading, colours picked by height thresholds (`cellColor`), a single flat sky colour, and rain shown only as a greyer sky. The first three are in `src/view/land.ts`, the sky and rain in `src/view/stage.ts`.
 
@@ -172,8 +174,8 @@ Done when a person can do all of this at one address, on a laptop and on a phone
 - Mills, towns, forests, seasonal drafts and runs of several years.
 - Anything that needs a server: galleries, global leaderboards.
 
-## Open decisions for a human
+## Decided by Jugal, 19 December 2026
 
-- Whether sandbox play keeps the 512×512 GPU simulation, or every game runs the 256×256 CPU simulation and the GPU only draws.
-- The name of the daily challenge.
-- Issue 10 still needs its closing note.
+- The daily challenge leads the Jan 3 demo (issue 10).
+- Every game runs the 256×256 CPU simulation, and the GPU only draws. Practice plays exactly like the scored run.
+- The daily challenge is called "Watershed, Year N".
