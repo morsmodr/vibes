@@ -2,6 +2,7 @@ import { compileShadows, compileOutput } from "./warmup.ts";
 import { bearing, pitch, warmth } from "./light.ts";
 import { fallingRain } from "./rain.ts";
 import { landing } from "./landing.ts";
+import { passTitle } from "./title.ts";
 import { course } from "./approach.ts";
 import { descent, firstPaint, matchEye } from "./flyover.ts";
 import { frameBudget } from "./resolution.ts";
@@ -100,6 +101,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       fly = refit = undefined;
       controls.update();
     };
+    let title: ReturnType<typeof passTitle>;
     fly = descent(() => course(end.eye, end.target), remaining, takeOrbit, (t, eye) => {
       controls.target.set(THREE.MathUtils.lerp(eye.cx, end.target.x, t), THREE.MathUtils.lerp(eye.cy, end.target.y, t),
         THREE.MathUtils.lerp(eye.cz, end.target.z, t));
@@ -118,6 +120,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         controls.target.y + Math.sin(tilt) * distance, controls.target.z + Math.cos(angle) * radius);
       camera.lookAt(controls.target);
       camera.updateMatrixWorld();
+      if (t === 0) title = passTitle(camera, end.eye);
+      if (title?.()) title = undefined;
       const { x: cx, y: cy, z: cz } = controls.target;
       // Keep full geometry from first input. As the survey dissolves,
       // resolve the sunlit faces first and the shadows on the ground last.
