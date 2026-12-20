@@ -1,5 +1,10 @@
 // In the same 24-unit grid, a shovel, a raised bank, a seedling and a roof.
 const paths = {
+  down: "M6 9l6 6 6-6",
+  close: "M6 6l12 12M18 6 6 18",
+  check: "M4 12l5 5L20 6",
+  arrow: "M4 12h16m-6-6 6 6-6 6",
+  shuffle: "M3 6h2c6 0 8 12 14 12h2m-4-4 4 4-4 4M3 18h2q2 0 5-4m4-5q2-3 5-3h2m-4-4 4 4-4 4",
   dig: "M15 4l2-2 5 5-2 2q-2 2-4 0l-1-1q-2-2 0-4ZM15.5 8.5l-7 7M7 11l6 6-3 3q-2 2-8 2 0-6 2-8Z",
   fill: "M2 20h20M3 17l5-5q4-4 8 0l5 5M12 8V2m-3 3 3-3 3 3",
   plant: "M4 21q8-3 16 0M12 19v-4C12 7 5 8 2 8q0 8 10 7ZM12 13C12 5 16 3 22 3q0 10-10 10Z",

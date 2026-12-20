@@ -224,10 +224,12 @@ function workerSim() {
 
 // --- The screen ---
 
-const day = new Date(`${challenge.day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+const day = new Date(`${challenge.day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 const hud = createHud(document.querySelector<HTMLDivElement>("#hud")!, {
-  title: PRACTICE ? "Practice year" : `Year ${challenge.year} · ${day}`,
+  day: `Year ${challenge.year} · ${day}`,
   practice: PRACTICE,
+  onChoose: cancelTool,
+  hasProgress: () => game?.mode === "planning" && (edits > 0 || game.season > 0),
   debug: params.has("debug"),
   onTool: setTool,
   canEdit,

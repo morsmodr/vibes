@@ -1,4 +1,4 @@
-// The controls and weather share a translucent strip along the edge of the valley.
+import { createValleyPicker, valleyName } from "./valley.ts";
 import { formatResult, type Result } from "../daily.ts";
 import { icon } from "./icons.ts";
 import { MAX_FARMS } from "../farms.ts";
@@ -16,7 +16,9 @@ const hints = {
 };
 
 export interface HudOptions {
-  title: string; // the day, or the practice valley
+  day: string;
+  hasProgress(): boolean;
+  onChoose(): void;
   practice: boolean;
   debug: boolean;
   canEdit(): boolean;
@@ -24,10 +26,14 @@ export interface HudOptions {
   onTool(tool: Tool): void;
 }
 
-export function createHud(root: HTMLElement, { title, practice, debug, onTool, onStart, canEdit }: HudOptions) {
+export function createHud(root: HTMLElement, { day, practice, debug, onTool, onStart, canEdit, hasProgress, onChoose }: HudOptions) {
   root.innerHTML = `
     <div class="top">
-      <div class="when"><div class="day">${title}</div><div class="season" id="season"></div></div>
+      <div class="when">
+        <button class="day" data-valley aria-haspopup="dialog" aria-label="Choose a valley, ${valleyName}">${valleyName} ${icon("down")}</button>
+        <div class="season" id="season"></div>
+        <button id="start">Start spring</button>
+      </div>
       <div class="harvest"><span class="homes">${icon("home")}<span id="homes"></span></span><span id="yield" hidden><b id="harvest">0</b> harvest</span></div>
     </div>
     <div class="bank" id="bank">
@@ -36,7 +42,6 @@ export function createHud(root: HTMLElement, { title, practice, debug, onTool, o
           ${TOOLS.map(([tool, label], k) => `<button class="tool" data-tool="${tool}" aria-pressed="false" aria-label="${label}" aria-keyshortcuts="${k + 1}" data-tip="${label} · ${hints[tool]}">${icon(tool)}</button>`).join("")}
         </div>
         <button class="earth" data-tip="Digging, filling and levelling fields use earth. This supply lasts all year.">Earth left <b id="left"></b></button>
-        <button class="go" id="start">Start spring</button>
         <div class="notice" id="notice" role="status"></div>
       </div>
       <details id="losses" hidden><summary></summary><ol></ol></details>
@@ -48,7 +53,7 @@ export function createHud(root: HTMLElement, { title, practice, debug, onTool, o
           <div class="acts">
             <button class="go" id="copy">Copy result</button>
             <button class="quiet" id="again">Play again</button>
-            ${practice ? `<button class="quiet" id="today">Today's valley</button>` : ""}
+            <button class="quiet" data-valley aria-haspopup="dialog">Choose a valley</button>
           </div>
           <textarea id="share" hidden readonly aria-label="Select and copy your result"></textarea>
         </div>
@@ -87,6 +92,7 @@ export function createHud(root: HTMLElement, { title, practice, debug, onTool, o
   const losses = root.querySelector<HTMLDetailsElement>("#losses")!;
   const start = root.querySelector<HTMLButtonElement>("#start")!;
   const homes = $("homes");
+  const picker = createValleyPicker(root, day, hasProgress, onChoose);
   // A tap selects a tool immediately. Its explanation never requires a second tap.
   const hint = $("hint");
   let hideTimer = 0;
@@ -128,19 +134,12 @@ export function createHud(root: HTMLElement, { title, practice, debug, onTool, o
   for (const b of toolButtons) b.onclick = () => { if (canEdit() && b.ariaDisabled !== "true") onTool(b.dataset.tool as Tool); };
   addEventListener("keydown", (e: KeyboardEvent) => {
     if (e.key === "Escape") dismiss();
-    if (!canEdit() || toolButtons[Number(e.key) - 1]?.ariaDisabled === "true") return;
+    if (picker.open || !canEdit() || toolButtons[Number(e.key) - 1]?.ariaDisabled === "true") return;
     const tool = TOOLS[Number(e.key) - 1];
     if (tool && !e.metaKey && !e.ctrlKey) onTool(tool[0]);
   });
 
   $("again").onclick = () => location.reload();
-  if (practice) $("today").onclick = () => {
-    const params = new URLSearchParams(location.search);
-    params.delete("seed");
-    params.delete("landscape");
-    location.search = params.toString();
-  };
-
   function finish(game: YearState, result: Result) {
     // A practice seed can also be a valid calendar date.
     const score = practice ? { ...result, day: "practice", year: 0 } : result;
