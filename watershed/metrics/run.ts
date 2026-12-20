@@ -209,13 +209,27 @@ async function scorecardMetrics() {
     return `  ${String(BOT_SEEDS[k]).padEnd(11)}` + names.map((n) => `${run[n].homesSaved} ${run[n].harvest.toFixed(0).padStart(4)} ${run[n].earthUsed.toFixed(0).padStart(4)}${winners.includes(n) ? "*" : " "}`.padEnd(18)).join("");
   });
   scorecard = [`Bot scorecard: homes saved, harvest, earth moved; * wins the seed`, ...names.map((n, k) => `  ${String.fromCharCode(65 + k)}  ${n} (${wins[n]} of ${runs.length})`), `  ${"seed".padEnd(11)}${names.map((_, k) => String.fromCharCode(65 + k).padEnd(18)).join("")}`, ...lines].join("\n");
-  const top = Math.max(...Object.values(wins));
-  // Challenging: no single layout wins on every seed.
   // Sandbags rescue homes, but planning still matters more.
   const homes = (n: string) => runs.reduce((sum, run) => sum + run[n].homesSaved, 0);
   record({ key: "sandbag_rescue", group: "experience", label: `Homes sandbags alone save over doing nothing (${runs.length} seeds)`, value: homes("Sandbags only") - homes("Do nothing"), unit: "", target: [3, 1000], better: "higher" });
   record({ key: "levees_over_sandbags", group: "experience", label: `Homes uphill levees save over sandbags alone (${runs.length} seeds)`, value: homes("Fields by the river, levees by homes") - homes("Sandbags only"), unit: "", target: [0, 1000], better: "higher" });
-  record({ key: "bot_top_wins_pct", group: "experience", label: `Seeds won by the best bot strategy (${names.length} strategies, ${runs.length} seeds)`, value: (top / runs.length) * 100, unit: "%", target: [0, 99], better: "lower" });
+
+  // Challenging: no single fixed layout wins on every seed. Wins are counted among the fixed
+  // plans only, since a player who replans each season should be able to win everywhere.
+  const layouts = names.filter((n) => STRATEGIES[n].kind === "fixed");
+  const layoutWins = Object.fromEntries(layouts.map((n) => [n, 0]));
+  for (const run of runs) {
+    const best = layouts.reduce((a, b) => (compareScores(run[b], run[a]) < 0 ? b : a));
+    for (const n of layouts) if (compareScores(run[n], run[best]) === 0) layoutWins[n]++;
+  }
+  const top = Math.max(...Object.values(layoutWins));
+  record({ key: "bot_top_wins_pct", group: "experience", label: `Seeds won by the best fixed plan (${layouts.length} plans, ${runs.length} seeds)`, value: (top / runs.length) * 100, unit: "%", target: [0, 99], better: "lower" });
+
+  // Skill pays: replanning beats the careful plan, and the careful plan beats careless earthworks.
+  const careful = "Fields by the river, levees and sandbags";
+  const dumbest = Math.max(...names.filter((n) => STRATEGIES[n].kind === "dumb").map(homes));
+  record({ key: "search_over_careful", group: "experience", label: `Homes the searching bot saves over the careful plan (${runs.length} seeds)`, value: homes("Searching") - homes(careful), unit: "", target: [1, 1000], better: "higher" });
+  record({ key: "careful_over_dumb", group: "experience", label: `Homes the careful plan saves over the best careless one (${runs.length} seeds)`, value: homes(careful) - dumbest, unit: "", target: [1, 1000], better: "higher" });
 }
 
 let scorecard = "";
