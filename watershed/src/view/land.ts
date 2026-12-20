@@ -1,5 +1,6 @@
 // The ground: a mesh of the heightfield, its colours, and the texture the water shader reads.
 
+import { groundLight } from "./atmosphere.ts";
 import { createRanges } from "./ranges.ts";
 import { float, mix, texture as sample, uv, vec2 } from "three/tsl";
 import * as THREE from "three/webgpu";
@@ -18,9 +19,9 @@ function gridTexture(n: number, data: Float32Array) {
   return t;
 }
 
-const meadow = new THREE.Color("#b4c377");
-const reeds = new THREE.Color("#809e5e");
-const forest = new THREE.Color("#446b51");
+const meadow = new THREE.Color("#b1c879");
+const reeds = new THREE.Color("#79a166");
+const forest = new THREE.Color("#416e58");
 const stone = new THREE.Color("#878574");
 const scree = new THREE.Color("#aaa38a");
 const snow = new THREE.Color("#e9eee5");
@@ -103,7 +104,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   wet.needsUpdate = true;
   const wetness = sample(wet, vec2(uv().x, float(1).sub(uv().y)).mul((n - 1) / n).add(0.5 / n)).r;
   const material = new THREE.MeshStandardNodeMaterial({ vertexColors: true });
-  material.colorNode = mix(float(1), float(0.54), wetness);
+  material.colorNode = groundLight.mul(mix(float(1), float(0.54), wetness));
   material.roughnessNode = mix(float(0.95), float(0.38), wetness);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.onBeforeRender = () => {
@@ -114,6 +115,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   mesh.receiveShadow = true;
   mesh.castShadow = true;
   const ranges = createRanges(n, cell, heights, colors, normal);
+  ranges.mesh.material.colorNode = groundLight;
   const texture = gridTexture(n, heights); // shares the array, so edits reach the water shader
   scene.add(mesh, ranges.mesh);
 

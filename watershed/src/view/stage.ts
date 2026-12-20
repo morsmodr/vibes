@@ -1,6 +1,7 @@
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
 
 import * as THREE from "three/webgpu";
+import { atmosphere, clock } from "./atmosphere.ts";
 import { uniform } from "three/tsl";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MAX_HEIGHT } from "../terrain.ts";
@@ -9,7 +10,7 @@ export const SIZE = 256; // world units across the map, whatever the grid
 
 const CLEAR_SKY = new THREE.Color("#cfe3ea");
 const STORM_SKY = new THREE.Color("#8e9ca3");
-const SUN_DIR = new THREE.Vector3(-0.6, 0.75, -0.35).normalize();
+const SUN_DIR = new THREE.Vector3(0.27, 0.82, -0.85).normalize();
 
 /** Direction to the sun, for materials that light themselves. */
 export const sunDir = uniform(SUN_DIR);
@@ -23,9 +24,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
 
   const sky = CLEAR_SKY.clone(); // one colour shared by background, fog and water, darkened by rain
   const scene = new THREE.Scene();
-  scene.background = sky;
-  scene.fog = new THREE.Fog(sky, SIZE * 0.55, SIZE * 3.8);
-  scene.fog.color = sky; // Fog copies its colour; share it instead
+  atmosphere(scene, sky);
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
 
   const camera = new THREE.PerspectiveCamera(54, 1, 1, SIZE * 11);
   camera.position.set(SIZE * 0.55, SIZE * 0.62, SIZE * 0.95);
@@ -75,6 +75,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     controls,
     /** Eases the sky and the sun toward the weather. rain is 0 when dry and 1 in a storm. */
     setRain(rain: number, dt: number) {
+      if (!still.matches && dt < 1) clock.value += dt;
       const ease = 1 - Math.exp(-dt * 1.5);
       sky.lerp(target.copy(CLEAR_SKY).lerp(STORM_SKY, Math.sqrt(rain)), ease);
       sun.intensity += (sunIntensity * (1 - 0.55 * Math.sqrt(rain)) - sun.intensity) * ease;

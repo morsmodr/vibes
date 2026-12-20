@@ -162,6 +162,8 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 
 - **Slopes.** Use centred differences on the grid and blend scree, turf and meadow by grade and height. Read wetness from the worker depth without another message. Dropped full-range normal updates while brushing. Best desktop / emulated phone 1.49 / 1.31 ms, capped 60 fps.
 
+- **Air.** A single wrapping noise texture drifts over the sky, shafts, slopes and foreground wisps. Evaluate haze along the view ray instead of marching a volume. The first shafts cut off sharply at the skyline, so feather their onset below the sun. Best 1.61 / 1.48 ms. Capped 60 fps.
+
 ### Stream 3: interface
 
 - **The screen follows `design/target-frame.html`.** `src/hud/hud.ts` builds it, `src/hud/year.ts` draws the year curve from the rates in `src/weather.ts`, and `src/view/markers.ts` draws fields, their flags and the ring under the pointer.
