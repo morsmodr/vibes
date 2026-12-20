@@ -6,7 +6,10 @@
 //
 //   node --experimental-strip-types metrics/playtest.ts               seed 42 at 1280×800
 //   node --experimental-strip-types metrics/playtest.ts --all         today's valley, 42, 777 and 5, desktop and phone
-//   node --experimental-strip-types metrics/playtest.ts --seed 777 --phone [--out dir]
+//   node --experimental-strip-types metrics/playtest.ts --seed 777 --phone [--brush] [--out dir]
+//
+// --brush also digs and fills before autumn. Strokes depend on frame timing, so the Node replay
+// needs window.watershed.record from the page; without it that check is skipped and said so.
 //
 // Builds the game and serves it on port 5191 (stream 1's port), then closes the server.
 // Output goes to the system temp folder unless --out is given; nothing here is committed.
@@ -29,6 +32,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 5191;
 const SEASON_WALL = [17, 25]; // seconds a season may take on the wall clock (20 s at 240 steps/s)
 const FIELDS_PER_STOP = [3, 2, 0]; // fields planted before spring, summer and autumn
+const BRUSH = hasArg("--brush");
+function hasArg(name: string) { return process.argv.includes(name); }
 
 const args = process.argv.slice(2);
 const arg = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -108,11 +113,40 @@ async function playYear(page: Page, seed: number | null, viewport: Viewport, dir
           planted.push({ season, x: f.x, y: f.y });
           log.push(`- Planted the ${f.name} field at cell ${f.x}, ${f.y} (screen ${px}, ${py}). Earth used ${s.game!.earth.used.toFixed(0)} of ${s.game!.earth.limit}.`);
         } else {
-          const notice = await page.textContent("#notice").catch(() => "");
-          log.push(`- Tap at ${px}, ${py}: ${notice?.trim() ? `refused, "${notice.trim()}"` : "nothing planted"}.`);
+          const notice = await page.$eval("#notice", (e) => e.classList.contains("show") ? e.textContent!.trim() : "").catch(() => "");
+          log.push(`- Tap at ${px}, ${py}: ${notice ? `refused, "${notice}"` : "nothing planted"}.`);
         }
       }
       if (s.game!.farms.length < want) fail(`planted ${s.game!.farms.length} of ${want} fields before ${SEASONS[season]}`);
+    }
+    if (BRUSH && season === 2) {
+      for (const tool of ["dig", "fill"] as const) {
+        await page.click(`[data-tool="${tool}"]`);
+        let done = false;
+        for (let k = 0; k < 8 && !done; k++) {
+          const before = s.game!.earth.used;
+          const px = Math.round(viewport.width * (0.3 + 0.05 * k)), py = Math.round(viewport.height * (0.45 + 0.03 * (k % 3)));
+          if (viewport.touch) {
+            // A finger has to rest before it digs, and Playwright's tap can't hold, so send raw touches.
+            const cdp = await page.context().newCDPSession(page);
+            const touch = (type: string, x: number) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: py }] });
+            await touch("touchStart", px);
+            for (let i = 0; i < 12; i++) { await sleep(80); await touch("touchMove", px + i * 3); }
+            await touch("touchEnd", px + 36);
+            await cdp.detach();
+          } else {
+            await page.mouse.move(px, py);
+            await page.mouse.down();
+            for (let i = 0; i < 12; i++) { await sleep(80); await page.mouse.move(px + i * 3, py); }
+            await page.mouse.up();
+          }
+          s = await until(() => state(page).then((v) => v!), (v) => v.game!.earth.used > before, 800);
+          const notice = await page.$eval("#notice", (e) => e.classList.contains("show") ? e.textContent!.trim() : "").catch(() => "");
+          if (s.game!.earth.used > before) { done = true; log.push(`- ${tool === "dig" ? "Dug" : "Filled"} a stroke at screen ${px}, ${py}. Earth used ${s.game!.earth.used.toFixed(0)} of ${s.game!.earth.limit}.`); }
+          else log.push(`- ${tool === "dig" ? "Dig" : "Fill"} at ${px}, ${py}: ${notice ? `refused, "${notice}"` : "no earth moved"}.`);
+        }
+        if (!done) fail(`no ${tool} stroke moved any earth before Autumn`);
+      }
     }
     await shot(`plan-${SEASONS[season].toLowerCase()}`);
 
@@ -162,6 +196,11 @@ async function playYear(page: Page, seed: number | null, viewport: Viewport, dir
   for (const l of g.losses) if (!/^The .+\.$/.test(l.reason)) fail(`a loss has no proper sentence: "${l.reason}"`);
   if (g.losses.filter((l) => l.kind === "home").length !== 5 - g.result.homesSaved) fail("home losses don't match homes saved");
 
+  if (BRUSH && !end.record) {
+    log.push("\nNo Node replay: this year dug and filled, and the page doesn't expose window.watershed.record yet.");
+    for (const e of errors) fail(`console error: ${e}`);
+    return { problems, log };
+  }
   // Without window.watershed.record, rebuild it from the fields this script planted and its three starts.
   const record: YearRecord = end.record ?? {
     seed: end.seed,
