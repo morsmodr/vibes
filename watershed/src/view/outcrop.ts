@@ -1,5 +1,5 @@
 import { mode } from "./studyMode.ts";
-import { surfaces } from "./topsoil.ts";
+import { rockMaps } from "./topsoil.ts";
 import * as THREE from "three/webgpu";
 import {
   attribute,
@@ -92,7 +92,7 @@ export function rockMaterial() {
   const tint = attribute("color", "vec3").mul(grit.b.mul(0.88).add(0.51)).mul(stone.tone.mul(2.1).add(1).max(0.25));
   const slope = stone.slope.mul(0.84).add(vec3(grit.r.sub(0.5), grit.g.sub(0.5), grit.b.sub(0.5)).mul(0.76));
   mat.normalNode = transformNormalToView(normalize(n.add(slope.sub(n.mul(dot(slope, n))))));
-  const mapped = surfaces();
+  const mapped = rockMaps(stone);
   mat.colorNode = tint
     .mul(mapped ? mix(vec3(1), mapped.cliff, 0.57) : vec3(1))
     .mul(basin ? vec3(0.83, 0.91, 1.04) : vec3(1))

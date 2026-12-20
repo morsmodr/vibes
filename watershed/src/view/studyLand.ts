@@ -29,6 +29,21 @@ export function createLand(...args: Parameters<typeof original>) {
     const trees = scene.children.find(
       (m) => m instanceof THREE.InstancedMesh && m.name === "Standing trees",
     ) as THREE.InstancedMesh;
+    if (basin && detailed) {
+      const talus = scene.children.find((m) => m.name === "Loose stone") as THREE.InstancedMesh;
+      const m = talus.instanceMatrix.array;
+      const p = grid.geometry.attributes.position;
+      for (let j = 0; j < talus.count * 16; j += 16) {
+        const u = m[j + 12] / cell + (n - 1) * 0.5,
+          v = m[j + 14] / cell + (n - 1) * 0.5;
+        if (!Number.isInteger(u) || !Number.isInteger(v)) continue; // sub-cell river shingle
+        const i = u + v * n;
+        m[j + 12] = p.getX(i);
+        m[j + 13] += p.getY(i) - heights[i];
+        m[j + 14] = p.getZ(i);
+      }
+      talus.instanceMatrix.needsUpdate = true;
+    }
     const stones: THREE.InstancedMesh[] = [];
     if (occlusion) site = bakeHabitat(heights, waterDepth, trees, stones);
     if (detailed) patches = populate(scene, n, cell, heights, waterDepth, grid.geometry, site?.field);
@@ -90,7 +105,7 @@ function populate(
     batches.push(b);
     return b;
   }
-  const blocks = [0, 1, 2].map((k) => batch(block(931 + k, false), rock, 1536));
+  const blocks = (basin ? [] : [0, 1, 2]).map((k) => batch(block(931 + k, false), rock, 1536));
   const chips = batch(block(511, true), rock, 24000);
   const blades = batch(grassTuft(), grassMaterial(), basin ? 18000 : compact ? 86000 : 185000);
   const cellIndex = (u: number, v: number) => Math.round(v) * n + Math.round(u);
@@ -129,7 +144,13 @@ function populate(
     if (mode === "cover" && b !== blades) return;
     if (mode === "stone" && b === blades) return;
     if (j >= b.mesh.instanceMatrix.count || depth[i] > 0.018) return;
-    pose.position.set((u - half) * cell, y, (v - half) * cell);
+    // Debris high on a cut must sit on the displaced face. Anchor to a
+    // rendered vertex rather than the flat simulation triangle underneath.
+    if (basin && b === chips && y > 3 && g.attributes.normal.getY(i) < 0.97) {
+      if (xs < 0.21 || g.attributes.normal.getY(i) < 0.73) return;
+      pose.position.fromBufferAttribute(g.attributes.position, i);
+      pose.position.y -= ys * 0.32;
+    } else pose.position.set((u - half) * cell, y, (v - half) * cell);
     pose.rotation.set(pitch, turn, roll, "YXZ");
     pose.scale.set(xs, ys, zs);
     pose.updateMatrix();
@@ -182,47 +203,11 @@ function populate(
         const bed = y + (x - half) * 0.051 - (z - half) * 0.024 - 1.25 * bank;
         const layer = bed < 21 ? 16.4 : bed < 31 ? 26 : 35.2;
         if (Math.abs(bed - layer) > 0.63 * grade || e < -0.33 || occupied[i]) continue;
-        const d = (bed - layer) / (grade * grade);
-        const u = x + d * dx,
-          v = z + d * dz;
-        const size = 0.78 + 0.83 * random() + 0.29 * vein;
-        for (let k = -1; k <= 1; k++) occupied[i + n * k - 1] = occupied[i + n * k] = occupied[i + n * k + 1] = 1;
-        const joint = Math.sin(0.42 * x - 0.09 * z + 0.6 * bank) + 0.65 * Math.sin(0.53 * z + 0.18 * x + bank);
-        if (vein > -0.36 && joint < 1.16 && layer !== 26) {
-          const thick = 0.35 + random() * 0.95;
-          const back = 0.19 + 0.38 * random();
-          const a = u - (back * dx) / grade,
-            b = v - (back * dz) / grade;
-          put(
-            blocks[Math.floor(random() * 3)],
-            a,
-            height(u, v) - thick * 0.13,
-            b,
-            size,
-            thick,
-            0.54 + size * 0.42,
-            turn,
-            0.03 + random() * 0.12,
-            random() * 0.16 - 0.1,
-            layer === 35.2 ? 0xd18e63 : 0xba714e,
-            0.65 + random() * 0.53,
-          );
-          if (vein > 0.15)
-            put(
-              blocks[i % 3],
-              a,
-              height(u, v) - thick * 1.44,
-              b,
-              size * 0.83,
-              1.26 + random() * 0.9,
-              size * 0.54,
-              turn,
-              0.18,
-              0.05,
-              0x92462c,
-              0.93,
-            );
-        } else if (layer === 16.4) {
+        // Only breached low beds feed the loose fan. The shelves themselves
+        // are part of the continuous terrain, never separate floating solids.
+        if (layer === 16.4 && (vein < 0.06 || e < 0.16)) {
+          for (let k = -1; k <= 1; k++)
+            occupied[i + n*k-1] = occupied[i+n*k] = occupied[i+n*k+1] = 1;
           for (let k = 1; k < 11; k++) {
             const a = x + (k * dx) / grade,
               b = z + (k * dz) / grade;

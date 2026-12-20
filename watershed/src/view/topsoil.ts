@@ -1,5 +1,6 @@
 import * as THREE from "three/webgpu";
-import { mix, normalWorldGeometry, positionWorld, smoothstep, texture, vec2, vec3 } from "three/tsl";
+import { vec3 } from "three/tsl";
+import type { rockSurface, debris } from "./strata.ts";
 import { basin } from "./place.ts";
 import { physical } from "./studyMode.ts";
 import type { Rect } from "../terrain.ts";
@@ -14,7 +15,6 @@ async function layer(name: string) {
   color.colorSpace = THREE.SRGBColorSpace;
   for (const t of [color, rha]) {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 2;
   }
   return { color, rha };
 }
@@ -25,27 +25,25 @@ const maps = physical
     ]).catch(() => null)
   : null;
 
-export function surfaces() {
+export function rockMaps(stone: ReturnType<typeof rockSurface>) {
   if (!maps) return null;
-  const [rock, soil] = maps;
-  const p = positionWorld,
-    n = normalWorldGeometry;
-  const h = p.y.add(p.x.mul(0.051)).sub(p.z.mul(0.024));
-  const a = vec2(p.x.add(p.z.mul(0.18)), h).mul(0.089);
-  const b = vec2(p.z.sub(p.x.mul(0.18)), h)
-    .mul(0.089)
-    .add(0.38);
-  const w = smoothstep(0.17, 0.83, n.z.pow2().div(n.z.pow2().add(n.x.pow2()).add(0.001)));
-  const cliff = mix(texture(rock.color, b), texture(rock.color, a), w).rgb;
-  const wall = mix(texture(rock.rha, b), texture(rock.rha, a), w);
-  const uv = vec2(p.x.mul(0.83).add(p.z.mul(0.56)), p.z.mul(0.83).sub(p.x.mul(0.56))).mul(0.127);
-  const patch = texture(soil.color, uv).rgb;
-  const earth = texture(soil.rha, uv);
+  const [rock] = maps;
+  const cliff = stone.sample(rock.color).rgb;
   return {
     cliff: cliff.mul(basin ? vec3(4.45, 8, 13) : vec3(1.83, 2.71, 3.69)).clamp(0.29, 2.2),
+    wall: stone.sample(rock.rha),
+  };
+}
+
+export function surfaces(stone: ReturnType<typeof rockSurface>, deposit: ReturnType<typeof debris>) {
+  const projected = rockMaps(stone);
+  if (!maps || !projected) return null;
+  const soil = maps[1];
+  const patch = deposit.sample(soil.color).rgb;
+  return {
+    ...projected,
     soil: patch.mul(basin ? vec3(4.42, 6.6, 9.24) : vec3(5.56, 7.54, 28)).clamp(0.32, 2.35),
-    wall,
-    earth,
+    earth: deposit.sample(soil.rha),
   };
 }
 

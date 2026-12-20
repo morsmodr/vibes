@@ -1,3 +1,4 @@
+import { detailed } from "./studyMode.ts";
 import * as THREE from "three/webgpu";
 import { basin, key } from "./place.ts";
 import { subdivide } from "./subdivide.ts";
@@ -156,14 +157,45 @@ export function* relief(source: THREE.BufferGeometry, n: number, depth: Float32A
   });
   const pos = geometry.getAttribute("position"), normals = geometry.getAttribute("normal");
   const phase = key % 381;
+  const carve = basin && detailed;
+  const shoulder = geometry.getAttribute("shoulder");
+  const wear = geometry.getAttribute("exposure");
+  // A soft recess below the face of a resistant course, then a shelf.
+  // Keep these contacts at the same heights as the sandstone section.
+  function shelf(h: number, width: number) {
+    const v = h / width;
+    return smoothstep(v, -1.9, -0.45) * (smoothstep(v, -0.45, 0.33) * 1.59 - 1) * (1 - smoothstep(v, 0.33, 2));
+  }
   function shape(i: number, weight: number) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
     const bed = y + x * 0.068 - z * 0.036 + Math.sin(x * 0.17 + z * 0.073 + phase) * 0.31;
     const seam = Math.sin(x * 1.53 + z * 0.63 + phase + Math.sin(z * 0.67));
     const crack = Math.sin(x * 2.47 - z * 1.77 + phase * 0.3);
-    const cut = basin
+    let cut = basin
       ? Math.tanh(3.1 * Math.sin(bed * 1.42 + seam * 0.26)) * 0.67 - 0.38 * Math.abs(seam) + crack * 0.15
       : 0.74 - 1.04 * Math.abs(seam) - 0.39 * Math.abs(Math.sin(3.34 * x + 0.92 * z + seam));
+    if (carve) {
+      const e = wear.getX(i);
+      // Preserve crowns and the low bank. Gullies widen along the
+      // weaker layers, interrupting the ledge where runoff collects.
+      const mask =
+        smoothstep(y, 6, 13) *
+        (1 - smoothstep(y, 38, 46)) *
+        (1 - smoothstep(e, 0.38, 0.88)) *
+        (1 - smoothstep(normals.getY(i), 0.62, 0.9));
+      const h = y + x * 0.051 - z * 0.024 - shoulder.getX(i) * 1.25;
+      const bedding =
+        1.08 * shelf(h - 16.4, 1.43) +
+        0.48 * shelf(h - 23, 0.95) +
+        0.84 * shelf(h - 26, 1.34) +
+        1.37 * shelf(h - 35.2, 1.78);
+      const a = 0.32 * x - 0.119 * z + phase + 0.77 * Math.sin(x * 0.118 + z * 0.061);
+      const b = 0.28 * z + 0.093 * x + phase * 2 + 0.64 * Math.sin(0.112 * z - x * 0.049);
+      const joint = 1 - smoothstep(Math.min(Math.abs(Math.sin(a)), Math.abs(Math.sin(b))), 0.03, 0.48);
+      const trench = Math.min(1, joint * 0.76 + smoothstep(-e, 0.22, 0.83));
+      const ledge = bedding * (1 - 0.77 * trench) - 1.17 * trench + 0.23 * seam + 0.07 * crack;
+      cut += mask * (ledge - cut);
+    }
     // Keep the lateral offset below a quarter of the shortest split edge.
     const push = THREE.MathUtils.clamp(cut * weight * 0.12, -0.105, 0.105) * cell;
     pos.setXYZ(i, x + normals.getX(i) * push, y + cut * weight, z + normals.getZ(i) * push);

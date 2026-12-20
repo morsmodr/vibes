@@ -1,5 +1,6 @@
 import * as THREE from "three/webgpu";
 import { dFdx, dFdy, dot, mix, normalWorldGeometry, positionWorld, texture, vec2, vec3 } from "three/tsl";
+import { seededRandom } from "../random.ts";
 import { basin, key } from "./place.ts";
 import { surfaces } from "./startup.ts";
 
@@ -13,10 +14,78 @@ async function tile(url: URL) {
     return flat;
   });
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.anisotropy = 2;
   return map;
 }
 const [rock, soil] = await Promise.all(surfaces.map(tile));
+
+// Each material projection owns its offsets, weights and continuous mip
+// gradients. Reuse it for every channel so a colour patch cannot repeat
+// independently of its relief, moisture response or occlusion.
+// On cliffs and on fine grit use a continuous warp. No patch boundaries,
+// and each additional material channel costs one filtered sample.
+function offsetMap() {
+  const size = 128,
+    stride = 8;
+  const rand = seededRandom(key ^ 0x720178);
+  const data = new Uint8Array(size * size * 2);
+  const count = size / stride;
+  const coarse = Float32Array.from({ length: count * count * 2 }, rand);
+  const at = (x: number, y: number, k: number) => coarse[((y % count) * count + (x % count)) * 2 + k];
+  const { smoothstep, lerp } = THREE.MathUtils;
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const i = Math.floor(x / stride),
+        j = Math.floor(y / stride);
+      const u = smoothstep(x / stride - i, 0, 1),
+        v = smoothstep(y / stride - j, 0, 1);
+      for (let k = 0; k < 2; k++)
+        data[(y * size + x) * 2 + k] = Math.round(
+          255 * lerp(lerp(at(i, j, k), at(i + 1, j, k), u), lerp(at(i, j + 1, k), at(i + 1, j + 1, k), u), v),
+        );
+    }
+  const map = new THREE.DataTexture(data, size, size, THREE.RGFormat);
+  map.minFilter = map.magFilter = THREE.LinearFilter;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.needsUpdate = true;
+  return map;
+}
+const offsets = offsetMap();
+function projection(uv: THREE.Node<"vec2">) {
+  const skew = vec2(uv.x.mul(0.84).sub(uv.y.mul(0.46)), uv.y.mul(0.84).add(uv.x.mul(0.46)));
+  const warped = uv.add(texture(offsets, skew.mul(0.052)).rg.sub(0.5).mul(0.53));
+  return (map: THREE.Texture, centered = false) => {
+    const value = texture(map, warped);
+    return centered ? value.sub(0.5) : value;
+  };
+}
+
+// Soil has distinctive large patches. Mix three independent origins.
+function patches(uv: THREE.Node<"vec2">) {
+  const dx = dFdx(uv), dy = dFdy(uv);
+  // Skew into an equilateral lattice. The two corners on the diagonal
+  // belong to both triangles. The sign picks the third corner.
+  const skew = uv.y.mul(1 / Math.sqrt(3));
+  const grid = vec2(uv.x.sub(skew), skew.mul(2)).mul(2.68);
+  const cell = grid.floor(), f = grid.fract();
+  const edge = f.x.add(f.y).sub(1);
+  const corner = edge.greaterThan(0).select(1, 0);
+  function patch(id: THREE.Node<"vec2">) {
+    const hash = vec2(dot(id, vec2(0.06711, 0.83569)), dot(id, vec2(0.6134, 0.2377))).add((key % 997) / 997).fract();
+    const shift = hash.mul(hash.add(2.4)).mul(9.14).fract();
+    return uv.add(shift);
+  }
+  const a = patch(cell.add(vec2(1, 0)));
+  const b = patch(cell.add(vec2(0, 1)));
+  const c = patch(cell.add(corner));
+  const w = vec3(f.x.min(f.y.oneMinus()), f.y.min(f.x.oneMinus()), edge.abs());
+  return (map: THREE.Texture, centered = false) => {
+    const value = texture(map, a).grad(dx, dy).mul(w.x)
+      .add(texture(map, b).grad(dx, dy).mul(w.y))
+      .add(texture(map, c).grad(dx, dy).mul(w.z));
+    // Unit-length weights preserve contrast for the centred normal/tone tile.
+    return centered ? value.sub(0.5).div(w.length()) : value;
+  };
+}
 
 // Align the hard beds across faces and outcrops. Resolve splits along the
 // two horizontal axes, cutting over sharply to avoid soft double images.
@@ -28,14 +97,17 @@ export function rockSurface(drift: THREE.Node<"vec2">) {
   const v = p.z.sub(p.x.mul(0.17)).add(drift.y.mul(12));
   const height = p.y.add(drift.y.mul(3)).add(p.x.mul(basin ? 0.046 : -0.24)).sub(p.z.mul(0.054));
   const scale = basin ? 0.044 : 0.032;
-  const x = texture(rock, vec2(u.add(height.mul(basin ? 0.025 : 0.28)), height).mul(scale));
-  const z = texture(rock, vec2(v, height).mul(scale).add(0.32));
+  const front = projection(vec2(u.add(height.mul(basin ? 0.025 : 0.28)), height).mul(scale));
+  const side = projection(vec2(v, height).mul(scale).add(0.32));
   const w = n.z.pow2().div(n.z.pow2().add(n.x.pow2()).add(0.001)).smoothstep(0.18, 0.82);
-  const wall = mix(z, x, w).sub(0.5);
-  const plane = texture(rock, vec2(u, v).mul(0.065)).sub(0.5);
+  const x = front(rock, true), z = side(rock, true);
+  const wall = mix(z, x, w);
+  const above = projection(vec2(u, v).mul(0.065));
+  const plane = above(rock, true);
   const top = n.y.abs().smoothstep(0.58, 0.92);
-  const face = vec3(x.r.sub(0.5).mul(w), wall.g, z.r.sub(0.5).mul(w.oneMinus()));
+  const face = vec3(x.r.mul(w), wall.g, z.r.mul(w.oneMinus()));
   return {
+    sample: (map: THREE.Texture) => mix(mix(side(map), front(map), w), above(map), top),
     slope: mix(face, vec3(plane.r, 0, plane.g), top).mul(basin ? 2.65 : 1.46),
     tone: mix(wall.b, plane.b, top),
   };
@@ -48,27 +120,11 @@ export function debris(drift: THREE.Node<"vec2">) {
   const p = positionWorld.xz;
   const rate = basin ? 0.066 : 0.052;
   const uv = p.add(drift.mul(5)).mul(rate);
-  const dx = dFdx(uv), dy = dFdy(uv);
-  // Skew into an equilateral lattice. The two corners on the diagonal
-  // belong to both triangles. The sign picks the third corner.
-  const skew = uv.y.mul(1 / Math.sqrt(3));
-  const grid = vec2(uv.x.sub(skew), skew.mul(2)).mul(2.68);
-  const cell = grid.floor(), f = grid.fract();
-  const edge = f.x.add(f.y).sub(1);
-  const corner = edge.greaterThan(0).select(1, 0);
-  function patch(id: THREE.Node<"vec2">) {
-    const hash = vec2(dot(id, vec2(0.06711, 0.83569)), dot(id, vec2(0.6134, 0.2377))).add((key % 997) / 997).fract();
-    const shift = hash.mul(hash.add(2.4)).mul(9.14).fract();
-    return texture(soil, uv.add(shift)).grad(dx, dy).rgb.sub(0.5);
-  }
-  // Normalize the barycentric weights by length to preserve contrast.
-  const w = vec3(f.x.min(f.y.oneMinus()), f.y.min(f.x.oneMinus()), edge.abs()).normalize();
-  const dirt = patch(cell.add(vec2(1, 0))).mul(w.x)
-    .add(patch(cell.add(vec2(0, 1))).mul(w.y))
-    .add(patch(cell.add(corner)).mul(w.z));
+  const sample = patches(uv);
+  const dirt = sample(soil, true).rgb;
   const q = p.sub(drift.yx.mul(8));
   const rotated = vec2(q.x.mul(0.8).add(q.y.mul(0.6)), q.y.mul(0.8).sub(q.x.mul(0.6)));
-  const t = texture(soil, rotated.mul(rate * 3.21)).sub(0.5);
+  const t = projection(rotated.mul(rate * 3.21))(soil, true);
   const fineGrain = vec3(t.x.mul(0.8).sub(t.y.mul(0.6)), t.y.mul(0.8).add(t.x.mul(0.6)), t.b);
-  return { dirt, fineGrain };
+  return { dirt, fineGrain, sample };
 }

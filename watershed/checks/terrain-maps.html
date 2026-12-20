@@ -1,0 +1,94 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Terrain material repeat check</title>
+<script type="module">
+  import * as THREE from "three/webgpu";
+  import { vec2, vec3 } from "three/tsl";
+  import { rockSurface, debris } from "../src/view/strata.ts";
+  import { surfaces } from "../src/view/topsoil.ts";
+
+  // Isolate actual channel projections. A camera facing a featureless plane
+  // makes a repeating material obvious without weather, shadows or vegetation.
+  const renderer = new THREE.WebGPURenderer({ forceWebGL: location.search.includes("cpu") });
+  const size = 416,
+    span = size / 4;
+  renderer.setSize(size, size);
+  await renderer.init();
+  if (!renderer.backend.device && !location.search.includes("cpu"))
+    throw Error("WebGPU is unavailable. Use --gl for the fallback check.");
+  const scene = new THREE.Scene();
+  const h = span / 2;
+  const camera = new THREE.OrthographicCamera(-h, h, h, -h, 0.1, 200);
+  const material = new THREE.MeshBasicNodeMaterial();
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(span, span), material);
+  scene.add(mesh);
+  const rock = rockSurface(vec2(0)),
+    soil = debris(vec2(0));
+  const data = surfaces(rock, soil);
+  if (!data) throw Error("Missing terrain textures");
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+  // Search for repeated detail under translations, including rotated tiles.
+  // Use sparse samples to find the peak and recheck it on the whole central
+  // crop. Four pixels per unit covers the old 7.87 and 11.24 unit periods.
+  function peak(pixels, channel) {
+    const detail = new Float32Array(size * size);
+    for (let i = 3 * size; i < detail.length - 3 * size; i++) {
+      const j = 4 * i + channel;
+      detail[i] =
+        4 * pixels[j] - pixels[j - 12] - pixels[j + 12] - pixels[j - 12 * size] - pixels[j + 12 * size];
+    }
+    const radius = 132;
+    function correlation(step, offset) {
+      let xx = 0,
+        xy = 0,
+        yy = 0;
+      for (let y = radius + 4; y < size - radius - 4; y += step) {
+        for (let x = radius + 4; x < size - radius - 4; x += step) {
+          const i = y * size + x,
+            a = detail[i],
+            b = detail[i + offset];
+          xx += a * a;
+          yy += b * b;
+          xy += a * b;
+        }
+      }
+      if (!xx || !yy) throw Error("Flat or missing map");
+      return xy / Math.sqrt(xx * yy);
+    }
+    let score = 0,
+      shift = 0;
+    for (let y = 0; y <= radius; y++)
+      for (let x = -radius; x <= radius; x++) {
+        if (x * x + y * y < 14 * 14) continue;
+        const offset = y * size + x;
+        const c = correlation(6, offset);
+        if (c > score) {
+          score = c;
+          shift = offset;
+        }
+      }
+    return Number(correlation(1, shift).toFixed(3));
+  }
+
+  const result = {};
+  for (const [name, angle, channels] of [
+    ["soil", -Math.PI / 2, vec3(data.soil.r.mul(0.4), data.earth.g, soil.dirt.b.add(0.5))],
+    ["grit", -Math.PI / 2, soil.fineGrain.add(0.5)],
+    ["wall", 0, vec3(data.cliff.r.mul(0.4), data.wall.g, rock.tone.add(0.5))],
+    ["cap", -Math.PI / 2, vec3(data.cliff.r.mul(0.4), data.wall.g, rock.tone.add(0.5))],
+  ]) {
+    mesh.rotation.x = camera.rotation.x = angle;
+    camera.position.set(0, -100 * Math.sin(angle), 100 * Math.cos(angle));
+    material.colorNode = channels;
+    material.needsUpdate = true;
+    await renderer.compileAsync(scene, camera);
+    renderer.render(scene, camera);
+    ctx.drawImage(renderer.domElement, 0, 0);
+    const pixels = ctx.getImageData(0, 0, size, size).data;
+    result[name] = [0, 1, 2].map((c) => peak(pixels, c));
+  }
+  window.results = result;
+</script>

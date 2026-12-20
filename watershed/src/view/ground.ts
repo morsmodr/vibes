@@ -1,3 +1,4 @@
+import { detailed, mode } from "./studyMode.ts";
 import { habitat, surfaces } from "./topsoil.ts";
 import { occlusion } from "./studyMode.ts";
 import { rockSurface, debris } from "./strata.ts";
@@ -259,7 +260,8 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   }
   detail = detail.add(vec3(0.78, 0, 0.63).mul(runnel.g.sub(0.5)).mul(scarp).mul(2.8));
   const bedrock = rockSurface(valley);
-  const { dirt, fineGrain } = debris(valley);
+  const sedimentMaps = debris(valley);
+  const { dirt, fineGrain } = sedimentMaps;
   const rocky = smoothstep(0.06, 0.36, n.y.oneMinus().add(noise.mul(0.44)).add(bedrock.tone.mul(0.39)));
   const bare = rocky.max(smoothstep(15, 36, p.y).mul(basin ? 0.78 : 0.46));
   const rugged = bedrock.tone.mul(2.14).add(1.05).clamp(0.23, 1.65);
@@ -288,6 +290,46 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   land = land.mul(joints).mul(fineGrain.b.mul(1.43).add(1).clamp(0.46, 1.65).sub(1).mul(soilDetail).add(1));
   detail = detail.mul(0.54).add(mix(pebble, bedrock.slope, bare));
   detail = detail.add(vec3(fineGrain.r, 0, fineGrain.g).mul(soilDetail.mul(1.24)));
+  if (basin && detailed && !beyond) {
+    // Dark mineral trails follow long fractures. A gully collects
+    // more runoff than the shoulder, with fresh, pale spalls at its sides.
+    const wall = scarp.mul(dry);
+    const fall = p.y.mul(0.0022).add(noise.mul(0.018));
+    const drift = valley.mul(1.8).add(grain.mul(0.13)).add(p.y.mul(0.016));
+    const plane = p.xz.add(drift).mul(0.018);
+    const front = texture(field, vec2(plane.x.add(plane.y.mul(0.23)), fall));
+    const side = texture(field, vec2(plane.y.sub(plane.x.mul(0.32)), fall.add(0.35)));
+    const weight = n.z.pow2().div(n.x.pow2().add(n.z.pow2()).add(0.001));
+    const drip = mix(side, front, weight);
+    const runoff = drip.a.sub(0.5).mul(0.68).add(drip.r).add(hollow.mul(0.32)).add(noise.mul(0.28));
+    const varnish = smoothstep(0.53, 0.89, runoff).mul(smoothstep(7, 20, p.y));
+    const chip = smoothstep(0.085, 0.37, exposure.add(wash).sub(noise.mul(0.43)));
+    const clear = mix(vec3(0.39, 0.144, 0.083), vec3(0.74, 0.414, 0.252), chip);
+    const warm = clear.mul(storm.mul(-0.36).add(1)).mul(bedrock.tone.mul(1.53).add(1).max(0.4));
+    const fresh = mix(land, warm, chip.mul(0.19).add(0.18));
+    const oxide = mix(vec3(1.16, 1.1, 1.04), vec3(0.43, 0.39, 0.47), varnish);
+    land = mix(land, fresh.mul(oxide), wall);
+    const groove = drip.g.sub(0.5).mul(1.5);
+    detail = mix(detail, detail.mul(0.69).add(vec3(weight, 0, weight.oneMinus()).mul(groove)), wall);
+
+    // Pale silt meanders through the low fan, with darker coarse sand on
+    // its margins. Leave the wet edge and the tree line alone.
+    const flat = smoothstep(0.78, 0.98, n.y)
+      .mul(smoothstep(5, 13, p.y).oneMinus())
+      .mul(smoothstep(0.02, 0.28, shore.max(wet)).oneMinus())
+      .mul(smoothstep(0.425, 0.5, border.x.max(border.y)).oneMinus());
+    const sheet = wash
+      .add(spur.mul(0.81))
+      .add(noise.mul(0.24))
+      .add(grain.mul(0.063))
+      .sub(p.y.mul(0.019))
+      .add(0.087)
+      .add(profile.mul(0.15));
+    const shoal = smoothstep(0.006, 0.062, sheet.abs()).oneMinus();
+    const sand = mix(vec3(0.39, 0.211, 0.109), vec3(0.78, 0.56, 0.38), shoal);
+    land = mix(land, sand.mul(variation).mul(storm.mul(-0.39).add(1)), flat.mul(0.46));
+    detail = detail.mul(flat.mul(-0.54).add(1));
+  }
   if (contact) {
     const shade = contact.mul(dirt.b.mul(0.83).add(1)).clamp();
     land = land.mul(mix(vec3(1), vec3(0.18, 0.21, 0.23), shade));
@@ -299,20 +341,28 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   const faceNormal = normalize(cross(dFdx(p), dFdy(p)));
   const wallNormal = normalize(mix(normal, faceNormal.mul(dot(faceNormal, n).sign()), scarp.mul(0.49)));
   const tangent = detail.sub(wallNormal.mul(dot(wallNormal, detail)));
-  const mapped = beyond ? null : surfaces();
+  const mapped = beyond ? null : surfaces(bedrock, sedimentMaps);
   const saturation = wet.max(stain).max(rock.mul(storm));
-  const incident = basin ? groundLight.mul(vec3(.81,.96,1.13)) : groundLight;
+  const incident = basin ? groundLight.mul(vec3(0.81, 0.96, 1.13)) : groundLight;
   let pores: THREE.Node<"float"> = float(1);
-  let roughness: THREE.Node<"float"> = float(.8);
+  let roughness: THREE.Node<"float"> = float(0.8);
+  // Keep the mapped material on WebGPU and in the full reference.
+  // On WebGL2 the base tiles already carry luminance and cavity shading.
+  const packed = (builder: THREE.NodeBuilder) =>
+    mode === "balanced" && "isWebGLBackend" in builder.renderer.backend;
   if (mapped) {
-    const {cliff, soil, wall, earth} = mapped;
-    const rockShare = smoothstep(.13,.77,bare.add(wall.g.sub(earth.g).mul(.78)).sub(meadow.mul(.45)));
-    const albedo = mix(soil,cliff,rockShare);
-    const scan = mix(earth,wall,rockShare);
-    const coverage = smoothstep(.47,.5,border.x.max(border.y)).oneMinus();
-    land = land.mul(mix(vec3(1),albedo,coverage.mul(basin?.46:.37)));
-    pores = mix(float(1),scan.b.add(rockShare.oneMinus().mul(.36)).clamp(.35,1),coverage);
-    roughness = mix(scan.r,.42,saturation.mul(.81)).max(.32);
+    const { cliff, soil, wall, earth } = mapped;
+    const rockShare = smoothstep(0.13, 0.77, bare.add(wall.g.sub(earth.g).mul(0.78)).sub(meadow.mul(0.45)));
+    const albedo = mix(soil, cliff, rockShare);
+    const scan = mix(earth, wall, rockShare);
+    const coverage = smoothstep(0.47, 0.5, border.x.max(border.y)).oneMinus();
+    const pigment = mix(vec3(1), albedo, coverage.mul(basin ? 0.29 : 0.32));
+    land = land.mul(Fn((builder) => (packed(builder) ? vec3(1) : pigment))());
+    const cavities = mix(float(1), scan.b.add(rockShare.oneMinus().mul(0.36)).clamp(0.35, 1), coverage);
+    pores = Fn((builder) => (packed(builder) ? bare.mul(-0.11).add(1) : cavities))();
+    roughness = mix(Fn((builder) => (packed(builder) ? float(0.82) : scan.r))(), 0.42, saturation.mul(0.81)).max(
+      0.32,
+    );
   }
   let bounce: THREE.Node<"vec3"> = vec3(0);
   if (occlusion && !beyond) {

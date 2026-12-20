@@ -112,6 +112,7 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
       indices.push(index);
     }
   }
+  mesh.name = "Loose stone";
   return scatter(mesh, indices, n);
 }
 

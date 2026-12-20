@@ -36,3 +36,22 @@ For each source, start with the 1K JPEG files.
 Projecting stones are decorative. The brush still hits the underlying
 ground. Keep this a practice experiment until picking and the WebGL2
 frame budget are resolved.
+
+## Guarding against repeating terrain
+
+Pass new soil channels through `debris().sample` and new rock channels
+through `rockSurface().sample` using the same projection instance as their
+normals. The soil sampler blends three seeded origins with gradients from
+the continuous projection. Cliffs, caps and fine grit use a continuous
+seeded offset field. This keeps the source data aligned on land and on
+loose stone. The constant dip of a geological bed is independent of these
+texture coordinates.
+
+Run `npm run check:terrain` and `npm run check:terrain -- --gl` with
+the local Chrome used by the metrics scripts, or set CHROME to a Chromium
+executable. The test renders isolated material channels on unlit planes,
+searches for repeated detail in different directions, and fails on a
+correlation above 0.35. The original tiled colour maps exceeded 0.99.
+Keep the probes in checks/terrain-maps.html in sync with new channels.
+Also inspect open fields in motion. A projection test cannot assess every
+seed, lighting condition, landform or scatter pattern.
