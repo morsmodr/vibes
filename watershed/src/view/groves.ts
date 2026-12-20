@@ -1,9 +1,11 @@
 import { detailed, mode } from "./studyMode.ts";
+import { woodland, treeLimit } from "./woodland.ts";
 import * as THREE from "three/webgpu";
-import { attribute, texture, vec3 } from "three/tsl";
+import { attribute, positionLocal, texture, vec3 } from "three/tsl";
 import type { Rect } from "../terrain.ts";
 import { seededRandom } from "../random.ts";
-import { daylight, groundLight, storm, sunshine } from "./atmosphere.ts";
+import { plantBreeze } from "./wind.ts";
+import { clock, daylight, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { basin, key } from "./place.ts";
 import { indexTrees } from "./reflection.ts";
 import { scatter } from "./stone.ts";
@@ -63,8 +65,14 @@ function foliage() {
 // so it has depth in both the overhead map and the low orbit.
 function tree(low = false) {
   const vertices: number[] = [], colors: number[] = [], indices: number[] = [], coords: number[] = [];
+  const flex: number[] = [];
   const random = seededRandom(7127);
-  function vertex(x: number, y: number, z: number, u: number, v: number, shade: number) {
+  function vertex(x: number, y: number, z: number, u: number, v: number, shade: number, joint = y, tip = 0) {
+    // Woody attachments follow the trunk. Only the free end gets the
+    // extra give of a spray. Scrub starts below grade and has no trunk.
+    const stem = Math.max(0, joint) * (basin ? .045 : .038);
+    const reach = low ? .029 : basin ? .032 : .016;
+    flex.push(stem + tip * reach, tip * (.45 + u * .72));
     vertices.push(x, y, z);
     coords.push(u, v);
     if (shade < 0) colors.push(0.47, 0.18, 0.09);
@@ -111,7 +119,7 @@ function tree(low = false) {
       const u = (i % 4 + (side > 0 ? 0.985 : 0.015)) / 4;
       vertex(s * side * width * 0.53, base, -c * side * width * 0.53, u, 0.075, shade * 0.46);
       vertex(c * span + s * side * width, base + lift + tilt * side,
-        s * span - c * side * width, u, 0.985, shade * 1.29);
+        s * span - c * side * width, u, 0.985, shade * 1.29, base, 1);
     }
     indices.push(j, j + 1, j + 2, j + 2, j + 1, j + 3);
   }
@@ -119,6 +127,7 @@ function tree(low = false) {
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(coords, 2));
+  geometry.setAttribute("flex", new THREE.Float32BufferAttribute(flex, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
@@ -127,6 +136,11 @@ function tree(low = false) {
 export function groves(n: number, cell: number, heights: Float32Array, depth: Float32Array,
   distance: Float32Array, surface: Float32Array) {
   const material = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide, alphaTest: detailed && mode!=="stone" ? .26 : .29 });
+  // Three applies the instance transform before positionNode. Wind is in
+  // valley coordinates and stays put when clearing compacts the instances.
+  const flex = attribute("flex", "vec2");
+  const bend = plantBreeze(positionLocal.xz, clock, storm, flex.y).mul(flex.x);
+  material.positionNode = positionLocal.add(vec3(bend.x, 0, bend.y));
   const spray = texture(foliage());
   material.opacityNode = spray.a;
   material.colorNode = attribute("color", "vec3").mul(spray.r).mul(groundLight).mul(storm.mul(-0.22).add(1));
@@ -134,50 +148,23 @@ export function groves(n: number, cell: number, heights: Float32Array, depth: Fl
   material.emissiveNode = attribute("color", "vec3").r.pow(2)
     .mul(basin ? vec3(0.055, 0.052, 0.009) : vec3(0.035, 0.051, 0.022))
     .mul(spray.r).mul(daylight.mul(sunshine).add(0.126));
-  const mesh = new THREE.InstancedMesh(tree(), material, basin ? 415 : 1340);
-  mesh.name="Standing trees";
+  const mesh = new THREE.InstancedMesh(tree(), material, treeLimit(basin));
+  mesh.name = "Standing trees";
   const indices: number[] = [];
-  const random = seededRandom(key ^ 0x523ec8);
   const evergreen = new THREE.Color(basin ? "#364e35" : "#1d5544");
   const sunlit = new THREE.Color(basin ? "#91a758" : "#678855");
   const pose = new THREE.Object3D(), color = new THREE.Color();
   const half = (n - 1) / 2;
-  const occupied = new Uint8Array(n * n);
-
-  // Start stands on the wet side of the divide, then let them thin out at
-  // the treeline, on scree, and away from the water table in the dry basin.
-  for (let j = 0; j < 800 && indices.length < mesh.instanceMatrix.count; j++) {
-    const x = 9 + Math.floor(random() * (n - 18)), y = 9 + Math.floor(random() * (n - 18));
-    const center = y * n + x;
-    if (!Number.isFinite(distance[center]) || heights[center] > (basin ? 29 : 28)) continue;
-    const vigor = random();
-    for (let k = 0; k < 27 && indices.length < mesh.instanceMatrix.count; k++) {
-      const span = Math.sqrt(k) * (0.58 + 0.82 * vigor);
-      const u = x + Math.round((2 * random() - 1) * span);
-      const v = y + Math.round((2 * random() - 1) * span);
-      const i = v * n + u;
-      const h = heights[i], d = distance[i];
-      if (!Number.isFinite(d) || d < 1.5 || depth[i] > 0.018 || occupied[i]) continue;
-      const above = h - surface[i];
-      if (above > (basin ? 2.8 : 8) || h > 28 + 4 * vigor) continue;
-      const dx = heights[i - 1] - heights[i + 1], dz = heights[i - n] - heights[i + n];
-      const grade = (dx * dx + dz * dz) / (4 * cell * cell);
-      if (grade > 0.68 || (!basin && grade < 0.085 && (d > 5 || random() < 0.79))) continue;
-      if (vigor < d * (basin ? 0.084 : 0.026) || (d < 3 && random() < 0.5)) continue;
-      const size = (basin ? 1.09 : 1.07) + (basin ? 2.96 : 3.36) * vigor * random();
-      const jitterX = random() * 0.76 - 0.38, jitterZ = random() * 0.76 - 0.38;
-      pose.position.set((u - half + jitterX) * cell, h - 0.5 * (jitterX * dx + jitterZ * dz),
-        (v - half + jitterZ) * cell);
-      const width = size * (0.62 + 0.57 * random());
-      pose.scale.set(width, size, width * (0.75 + vigor * 0.41));
-      pose.rotation.set(random() * 0.12, random() * Math.PI * 2, random() * 0.12 - 0.06);
+  const random = woodland(key, basin, n, cell, heights, depth, distance, surface,
+    (i, x, y, z, width, height, length, rx, ry, rz, tint) => {
+      pose.position.set(x, y, z);
+      pose.scale.set(width, height, length);
+      pose.rotation.set(rx, ry, rz);
       pose.updateMatrix();
       mesh.setMatrixAt(indices.length, pose.matrix);
-      mesh.setColorAt(indices.length, color.copy(evergreen).lerp(sunlit, 0.08 + random() * vigor * 0.76));
+      mesh.setColorAt(indices.length, color.copy(evergreen).lerp(sunlit, tint));
       indices.push(i);
-      occupied[i] = 1;
-    }
-  }
+    });
   // Patches of low riparian scrub. Follow soil height above the initial
   // river and leave the open dry benches and freshly edited soil clear.
   const brush = new THREE.InstancedMesh(tree(true), material, basin ? 2550 : 1500);

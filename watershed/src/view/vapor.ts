@@ -3,7 +3,7 @@ import { seededRandom } from "../random.ts";
 
 // Bake the relief of each cloud bank, then integrate the light reaching
 // its upper and lower layers. Only the finished images travel to the page.
-export function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch, bearing }: Valley) {
+export async function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch, bearing }: Valley) {
   const aspect = Math.min(1.9, Math.max(.51, frame.width / frame.height));
   const pixels = Math.min(1_240_000, Math.max(720_000, frame.width * frame.height));
   const h = Math.round(Math.min(1440, Math.sqrt(pixels / aspect)));
@@ -12,6 +12,7 @@ export function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch
   canvas.height = h;
   const gl = canvas.getContext("webgl2", { antialias: false, alpha: true });
   if (!gl) return;
+  const parallel = gl.getExtension("KHR_parallel_shader_compile");
   const program = gl.createProgram()!;
   for (const [type, source] of [
     [gl.VERTEX_SHADER, `
@@ -36,25 +37,36 @@ export function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch
       }
       float n(vec2 p) { return noise3(vec3(p,0.)); }
       const mat2 turn=mat2(.816,.578,-.578,.816);
+      // Rounded lobes rise out of a shared, wind-sheared cloud body.
+      // Break their silhouettes with smaller eddies only at the surface.
+      float billow(vec2 p) {
+        vec2 cell=floor(p), f=fract(p);
+        float d=1.;
+        for(int i=0;i<4;i++) {
+          vec2 corner=vec2(i&1,i>>1);
+          vec2 offset=texture(field,(cell+corner+.5)/256.).rg-.5;
+          vec2 v=corner+offset*.69-f;
+          d=min(d,dot(v,v));
+        }
+        return sqrt(max(.0,1.-1.52*d))-.72;
+      }
       float heightAt(vec2 p) {
-        // Shear an entire front. Finer curling eddies disturb the edges.
         p=turn*p;
-        p.x*=.87;
-        vec2 a=vec2(n(p*1.81),n(turn*p*1.81+43.))*.68;
-        a+=vec2(n(p*4.1),n(turn*p*4.1+90.))*.33;
-        a+=vec2(n(p*8.8),n(turn*p*8.8+81.))*.167;
-        a+=vec2(n(p*19.),n(turn*p*19.+42.))*.073;
-        a+=vec2(n(p*43.),n(turn*p*43.+19.))*.033;
-        vec2 q=p+a*.443;
-        float h=.74*n(turn*q)+.46*n(q*2.12)+.21*n(turn*q*4.33);
-        h+=.13*n(q*10.7)+.077*n(turn*q*19.6)+.044*n(p*48.)+.025*n(turn*p*97.);
-        return .468+.578*h;
+        p.x*=.83;
+        vec2 curl=vec2(n(p*2.03),n(turn*p*2.03+43.))*.19
+                 +vec2(n(p*6.2),n(turn*p*6.2+90.))*.072
+                 +vec2(n(p*17.),n(turn*p*17.+81.))*.029;
+        vec2 q=p+curl;
+        float h=.76*n(turn*q)+.38*n(q*2.12);
+        float folds=billow(q*3.3)*.25+billow(turn*q*8.45)*.115;
+        h+=folds+.105*n(q*12.4)+.062*n(turn*q*27.)+.029*n(p*61.)+.016*n(turn*p*109.);
+        return .485+.50*h;
       }
       void main() {
         vec2 uv=gl_FragCoord.xy/size;
         float span=max(size.x,size.y);
         if(bake) {
-          vec2 p=(gl_FragCoord.xy-size*.5)/span*5.36 + layer*vec2(5.9,9.4)+vec2(2.,1.);
+          vec2 p=(gl_FragCoord.xy-size*.5)/span*4.28 + layer*vec2(5.9,9.4)+vec2(2.,1.);
           color=vec4(heightAt(p),0.,0.,1.);
           return;
         }
@@ -62,10 +74,10 @@ export function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch
         vec2 ray=sun.xy*span/size;
         float cover=smoothstep(.46,.82,texture(relief,uv+ray*.082).r)*.16;
         vec4 under=vec4(.058,.094,.17,1.)*cover;
-        float d=z-.476-.036*layer;
+        float d=z-.487-.027*layer;
         // One broken front shared across altitudes. The thickest towers
         // gather at the sides and thin out over the approaching river.
-        d+=.196*(abs(uv.x-.52)-.29)+.035*(uv.y-.48);
+        d+=.235*(abs(uv.x-.52)-.29)+.054*(uv.y-.48);
         if(d<-.072){ color=under; return; }
         // Sample the path to the sun once. Each point on the camera ray
         // sees a different amount of that column above it.
@@ -75,20 +87,29 @@ export function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch
         column.z=texture(relief,uv+ray*.037).r-z-.037*sun.z;
         column.w=texture(relief,uv+ray*.094).r-z-.094*sun.z;
         float veil=texture(relief,uv+ray*.186).r-z-.186*sun.z;
-        float glow=exp(-2.*length(uv-vec2(.44+sun.x,1.04)));
+        // Compare the lit shoulder and the lee side at two scales.
+        float facing=texture(relief,uv-ray*.012).r-texture(relief,uv+ray*.012).r;
+        facing+=.45*(texture(relief,uv-ray*.033).r-texture(relief,uv+ray*.033).r);
+        float bounce=smoothstep(-.075,.096,facing);
+        float glow=exp(-2.5*length(uv-vec2(.5+sun.x,.96)));
         float rim=exp(-max(d,0.)*21.);
-        vec3 q=vec3(gl_FragCoord.xy/span*102.,z*6.+layer*14.);
+        vec3 q=vec3(gl_FragCoord.xy/span*62.,z*5.+layer*14.);
+        vec2 slant=(uv-vec2(.5,.17))*vec2(size.x,size.y)/span;
         vec4 fog=vec4(0.);
         for(int i=0;i<8;i++) {
-          float t=float(i)*.025-.073;
-          vec3 p=q-vec3(.42,.19,3.)*t;
+          float t=float(i)*.027-.063;
+          // Project the ray through the cloud instead of sampling
+          // a fixed vertical column of detail at every altitude.
+          vec3 p=q+vec3(slant*12.,-11.)*t;
           float f=noise3(p)+.48*noise3(p*2.31)+.24*noise3(p*5.11);
-          float density=smoothstep(-.038,.039,t+.067*f)*smoothstep(-.023,.027,d-t);
+          float density=smoothstep(-.038,.039,t+.046*f)*smoothstep(-.023,.027,d-t+.025*f);
           float extinction=1.-exp(-density*.73);
-          vec4 depth=smoothstep(vec4(-.032),vec4(.073),column+t);
+          vec4 depth=smoothstep(vec4(-.021),vec4(.079),column+t-.022*f);
           float optical=dot(depth,vec4(.32,.64,1.34,1.68))+smoothstep(-.1,.1,veil+t);
-          float light=.72*exp(-optical)+.34*exp(-.32*optical);
-          vec3 rgb=shade+beam*(light*.83+.046)+(.37*rim+glow)*light*vec3(.61,.30,.081);
+          float light=.68*exp(-optical)+.365*exp(-.36*optical);
+          float skylight=smoothstep(.29,.74,z-t);
+          vec3 rgb=shade+vec3(.125,.15,.178)*skylight+beam*(light*(.49+.43*bounce)+.026)
+                   +(.32*rim+glow)*light*vec3(.66,.34,.10);
           fog+=(1.-fog.a)*extinction*vec4(rgb,1.);
         }
         color=vec4(min(fog.rgb,vec3(fog.a)),fog.a)+under*(1.-fog.a);
@@ -101,6 +122,7 @@ export function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch
     gl.deleteShader(shader);
   }
   gl.linkProgram(program);
+  gl.flush();
   const random = seededRandom(key ^ 0x18ca9d);
   // Adjacent slices of the same noise volume in R and G. The shader
   // interpolates vertically after the hardware filters in the other axes.
@@ -124,13 +146,15 @@ export function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.bindFramebuffer(gl.FRAMEBUFFER, target);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, relief, 0);
+  // LINK_STATUS can force a synchronous compiler wait in the GPU process.
+  await linked(gl, program, parallel);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS) ||
       gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return;
   gl.useProgram(program);
   const uniform = (name: string) => gl.getUniformLocation(program, name);
   gl.uniform2f(uniform("size"), w, h);
   gl.uniform3f(uniform("sun"), bearing, 1, pitch);
-  gl.uniform3fv(uniform("shade"), basin ? [.162,.133,.205] : [.071,.162,.281]);
+  gl.uniform3fv(uniform("shade"), basin ? [.192,.168,.211] : [.125,.208,.291]);
   gl.uniform3fv(uniform("beam"), basin ? [1.057,.836,.665] : [1.03,.91,.739]);
   gl.uniform1i(uniform("relief"), 1);
   // A single-channel target stores height. Reuse it for all three banks.
@@ -153,4 +177,12 @@ export function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch
   gl.deleteTexture(field);
   gl.deleteProgram(program);
   return banks;
+}
+
+export async function linked(gl: WebGL2RenderingContext, program: WebGLProgram,
+    extension: KHR_parallel_shader_compile | null) {
+  if (!extension) return;
+  while (!gl.isContextLost() && !gl.getProgramParameter(program, extension.COMPLETION_STATUS_KHR)) {
+    await new Promise(resolve => setTimeout(resolve, 4));
+  }
 }

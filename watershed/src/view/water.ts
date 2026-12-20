@@ -1,3 +1,4 @@
+import { lightPalette, optics } from "./materials.ts";
 // The water surface, displaced in the vertex shader from the ground texture and the depth.
 // The surface slope tilts the reflection. Signed pipe flow carries its detail.
 
@@ -6,6 +7,7 @@ import * as THREE from "three/webgpu";
 import { clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, mix, normalize, positionLocal, positionWorld, pow, reflect, select, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
 import { treeCover } from "./reflection.ts";
 import { gridGeometry } from "./land.ts";
+import { cloudOffset, windRipples } from "./wind.ts";
 import { clock, daylight, field, lowSun, skyColor, storm, sunshine } from "./atmosphere.ts";
 
 type IntNode = THREE.Node<"int">;
@@ -18,6 +20,8 @@ export function currentTexture(n: number) {
   map.needsUpdate = true;
   return { data, map };
 }
+
+const palette = lightPalette(basin);
 
 export function createWater(n: number, cell: number, terrainTex: THREE.DataTexture, depthAt: DepthAt,
   current: THREE.DataTexture) {
@@ -102,7 +106,8 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const reachUV = positionWorld.xz.mul(0.0037);
     const bend = texture(field, reachUV).level(float(0)).r.sub(0.5);
     const phase = clock.mul(0.53).add(positionWorld.x.mul(0.013)).add(bend.mul(0.58)).fract();
-    const drift = vec2(clock.mul(0.0058), clock.mul(-0.0026));
+    // Wind roughens the surface. The worker current still carries the water.
+    const drift = cloudOffset(clock).mul(1.76);
     // Let the current carry short filaments past a stationary break.
     // Filter the fine layer as it recedes to keep the far falls steady.
     const distance = cameraPosition.sub(positionWorld).length();
@@ -110,7 +115,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     function ripples(t: THREE.Node<"float">) {
       const q = positionWorld.xz.sub(flow.mul(t.sub(0.5).mul(5.15)));
       const broad = texture(field, q.mul(vec2(0.022, 0.029)).add(bend.mul(0.47)).add(drift)).level(lod.mul(0.55));
-      const chop = texture(field, vec2(q.x.add(q.y.mul(0.56)), q.y.sub(q.x.mul(0.56))).mul(0.069).add(broad.r.mul(0.13)).sub(drift)).level(lod.add(0.33));
+      const chop = texture(field, vec2(q.x.add(q.y.mul(0.56)), q.y.sub(q.x.mul(0.56))).mul(0.069).add(broad.r.mul(0.13)).add(drift)).level(lod.add(0.33));
       const eddy = q.add(chop.gb.sub(0.5).mul(0.23)).add(broad.gb.mul(0.56));
       const froth = texture(field, eddy.mul(0.074).add(bend.mul(0.33)).add(drift.mul(0.62))).level(lod.add(0.28));
       const filament = froth.a.sub(0.5).mul(0.65).add(dot(flow, froth.gb.sub(0.5)).mul(0.44))
@@ -125,6 +130,12 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const crest = dot(wave.gb, flow);
     const slope = wave.gb.mul(0.71).add(flow.mul(crest.mul(0.92)));
     const tilt = fall.mul(0.56).add(slope.mul(chop)).add(flow.mul(wave.a.mul(rapid).mul(0.52))).toVar();
+    // Break the wind lines with the existing current texture. Only tilt
+    // reflections, leaving the shoreline, foam and signed flow intact.
+    const wind = windRipples(positionLocal.xz, clock, storm, wave.r.mul(12).add(bend.mul(24)));
+    const open = smoothstep(0.08, 0.54, vDepth).mul(rapid.oneMinus());
+    const resolved = smoothstep(0.0016, 0.006, view.y.div(distance));
+    tilt.addAssign(wind.mul(open).mul(resolved));
     // Individual impacts in sheltered pools. The ring travels outwards
     // from a jittered fixed point and vanishes before the next drop.
     const splash = float(0).toVar();
@@ -147,21 +158,21 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const cosine = dot(normal, view).clamp(0, 1);
     const fresnel = pow(cosine.oneMinus(), 5).mul(0.98).add(0.02);
     const visible = smoothstep(-0.06, 0.12, reflection.y.sub(bank.mul(reflection.xz.length())));
-    const cliff = basin ? vec3(0.26, 0.084, 0.037) : vec3(0.022, 0.056, 0.047);
+    const cliff = vec3(...palette.cliff);
     const cliffLight = cliff.mul(daylight.add(0.45)).mul(storm.mul(-0.66).add(1));
     const cover = treeCover(reflection, distance, wave.a)
       .mul(wave.r.mul(0.38).add(0.86).clamp()).mul(rapid.mul(-0.66).add(1));
-    const foliage = basin ? vec3(0.026, 0.037, 0.014) : vec3(0.006, 0.026, 0.019);
+    const foliage = vec3(...palette.foliage);
     const reflected = mix(mix(cliffLight, skyColor(reflection), visible),
       foliage.mul(daylight.add(0.4)), cover);
 
     // Transmission through the water column. The real gravel below the
     // transparent mesh supplies the bed colour where the path is short.
     // Refract the view direction into the water column (1 / 1.33²).
-    const path = vDepth.div(cosine.mul(cosine).mul(0.563).add(0.437).sqrt());
-    const deep = smoothstep(0.14, 1.58, path.add(wave.r.mul(0.55)));
-    const shoal = basin ? vec3(0.184, 0.235, 0.123) : vec3(0.046, 0.327, 0.252);
-    const pool = basin ? vec3(0.008, 0.067, 0.064) : vec3(0.003, 0.054, 0.079);
+    const path = vDepth.div(cosine.mul(cosine).mul(optics.indexSquared).add(1 - optics.indexSquared).sqrt());
+    const deep = smoothstep(optics.shallow, optics.deep, path.add(wave.r.mul(0.55)));
+    const shoal = vec3(...palette.shoal);
+    const pool = vec3(...palette.pool);
     // Light concentrates on the bed below converging ripples. Break it
     // up in the shallows and lose it in deep, aerated or shaded water.
     const focus = wave.a.mul(0.81).add(crest).add(wave.r);
@@ -170,7 +181,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const caustic = threads.mul(shallow).mul(sunlit).mul(energy).mul(0.62);
     const body = mix(shoal, pool, deep)
       .mul(daylight.mul(0.79).add(0.66).add(caustic)).mul(storm.mul(-0.12).add(1));
-    const scatter = path.mul(basin ? -1.52 : -1.26).exp().oneMinus();
+    const scatter = path.mul(-palette.extinction).exp().oneMinus();
     const glint = dot(reflection, lowSun).clamp();
     const sunlight = sunlit.mul(visible).mul(cover.oneMinus());
     // Long, unresolved facets carry a softer glint below the disc.

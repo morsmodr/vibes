@@ -1,14 +1,19 @@
-import { vapor } from "./vapor.ts";
+import { valleyFocus } from "../terrain.ts";
+import { vapor, linked } from "./vapor.ts";
 import { clouds } from "./cloudbank.ts";
-import type { Frame, Surface, Valley } from "./approach.ts";
-import { approach } from "./preview.ts";
+import type { eyeAt, Frame, Surface, Valley } from "./approach.ts";
+import { approach, prepareApproach, survey } from "./preview.ts";
 
 type Opening = { canvas: OffscreenCanvas; frame: Frame; valley: Valley };
 
-self.onmessage = ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) => {
+self.onmessage = async ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) => {
+  // Surface and resize messages may arrive during either async link.
+  // Keep their order, even when both grids arrive before the first draw.
+  const pending: MessageEvent[] = [];
+  self.onmessage = e => { pending.push(e); };
   let banks: ImageBitmap[] | undefined;
   try {
-    banks = vapor(canvas, frame, valley);
+    banks = await vapor(canvas, frame, valley);
   } catch {
     // Some browsers cannot transfer bitmaps from a connected canvas.
   }
@@ -17,28 +22,63 @@ self.onmessage = ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) =>
     const field = clouds(valley);
     self.postMessage(field, [field.data.buffer]);
   }
-  let wet = false;
+  // Split the cloud draws and survey link into separate batches.
+  canvas.getContext("webgl2")?.flush();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const prepared = prepareApproach(canvas);
+  if (!prepared) { self.onmessage = null; return; }
+  await linked(prepared.gl, prepared.program, prepared.gl.getExtension("KHR_parallel_shader_compile"));
+  let wet: (Surface & { depth: Float32Array }) | undefined;
+  let focus: { x: number; y: number } | undefined;
+  let maps: { cloud: Uint8Array; rock: Uint8Array } | undefined;
+  let previous = 0;
+  let following = false;
+  function travel(now: number) {
+    if (following) return;
+    if (now - previous >= 14) {
+      previous = now;
+      flight?.draw();
+    }
+    requestAnimationFrame(travel);
+  }
   let flight: ReturnType<typeof approach>;
-  self.onmessage = ({ data }: MessageEvent<(Surface & { frame: Frame }) | Frame>) => {
+  const receive = ({ data }: MessageEvent<(Surface & { frame: Frame }) | Frame | { eye: ReturnType<typeof eyeAt> } | { maps: NonNullable<typeof maps> }>) => {
+    if ("maps" in data) {
+      maps = data.maps;
+      flight?.detail(maps);
+      return;
+    }
+    if ("eye" in data) {
+      following = true;
+      if (wet) flight?.draw(data.eye);
+      return;
+    }
     if (!("heights" in data)) {
       if (!flight) return;
-      flight.resize(data);
-      if (wet) return;
-    } else {
-      if (!flight) flight = approach(canvas, data.frame, valley, data);
-      else if (data.depth) flight.wet(data);
-      if (!flight) return;
-      wet = !!data.depth;
-    }
-    if (!wet) {
-      try {
-        const dry = canvas.transferToImageBitmap();
-        self.postMessage(dry, [dry]);
-      } catch {
-        // If transfer is unavailable the final water draw will reveal it.
+      if (wet && focus) {
+        const resized = { ...wet, frame: data };
+        flight.resize(data, survey(resized, wet.depth, focus));
       }
       return;
     }
+    if (!flight) {
+      flight = approach(canvas, data.frame, valley, data, prepared);
+      if (maps) flight?.detail(maps);
+    }
+    if (!flight) return;
+    if (!data.depth) {
+      self.postMessage({ prepared: true });
+      focus = valleyFocus(data.heights, Math.sqrt(data.heights.length));
+      self.postMessage({ focus });
+      return;
+    }
+    focus ??= valleyFocus(data.heights, Math.sqrt(data.heights.length));
+    flight.wet(data, survey(data, data.depth, focus));
+    wet = { ...data, depth: data.depth };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(travel);
     self.postMessage(true);
   };
+  self.onmessage = receive;
+  for (const event of pending) receive(event);
+  pending.length = 0;
 };

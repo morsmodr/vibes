@@ -91,34 +91,9 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
     radial-gradient(ellipse at ${50 + bearing * 100}% 6%,#fff6d8b5,transparent 53%),
     radial-gradient(ellipse at ${22 + wash()*56}% ${45 + wash()*43}%,${lit},transparent 65%),
     linear-gradient(${116 + wash()*57}deg,${basin ? "#996651" : "#607c76"},${shade} 72%,#27343b)`;
-  const relief = document.createElement("div");
-  relief.style.cssText = "position:absolute;inset:0;opacity:0";
   const ground = document.createElement("canvas");
   ground.style.cssText = "position:absolute;inset:0;width:100%;height:100%;opacity:0";
-  relief.append(ground);
-  function showGround(bitmap: ImageBitmap) {
-    const dry = document.createElement("canvas");
-    dry.width = bitmap.width;
-    dry.height = bitmap.height;
-    dry.style.cssText = "position:absolute;inset:0;width:100%;height:100%";
-    const context = dry.getContext("bitmaprenderer");
-    if (context) context.transferFromImageBitmap(bitmap);
-    else {
-      dry.getContext("2d")!.drawImage(bitmap, 0, 0);
-      bitmap.close();
-    }
-    relief.prepend(dry);
-    return dry;
-  }
-  function summits(bitmap: ImageBitmap) {
-    // Only the uplands are complete before the river arrives. Keep the
-    // warmer, water-aware centre of the preview visible through its valleys.
-    const layer = showGround(bitmap);
-    layer.style.maskImage = "linear-gradient(black 12%, transparent 49%)";
-    relief.append(layer);
-    layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 400, easing: "ease-in-out" });
-    return layer;
-  }
+
   const mist = document.createElement("div");
   mist.style.cssText = "position:absolute;inset:0;background:linear-gradient(155deg,#ffdf9736,transparent 42%,#172e4e51)";
   const title = document.createElement("div");
@@ -139,7 +114,7 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
       if (flight) flight.startTime = start;
     }
   }
-  backdrop.append(relief);
+  backdrop.append(ground);
 
   if (animate) title.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 205, easing: "ease-in-out" });
   performance.mark("watershed-sky");
@@ -180,13 +155,18 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
         const scale = 1.035 / (1 - .76 * t);
         const enter = Math.min(1, t / .41);
         const pass = Math.min(1, (1 - t) / (i ? .4 : .31));
+        // Thin the low deck after crossing it. At full opacity it hid
+        // the approaching river until the renderer happened to be ready.
+        const density = i ? 1 : 1 - .62 * alpha(Math.min(1, Math.max(0, (t - .36) / .35)));
         return {
-          offset, opacity: alpha(enter) * alpha(pass),
+          offset, opacity: alpha(enter) * alpha(pass) * density,
           transform: `translateX(${wind * (scale - 1) * 2}%) scale(${scale})`,
         };
       }), { duration, fill: "both", delay: i ? -duration * (.045 + i / 3) : 0 });
       flight.startTime = start;
     }
+    // Let the detailed banks replace the first-paint grain as they form.
+    dawn?.animate([{ opacity: 1 }, { opacity: .22 }], { duration: 590, fill: "forwards" });
     mist.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 315 });
     performance.mark("watershed-clouds");
   }
@@ -196,17 +176,20 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
     fading = true;
     title.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, fill: "forwards" });
   }
-  function reveal() {
+  function reveal(elapsed: number, glide: number) {
     clearTitle();
-    // Clear the skyline first. Keep the last low wisp over the river.
-    backdrop.style.maskImage = "linear-gradient(transparent, transparent 29%, black 69%, black)";
-    backdrop.style.maskSize = "100% 350%";
-    backdrop.animate([{ maskPosition: "0 100%" }, { maskPosition: "0 0%" }],
-      { duration: 370, fill: "both", easing: "ease-out" });
-    backdrop.animate([{ opacity: 1 }, { opacity: 0 }],
-      { duration: 265, easing: "cubic-bezier(.28,.18,.6,.84)", fill: "forwards" });
-    mist.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 630, easing: "cubic-bezier(.32,.02,.57,1)", fill: "forwards" });
+    // A single compositor blend. The old animated mask invalidated
+    // the full frame and erased the skyline before the river caught up.
+    const duration = Math.min(glide * .88, 620 + 160 * alpha(Math.min(1, elapsed / 6000)));
+    // Keep the wisps moving on the compositor. Only reveal features
+    // as the camera advances, so a late live frame cannot skip the blend.
+    backdrop.style.willChange = "opacity";
+    mist.animate([{ opacity: 0 }], { duration: Math.min(glide, 890), easing: "ease-in-out", fill: "forwards" });
+    return (arc: number) => {
+      backdrop.style.opacity = String(1 - alpha(Math.min(1, arc / duration)));
+      return arc >= duration;
+    };
   }
-  return { start, sky, ground, relief, showGround, summits, layers, clearTitle, reveal,
+  return { start, sky, ground, layers, clearTitle, reveal,
     obscured: () => parseFloat(getComputedStyle(backdrop).opacity) > .2 };
 }

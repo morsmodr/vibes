@@ -1,3 +1,5 @@
+import { soilPalette } from "./materials.ts";
+import { riverCell, surveyed } from "./framing.ts";
 import { contacts } from "./contact.ts";
 import { relief } from "./relief.ts";
 import { bearing, pitch } from "./light.ts";
@@ -55,24 +57,8 @@ function gridTexture(n: number, data: Float32Array) {
   return t;
 }
 
-const meadow = new THREE.Color(basin ? "#b0a18a" : "#9ab16f");
-const reeds = new THREE.Color(basin ? "#a88b76" : "#63975f");
-const forest = new THREE.Color(basin ? "#85514a" : "#245846");
-const stone = new THREE.Color(basin ? "#865352" : "#677777");
-const scree = new THREE.Color(basin ? "#bb7c63" : "#918d82");
-const snow = new THREE.Color(basin ? "#d9a471" : "#e1e7e1");
+const soil = soilPalette(basin);
 const { smoothstep } = THREE.MathUtils;
-
-/** A continuous mix from valley grasses to steep, exposed rock. */
-function soil(c: THREE.Color, height: number, slope: number, hollow: number) {
-  c.copy(meadow).lerp(reeds, smoothstep(height, 2, 13));
-  c.lerp(forest, smoothstep(height + slope * 4, 9, 23));
-  c.lerp(stone, smoothstep(slope, 0.59, 1.4));
-  c.lerp(scree, smoothstep(height, 25, 47) * 0.7);
-  c.lerp(snow, smoothstep(height - slope * (basin ? 2.6 : 5.2), 29, 48));
-  // Sheltered gullies hold more moisture. High shoulders dry first.
-  return c.multiplyScalar(1 - 0.26 * THREE.MathUtils.clamp(hollow, -0.6, 1));
-}
 
 // The worker streams a single grid for the lifetime of the stage. Keep its
 // CPU view for camera placement and drying soil, without GPU readback.
@@ -137,13 +123,13 @@ function ridgeLight(n: number, cell: number, heights: Float32Array, geometry: TH
 
 /** Adds the ground to the scene. heights is shared, not copied: edit it, then call patch. */
 export function createLand(scene: THREE.Scene, n: number, cell: number, heights: Float32Array) {
-  const focus = valleyFocus(heights, n);
+  const initial = study ? valleyFocus(heights, n) : undefined;
   const half = (n - 1) / 2;
   const index = (p: number) => THREE.MathUtils.clamp(Math.round(p / cell + half), 0, n - 1);
   // Snap the catchment focus to flowing water on the first depth upload.
   const aim = (x: number, y: number) => scene.userData.frameValley?.((x - half) * cell, (y - half) * cell,
     (wx: number, wz: number) => heights[index(wz) * n + index(wx)]);
-  aim(focus.x, focus.y);
+  if (initial) aim(initial.x, initial.y);
   let slopeMesh: { patch(rect: Rect): void } | undefined;
   let stones: ReturnType<typeof talus> | undefined;
   let floodplain: ReturnType<typeof nearestWater> | undefined;
@@ -165,6 +151,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     if (!waterDepth) scene.userData.primeGround?.(() => !waterDepth);
   }
   function refreshGround() {
+    surveyed.delete(heights);
     changed = true;
     if (!prepared) return;
     update(all);
@@ -209,14 +196,10 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       }
       footprints.update(stand.mesh, stand.brush, debris);
     };
-    let best = Infinity, target = -1;
-    for (let i = 0; i < waterDepth.length; i++) {
-      const x = i % n, y = Math.floor(i / n);
-      if (waterDepth[i] < 0.35 || y < n * 0.48 || y > n * 0.74) continue;
-      const cost = (x - half) ** 2 + 8 * (y - 0.61 * n) ** 2 + 0.42 * (x - focus.x) ** 2;
-      if (cost < best) { best = cost; target = i; }
-    }
+    const focus = initial ?? surveyed.get(heights) ?? valleyFocus(heights, n);
+    const target = riverCell(n, focus.x, waterDepth);
     if (target >= 0) aim(target % n, Math.floor(target / n));
+    else aim(focus.x, focus.y);
     delete scene.userData.firstWater;
   }
   function run(work: Generator) {

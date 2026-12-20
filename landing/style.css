@@ -131,14 +131,39 @@ nav { view-transition-name: apps; }
 @keyframes off-downward { to { translate: 0 100%; } }
 @keyframes on-downward { from { translate: 0 -100%; } }
 
-/* Moved by the scroll itself: an app's text fades as the app leaves, before it can pass under the
-   frame, and its name opens out as the app arrives. */
+/* Moved by the scroll itself, so it follows a finger or a wheel exactly, in either direction.
+   Moving to the next app, it rises over this one behind a rough edge, while this one sinks back at a
+   quarter of the page's speed. An app's text fades as the app leaves, before it can pass under the frame,
+   and its name opens out as the app arrives. Everything here only moves or fades layers, which the
+   browser does off the main thread. */
 @media (prefers-reduced-motion: no-preference) {
   @supports ((animation-timeline: view()) and (animation-range: entry)) {
-    main > section { view-timeline: --app block; }
-    .about { animation: fade-away linear both; animation-timeline: --app; animation-range: exit 0% exit 35%; }
+    main > section {
+      --edge: clamp(6rem, 24vh, 16rem); /* how tall the rough edge is */
+      view-timeline: --app block;
+      overflow: visible; isolation: isolate;
+    }
+    main > section::before { /* the front, riding on this app's top edge while it arrives */
+      content: ""; position: absolute; z-index: 1; pointer-events: none;
+      inset: calc(-1 * var(--edge)) 0 auto; block-size: calc(var(--edge) + 14dvh);
+      background:
+        url("front.svg") 0 0 / calc(var(--edge) * 4) var(--edge) repeat-x,
+        linear-gradient(rgb(var(--shade)) calc(var(--edge) / 4), rgb(var(--shade) / 0)) 0 calc(var(--edge) * 0.75) / 100% calc(14dvh + var(--edge) / 4) no-repeat;
+      transform-origin: 50% var(--edge); /* the join */
+      animation: front linear both; animation-timeline: --app; animation-range: entry 0% entry 100%;
+    }
+    /* What an app holds sinks as it leaves, rather than the app itself: the browser snaps to where an app is drawn. */
+    main > section::after, section > :is(picture, video, canvas) { animation: sink linear both; animation-timeline: --app; animation-range: exit 0% exit 100%; }
+    .about { animation: fade-away linear both, sink linear both; animation-timeline: --app, --app; animation-range: exit 0% exit 35%, exit 0% exit 100%; }
     .about h2 { animation: open-out linear both; animation-timeline: --app; animation-range: entry 55% entry 100%; }
   }
+}
+@keyframes sink { to { transform: translateY(75dvh); } }
+@keyframes front {
+  /* It grows out of the join as the app starts to arrive, and flattens back onto it at the end, quickly
+     enough that the strip of the leaving app above the join stays covered until the join leaves the window. */
+  from, to { transform: scaleY(0); }
+  20%, 96% { transform: none; }
 }
 @keyframes fade-away { to { opacity: 0; } }
 @keyframes open-out { from { font-stretch: 75%; } }

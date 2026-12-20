@@ -1,7 +1,9 @@
+import { compileShadows, compileOutput } from "./warmup.ts";
 import { bearing, pitch, warmth } from "./light.ts";
+import { fallingRain } from "./rain.ts";
 import { landing } from "./landing.ts";
-import { eyeAt, overscan } from "./approach.ts";
-import { descent, firstPaint, showSummits } from "./flyover.ts";
+import { course } from "./approach.ts";
+import { descent, firstPaint, matchEye } from "./flyover.ts";
 import { basin, study } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
 
@@ -23,8 +25,16 @@ export const sunDir = uniform(SUN_DIR);
 
 export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   firstPaint();
+  // The last texture load resumes module evaluation. Let the browser
+  // present a frame before Three creates either graphics context.
+  const tasks = (globalThis as { scheduler?: { yield?(): Promise<void> } }).scheduler;
+  const yieldTask = () => tasks?.yield?.() ?? new Promise<void>(resolve => setTimeout(resolve, 0));
+  if (!study) await yieldTask();
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL: !gpu });
+  if (!study && !gpu) await yieldTask();
   await renderer.init();
+  const fallback = !("isWebGPUBackend" in renderer.backend);
+  if (!study && fallback) await yieldTask();
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -69,27 +79,33 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       height = innerHeight;
       end = fit();
     };
-    const remaining = (tilt: number) => {
+    const remaining = (tilt: number, distance: number) => {
       const dx = end.eye.x - end.target.x, dz = end.eye.z - end.target.z;
       const pitch = Math.atan2(end.eye.y - end.target.y, Math.hypot(dx, dz));
-      return Math.hypot(tilt - pitch, .55 * (Math.atan2(dx, dz) - .064));
+      // Allow time to close the distance even on steep landings.
+      const zoom = Math.abs(Math.log(distance / end.eye.distanceTo(end.target)));
+      // Ease the last push over the foreground even when the skyline
+      // has already reached its final angle. Input stays independent.
+      return Math.hypot(tilt - pitch, .49 * zoom, .39);
     };
     const takeOrbit = () => {
       // Move only the pivot along the current sightline. The regular
       // ground-following orbit can resume without lifting the eye.
       const delta = camera.position.y - controls.target.y;
       if (delta > 0) controls.target.lerp(camera.position, (29 - controls.target.y) / delta);
+      sun.intensity = weatherLight;
+      sun.shadow.intensity = 1;
       fly = refit = undefined;
       controls.update();
     };
-    fly = descent(remaining, takeOrbit, (t, eye) => {
-      controls.target.set(end.target.x * t, 12 + 17 * t, end.target.z * t);
+    fly = descent(() => course(end.eye, end.target), remaining, takeOrbit, (t, eye) => {
+      controls.target.set(THREE.MathUtils.lerp(eye.cx, end.target.x, t), THREE.MathUtils.lerp(eye.cy, end.target.y, t),
+        THREE.MathUtils.lerp(eye.cz, end.target.z, t));
       const dx = end.eye.x - end.target.x, dz = end.eye.z - end.target.z;
-      const yaw = Math.atan2(dx, dz);
-      const angle = THREE.MathUtils.lerp(Math.atan2(eye.x, eye.z), yaw, t);
+      const angle = Math.atan2(dx, dz);
       // Pull out of a dive along an arc. Interpolating horizontal and
       // vertical distances independently backed away on the last part.
-      const above = eye.y - 12;
+      const above = eye.y - eye.cy;
       const far = Math.hypot(eye.x, eye.z), near = Math.hypot(dx, dz);
       const tilt = THREE.MathUtils.lerp(Math.atan2(above, far), Math.atan2(end.eye.y - 29, near), t);
       // Equal changes in log distance give equal apparent magnification.
@@ -100,6 +116,12 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         controls.target.y + Math.sin(tilt) * distance, controls.target.z + Math.cos(angle) * radius);
       camera.lookAt(controls.target);
       camera.updateMatrixWorld();
+      const { x: cx, y: cy, z: cz } = controls.target;
+      // Keep full geometry from first input. As the survey dissolves,
+      // resolve the sunlit faces first and the shadows on the ground last.
+      sun.shadow.intensity = .69 + .31 * THREE.MathUtils.smoothstep(t, .06, .83);
+      sun.intensity = weatherLight * (.78 + .22 * THREE.MathUtils.smoothstep(t, .02, .65));
+      matchEye({ x: camera.position.x - cx, y: camera.position.y, z: camera.position.z - cz, cx, cy, cz });
       if (t === 1) fly = undefined;
     });
     controls.update();
@@ -115,6 +137,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   sun.position.copy(SUN_DIR).multiplyScalar(SIZE);
   sun.castShadow = true;
   const sunIntensity = sun.intensity;
+  let weatherLight = sunIntensity;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -SIZE * 0.6, right: SIZE * 0.6, top: SIZE * 0.6, bottom: -SIZE * 0.6, far: SIZE * 3 });
   sun.shadow.bias = -0.0005;
@@ -153,26 +176,16 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   let startup: "idle" | "warming" | "ready" = study ? "ready" : "idle";
   // Compile the real terrain, range and sky materials during warm-up.
   // A delayed bundle can miss this window, in which case compile once below.
+  // Start the output transform before the worker even delivers the grid.
+  const output = !study ? compileOutput(renderer).catch(() => undefined) : undefined;
   let groundPass: Promise<void> | undefined;
-  scene.userData.primeGround = (dry: () => boolean) => {
+  scene.userData.primeGround = () => {
     if (startup !== "idle") return;
     performance.mark("watershed-ground-compiling");
-    groundPass = renderer.compileAsync(scene, camera)
-      .then(() => {
-        performance.mark("watershed-ground-shaders");
-        if (!dry() || startup !== "idle" || !("isWebGPUBackend" in renderer.backend) || still.matches || !globalThis.createImageBitmap) return;
-        // Render the real ranges through the same lens as the dry grid.
-        // Nothing here changes the fitted orbit or waits for the readback.
-        const survey = camera.clone();
-        const eye = eyeAt(0);
-        survey.position.set(eye.x, eye.y, eye.z);
-        survey.lookAt(0, 12, 0);
-        survey.projectionMatrix.elements[0] /= overscan;
-        survey.projectionMatrix.elements[5] /= overscan;
-        survey.projectionMatrixInverse.copy(survey.projectionMatrix).invert();
-        renderer.render(scene, survey);
-        void createImageBitmap(canvas).then(showSummits).catch(() => {});
-      })
+    // Compile the real ground in parallel. An early bitmap taken from
+    // the default camera disagrees with the fitted river bearing.
+    groundPass = Promise.resolve(output).then(() => renderer.compileAsync(scene, camera))
+      .then(() => { performance.mark("watershed-ground-shaders"); })
       .catch(() => { /* The full scene pass below also covers the ground. */ });
   };
   async function prepare() {
@@ -182,14 +195,32 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     canvas.style.visibility = "hidden";
     try {
       if (groundPass) await groundPass;
+      else if (output) await output;
       performance.mark("watershed-compiling");
       await renderer.compileAsync(scene, camera);
+      performance.mark("watershed-shadows");
+      await compileShadows(renderer, scene, sun);
       performance.mark("watershed-compiled");
-      await new Promise<void>(resolve => setTimeout(resolve, 0));
-      performance.mark("watershed-submitting");
-      renderer.render(scene, camera);
-      performance.mark("watershed-submitted");
+      await yieldTask();
       const context = renderer.getContext() as GPUCanvasContext | WebGL2RenderingContext;
+      performance.mark("watershed-submitting");
+      if ("fenceSync" in context) {
+        // A linked program can still be specialized on its first draw.
+        // Submit each material as it becomes available during warmup.
+        const previous = renderer.getRenderObjectFunction();
+        const seen = new Set<THREE.Material>();
+        renderer.setRenderObjectFunction((...args) => {
+          renderer.renderObject(...args);
+          const material = args[4];
+          if (!seen.has(material)) {
+            context.flush();
+            seen.add(material);
+          }
+        });
+        try { renderer.render(scene, camera); }
+        finally { renderer.setRenderObjectFunction(previous); }
+      } else renderer.render(scene, camera);
+      performance.mark("watershed-submitted");
       if ("getConfiguration" in context) {
         await context.getConfiguration()?.device.queue.onSubmittedWorkDone();
       } else if ("fenceSync" in context) {
@@ -205,11 +236,13 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     } catch (error) {
       console.warn("Falling back to first-frame compilation", error);
     } finally {
+      if (output) void output.then(dispose => dispose?.());
       performance.mark("watershed-live");
       canvas.style.visibility = "";
       startup = "ready";
     }
   }
+  let showers: ReturnType<typeof fallingRain> | undefined;
   let lingeringCloud = 0;
   return {
     renderer,
@@ -223,12 +256,17 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       const cover = Math.sqrt(THREE.MathUtils.clamp(rain, 0, 1));
       if (!still.matches && dt < 1) clock.value += dt;
       storm.value += (cover - storm.value) * (1 - Math.exp(-dt * 1.8));
+      if (!showers && !still.matches && (study || document.documentElement.dataset.landed === "true")) {
+        showers = fallingRain(scene, camera, renderer);
+      }
+      showers?.(dt, still.matches);
       // The thin cover clears first. The difference between the two time
       // scales gives a brief burst of direct light only as the storm ends.
       lingeringCloud = Math.max(cover, THREE.MathUtils.lerp(lingeringCloud, cover, 1 - Math.exp(-dt * 0.55)));
       clearing.value = Math.max(0, lingeringCloud - storm.value) * 2;
       sky.copy(CLEAR_SKY).lerp(STORM_SKY, storm.value);
-      sun.intensity = sunIntensity * (1 - 0.63 * storm.value + 0.23 * clearing.value);
+      weatherLight = sunIntensity * (1 - 0.63 * storm.value + 0.23 * clearing.value);
+      sun.intensity = weatherLight;
     },
     render() {
       scene.userData.firstWater?.();

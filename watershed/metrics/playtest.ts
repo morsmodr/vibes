@@ -79,6 +79,9 @@ async function playYear(page: Page, seed: number | null, viewport: Viewport, dir
   const first = await until(() => state(page), (s) => !!s?.game, 30000);
   if (!first?.game) { fail("the game never landed (no window.watershed.game after 30 s)"); return { problems, log }; }
   log.push(`Landed after ${((Date.now() - t0) / 1000).toFixed(1)} s on valley ${first.seed}.`);
+  // Controls come alive while the camera may still be gliding in; frame the arrival shot after it lands.
+  const glided = await page.waitForFunction(() => document.documentElement.dataset.landed === "true", null, { timeout: 15000 }).then(() => true, () => false);
+  if (!glided) fail("the camera never finished landing (no data-landed after 15 s)");
   await shot("arrival");
 
   for (let season = 0; season < 3; season++) {
@@ -105,7 +108,10 @@ async function playYear(page: Page, seed: number | null, viewport: Viewport, dir
         const count = s.game!.farms.length;
         if (viewport.touch) await page.touchscreen.tap(px, py);
         else { await page.mouse.move(px, py); await page.mouse.down(); await page.mouse.up(); }
-        s = await until(() => state(page).then((v) => v!), (v) => v.game!.farms.length > count, 600);
+        // A tap pins a priced preview; the field is planted only when its Plant button is pressed.
+        const offered = await page.waitForSelector(".plant-confirm:not([hidden]):not([disabled])", { state: "visible", timeout: 1500 }).catch(() => null);
+        if (offered) await offered.click();
+        s = await until(() => state(page).then((v) => v!), (v) => v.game!.farms.length > count, 1500);
         if (s.game!.farms.length > count) {
           const f = s.game!.farms[s.game!.farms.length - 1];
           log.push(`- Planted the ${f.name} field at cell ${f.x}, ${f.y} (screen ${px}, ${py}). Earth used ${s.game!.earth.used.toFixed(0)} of ${s.game!.earth.limit}.`);

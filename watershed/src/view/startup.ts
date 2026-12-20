@@ -7,7 +7,7 @@ export const surfaces = [
   basin ? new URL("./surfaces/aerial_ground_rock.jpg", import.meta.url) : new URL("./surfaces/aerial_grass_rock.jpg", import.meta.url),
 ];
 
-type Preview = (heights: Float32Array, depth?: Float32Array) => void;
+type Preview = (heights: Float32Array, depth?: Float32Array, homes?: { x: number; y: number }[]) => void;
 
 // Prepare spring while Three downloads. Planning is paused, so only the
 // initial terrain, water buffer and year can arrive before the UI.
@@ -17,7 +17,7 @@ function start() {
   let deliver = (message: FromWorker) => { pending.push(message); };
   let surface: Preview | undefined;
   let warming = true;
-  let heights: Float32Array | undefined;
+  let heights: Float32Array | undefined, depth: Float32Array | undefined;
   worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
     // The preview takes a copy before the UI transfers this buffer back.
     if (data.type === "ground") {
@@ -34,13 +34,18 @@ function start() {
     }
     if (surface && data.type === "terrain") heights = data.terrain;
     if (surface && heights && data.type === "water") {
+      // The UI returns this buffer immediately. Retain one depth grid
+      // until the next message supplies the sites that set our bearing.
+      depth = new Float32Array(data.buffer, 0, heights.length).slice();
+    }
+    if (surface && heights && depth && data.type === "game") {
       try {
-        surface(heights, new Float32Array(data.buffer, 0, heights.length));
+        surface(heights, depth, data.game.homes);
       } catch (error) {
         console.warn("Relief preview unavailable", error);
       }
       surface = undefined;
-      heights = undefined;
+      heights = depth = undefined;
     }
     deliver(data);
   };

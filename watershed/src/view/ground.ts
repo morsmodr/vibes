@@ -1,44 +1,18 @@
 import { detailed, mode } from "./studyMode.ts";
 import { habitat, surfaces } from "./topsoil.ts";
 import { occlusion } from "./studyMode.ts";
+import { sandstonePixels, sectionHeight } from "./materials.ts";
 import { rockSurface, debris } from "./strata.ts";
 import { basin, key } from "./place.ts";
 import * as THREE from "three/webgpu";
 import { attribute, cameraPosition, cross, dFdx, dFdy, dot, float, Fn, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, uv, varying, vec2, vec3 } from "three/tsl";
 import { field, groundLight, storm } from "./atmosphere.ts";
+import { yardMap } from "./yard.ts";
 import { fractures } from "./stone.ts";
 
-const sectionHeight = 64;
-
-// Sandstone in section. Linear colour above each contact, with the
-// outward slope of the lip and the recess below it packed into alpha.
 function sandstoneSection() {
-  // Height in world units followed by the linear RGB of the layer above.
-  const beds = [
-    [0, 0.33, 0.14, 0.091], [9.4, 0.48, 0.195, 0.103],
-    [13.8, 0.34, 0.12, 0.079], [16.4, 0.58, 0.342, 0.224],
-    [17.8, 0.42, 0.16, 0.085], [22.9, 0.25, 0.092, 0.072],
-    [24.5, 0.4, 0.15, 0.093], [26, 0.574, 0.312, 0.21],
-    [28.3, 0.47, 0.19, 0.106], [33.5, 0.34, 0.107, 0.081],
-    [35.2, 0.72, 0.46, 0.33], [38.4, 0.38, 0.127, 0.085],
-    [41.3, 0.53, 0.21, 0.117], [45.6, 0.64, 0.42, 0.308],
-    [51, 0.45, 0.208, 0.135],
-  ];
-  const size = 1024, pixels = new Uint8Array(size * 4);
-  for (let i = 0, j = 1; i < size; i++) {
-    const h = (i + 0.5) * sectionHeight / size;
-    while (j + 1 < beds.length && h > (beds[j][0] + beds[j + 1][0]) / 2) j++;
-    const offset = h - beds[j][0];
-    const transition = THREE.MathUtils.smoothstep(offset, -0.22, 0.32);
-    const rim = Math.exp(-((offset - 0.22) ** 2) / 0.09);
-    const notch = Math.exp(-((offset + 0.41) ** 2) / 0.17);
-    for (let k = 1; k <= 3; k++) {
-      const tone = THREE.MathUtils.lerp(beds[j - 1][k], beds[j][k], transition);
-      pixels[i * 4 + k - 1] = 255 * tone * (1 + 0.29 * rim - 0.38 * notch);
-    }
-    pixels[i * 4 + 3] = 128 + 108 * rim - 91 * notch;
-  }
-  const map = new THREE.DataTexture(pixels, size, 1);
+  const pixels = sandstonePixels();
+  const map = new THREE.DataTexture(pixels, pixels.length / 4, 1);
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
   map.generateMipmaps = true;
@@ -331,6 +305,10 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     detail = detail.mul(flat.mul(-0.54).add(1));
   }
   if (contact) {
+    const yard = texture(yardMap, vec2(uv().x, uv().y.oneMinus()));
+    const worn = yard.r.mul(smoothstep(.78, .98, n.y)).mul(dirt.b.mul(1.35).add(.86)).clamp();
+    const path = basin ? vec3(.65, .40, .21) : vec3(.38, .285, .17);
+    land = mix(land, path.mul(variation).mul(fineGrain.b.add(1)), worn.mul(.81)).mul(yard.g.oneMinus());
     const shade = contact.mul(dirt.b.mul(0.83).add(1)).clamp();
     land = land.mul(mix(vec3(1), vec3(0.18, 0.21, 0.23), shade));
   }

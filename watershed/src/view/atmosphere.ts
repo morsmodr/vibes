@@ -1,6 +1,8 @@
+import { lightPalette, optics } from "./materials.ts";
+import { cloudOffset } from "./wind.ts";
 import { tiles } from "./tiles.ts";
 import { basin } from "./place.ts";
-import { bearing, elevation, pitch, warmth, wind as drift } from "./light.ts";
+import { bearing, elevation, pitch, warmth } from "./light.ts";
 import * as THREE from "three/webgpu";
 import { cameraPosition, cameraProjectionMatrix, modelViewMatrix, vec4, varying, float, fog, length, mix, normalize, positionLocal, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
 
@@ -15,17 +17,14 @@ function cloudMap(data: Uint8Array<ArrayBuffer>) {
   return t;
 }
 
+const palette = lightPalette(basin);
+
 export const field = cloudMap((await tiles()).cloud);
 export const clock = uniform(0);
 export const storm = uniform(0);
 export const clearing = uniform(0);
 export const sunshine = storm.oneMinus().mul(clearing.mul(0.4).add(1));
 export const lowSun = normalize(vec3(bearing, elevation, -1));
-// Near cloud and its shadow move together. A slow change in the
-// crosswind stops the light tracing the same straight path all year.
-export function cloudOffset(time: THREE.Node<"float">) {
-  return vec2(time.mul(0.0033 * drift), time.mul(-0.00083).add(time.mul(0.117).sin().mul(0.006)));
-}
 const wind = cloudOffset(clock);
 function cloud(p: THREE.Node<"vec2">) {
   return texture(field, p.add(wind)).r.add(storm.mul(0.23)).sub(clearing.mul(0.05));
@@ -42,8 +41,8 @@ const skylight = smoothstep(0.52, 0.75, cover).oneMinus().mul(storm);
 const p = positionWorld;
 // Preserve reflected light on the snow above the main cloud bank.
 const snowLight = smoothstep(80, 142, p.y).mul(sunshine).mul(0.38);
-export const groundLight = mix(basin ? vec3(0.143, 0.21, 0.49) : vec3(0.094, 0.205, 0.389),
-  basin ? vec3(2.13, 1.138, 0.685) : vec3(1.87, 1.49, 1.04), daylight.mul(sunshine))
+export const groundLight = mix(vec3(...palette.shade),
+  vec3(...palette.sun), daylight.mul(sunshine))
   .add(snowLight).add(skylight.mul(vec3(0.24, 0.28, 0.334)));
 
 const pale = uniform(new THREE.Color());
@@ -170,9 +169,9 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   const across = smoothstep(-0.95, -0.14, ray.y);
   const fogDistance = distance.mul(storm.mul(0.82).add(1)).mul(height.mul(-0.39).add(1))
     .mul(across.mul(0.45).add(0.55));
-  const haze = smoothstep(151, 1080, fogDistance).pow(0.89);
+  const haze = smoothstep(optics.hazeNear, optics.hazeFar, fogDistance).pow(optics.hazePower);
   // Advect a descending rain curtain through the back of the valley.
-  const shower = cloud(air.xz.div(290).add(vec2(clock.mul(0.005), air.y.mul(0.001).add(clock.mul(0.025)))));
+  const shower = cloud(air.xz.div(290).add(wind.mul(1.5)).add(vec2(0, air.y.mul(0.001).add(clock.mul(0.025)))));
   const curtain = smoothstep(0.61, 0.83, shower).mul(storm)
     .mul(smoothstep(146, 362, distance)).mul(0.56);
   const lowMist = smoothstep(0.22, 0.68, mist).mul(smoothstep(176, 418, distance))

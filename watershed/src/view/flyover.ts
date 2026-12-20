@@ -1,7 +1,9 @@
+import { surveyed } from "./framing.ts";
+import { tiles } from "./tiles.ts";
 import { simulation } from "./startup.ts";
 import { basin, key, study } from "./place.ts";
-import { bearing, pitch, wind } from "./light.ts";
-import { eyeAt, projection } from "./approach.ts";
+import { bearing, pitch, wind, balance, warmth, elevation } from "./light.ts";
+import { eyeAt, type Course } from "./approach.ts";
 import { clouds, opening } from "./cloudbank.ts";
 
 const reduce = matchMedia("(prefers-reduced-motion: reduce)");
@@ -9,14 +11,20 @@ let dismissed = new URLSearchParams(location.search).has("still");
 let revealing = false;
 let preview: ReturnType<typeof opening> | undefined;
 let stop = () => {};
+// During the dissolve follow the actual rendered eye, including eased
+// frame steps after a late frame. Do not run a second landing clock.
+type Eye = ReturnType<typeof eyeAt>;
+let follow: ((eye: Eye) => void) | undefined;
+export function matchEye(eye: Eye) { follow?.(eye); }
 const timestamp = () => Number(document.timeline.currentTime ?? performance.now());
 
 function frame() {
   const bank = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bank")) || (innerWidth <= 700 ? 98 : 90);
-  const scale = Math.min(Math.max(1.3, devicePixelRatio), 2, Math.sqrt(1800000 / (innerWidth * innerHeight)));
+  const scale = Math.min(Math.max(1, devicePixelRatio), 2, Math.sqrt(1800000 / (innerWidth * innerHeight)));
   return {
     width: Math.round(innerWidth * scale), height: Math.round(innerHeight * scale),
-    inset: bank / innerHeight,
+    inset: bank / innerHeight, cssWidth: innerWidth, cssHeight: innerHeight,
+    start: performance.timeOrigin + (preview?.start ?? timestamp()),
   };
 }
 
@@ -59,52 +67,23 @@ function settle() {
 export function firstPaint() {
   if (dismissed) document.getElementById("dawn")?.remove();
   if (dismissed || preview) return;
-  const valley = { key, basin, bearing, pitch };
+  const valley = { key, basin, bearing, pitch, balance, warmth, elevation };
   preview = opening(valley, wind, !reduce.matches);
   if (reduce.matches) return skip();
   addEventListener("pointerdown", skip, true);
   addEventListener("wheel", skip, { capture: true, passive: true });
   addEventListener("keydown", skip, true);
-  const { start, ground, relief, layers, showGround } = preview;
-  let dry: HTMLCanvasElement | undefined;
-  let motion: Animation | undefined, motionHeight = 0;
-  const size = () => {
-    const fit = frame();
-    relief.style.transformOrigin = "50% " + (50 - fit.inset * 50) + "%";
-    // Sample densely near the start, sparsely as vertical speed eases.
-    if (!motion || motionHeight !== innerHeight) {
-      motionHeight = innerHeight;
-      motion?.cancel();
-      const keys = Array.from({ length: 73 }, (_, i) => {
-        const offset = (i / 72) ** 3;
-        return { offset, transform: projection(offset * 60000, motionHeight) };
-      });
-      motion = relief.animate(keys, { duration: 60000, fill: "forwards" });
-      motion.startTime = start;
-    }
-    return fit;
-  };
-  function ready(resize: () => void) {
+  const { ground, layers } = preview;
+  function wet(resize: () => void) {
     if (preview?.ground !== ground || revealing) return;
-    relief.animate([{ opacity: 0 }, { opacity: 1 }],
-      { duration: 870, easing: "cubic-bezier(.33,0,.57,1)", fill: "forwards" });
+    // The first visible relief now has exactly the same bearing, lens
+    // and river as the rest of the trip. Never swap out a static view.
+    ground.animate([{ opacity: 0 }, { opacity: 1 }],
+      { duration: 735, easing: "cubic-bezier(.25,.06,.45,1)", fill: "forwards" });
     const dispose = stop;
     addEventListener("resize", resize);
     stop = () => { removeEventListener("resize", resize); dispose(); };
-    performance.mark("watershed-relief");
-  }
-
-  function wet(resize: () => void) {
-    if (dry) {
-      const layer = dry;
-      const fade = ground.animate([{ opacity: 0 }, { opacity: 1 }],
-        { duration: 385, easing: "ease-in-out", fill: "forwards" });
-      fade.onfinish = () => { layer.remove(); dry = undefined; };
-    } else {
-      ground.style.opacity = "1";
-      ready(resize);
-    }
-    preview?.clearTitle();
+    preview.clearTitle();
     performance.mark("watershed-river");
   }
 
@@ -115,8 +94,10 @@ export function firstPaint() {
   if ("transferControlToOffscreen" in HTMLCanvasElement.prototype && typeof Worker !== "undefined") {
     try {
       const worker = new Worker(new URL("./approach.worker.ts", import.meta.url), { type: "module" });
-      stop = () => worker.terminate();
+      follow = eye => worker.postMessage({ eye });
+      stop = () => { follow = undefined; worker.terminate(); };
       const canvas = ground.transferControlToOffscreen();
+      let snapshot: Float32Array | undefined;
       worker.onerror = fallback;
       worker.onmessage = ({ data }) => {
         if (dismissed || revealing || !preview) {
@@ -124,54 +105,62 @@ export function firstPaint() {
           if (Array.isArray(data)) for (const bank of data) bank.close();
           return;
         }
-        if (Array.isArray(data) || data instanceof ImageData) {
+        if (data?.focus) {
+          if (snapshot) surveyed.set(snapshot, data.focus);
+          snapshot = undefined;
+        } else if (Array.isArray(data) || data instanceof ImageData) {
           worker.onerror = null;
           layers(data);
-        } else if (data instanceof ImageBitmap) {
-          const old = dry;
-          dry = showGround(data);
-          if (old) old.remove(); // rotated while the river was warming
-          else ready(() => worker.postMessage(size()));
-        } else if (data) wet(() => worker.postMessage(size()));
+        } else if (data?.prepared) {
+          performance.mark("watershed-relief");
+        } else if (data) wet(() => worker.postMessage(frame()));
       };
-      worker.postMessage({ canvas, frame: size(), valley }, [canvas]);
-      if (!study) simulation().onSurface((heights, depth) => {
-        if (!dismissed && !revealing) worker.postMessage({ heights, depth, frame: size() });
+      worker.postMessage({ canvas, frame: frame(), valley }, [canvas]);
+      // Clone the two small maps already baked for the main renderer.
+      // Never detach the live textures or wait for them to start flying.
+      void tiles().then(maps => {
+        if (!dismissed && !revealing) worker.postMessage({ maps });
+      }).catch(() => {});
+      if (!study) simulation().onSurface((heights, depth, homes) => {
+        if (!depth) snapshot = heights;
+        if (!dismissed && !revealing) worker.postMessage({ heights, depth, homes, frame: frame() });
       });
     } catch { stop(); fallback(); }
     return;
   }
   fallback();
-  if (!study) simulation().onSurface((heights, depth) => {
+  if (!study) simulation().onSurface((heights, depth, homes) => {
     if (dismissed || revealing || !depth) return;
-    const surface = { heights, depth: depth.slice() };
-    void import("./preview.ts").then(({ approach }) => {
+    const surface = { heights, depth, homes };
+    void Promise.all([import("./preview.ts"), import("../terrain.ts")]).then(([{ approach, survey }, { valleyFocus }]) => {
       if (preview?.ground !== ground || revealing) return;
-      const flight = approach(ground, size(), valley, surface);
+      const flight = approach(ground, frame(), valley, surface);
       if (!flight) return;
-      stop = flight.stop;
-      wet(() => flight.resize(size()));
+      const focus = valleyFocus(heights, Math.sqrt(heights.length));
+      const fit = () => survey({ ...surface, frame: frame() }, depth, focus);
+      flight.wet({ ...surface, frame: frame() }, fit());
+      follow = flight.draw;
+      void tiles().then(maps => {
+        if (!dismissed && !revealing) flight.detail(maps);
+      }).catch(() => {});
+      let raf = 0;
+      function travel() {
+        if (revealing) return;
+        flight?.draw();
+        raf = requestAnimationFrame(travel);
+      }
+      raf = requestAnimationFrame(travel);
+      stop = () => { cancelAnimationFrame(raf); follow = undefined; flight.stop(); };
+      wet(() => flight.resize(frame(), fit()));
     }).catch(error => console.warn("Relief preview unavailable", error));
   });
-}
-
-// Share only the high ground with the early pass. Never hold up the
-// playable frame for a bitmap, and retire it if the projection changes.
-export function showSummits(bitmap: ImageBitmap) {
-  if (!preview || dismissed || revealing) return bitmap.close();
-  const layer = preview.summits(bitmap);
-  const remove = () => layer.remove();
-  addEventListener("resize", remove, { once: true });
-  const dispose = stop;
-  stop = () => { removeEventListener("resize", remove); dispose(); };
-  performance.mark("watershed-summits");
 }
 
 // Integrate a smooth ramp into cruise and a longer glide to rest. A
 // symmetric quintic spent half the turn accelerating, then had to brake
 // just as the near slopes and the horizon moved fastest.
 function glide(t: number) {
-  const enter = .22, brake = .49;
+  const enter = .18, brake = .55;
   const ramp = (x: number, span: number) => span * (x - Math.sin(Math.PI * x) / Math.PI) / 2;
   const travel = 1 - (enter + brake) / 2;
   if (t < enter) return ramp(t / enter, enter) / travel;
@@ -179,12 +168,13 @@ function glide(t: number) {
   return (t - enter / 2) / travel;
 }
 
-export function descent(remaining: (tilt: number) => number, takeOrbit: () => void,
+export function descent(route: () => Course, remaining: (tilt: number, distance: number) => number, takeOrbit: () => void,
     land: (progress: number, eye: ReturnType<typeof eyeAt>) => void) {
   const start = preview?.start ?? timestamp();
   let previous: number | undefined;
   let elapsed = 0, arc = 0, duration = 0;
   let step = 1000 / 60;
+  let blend: ((arc: number) => boolean) | undefined;
   return () => {
     const now = timestamp();
     if (previous === undefined && preview && !dismissed) {
@@ -192,16 +182,18 @@ export function descent(remaining: (tilt: number) => number, takeOrbit: () => vo
       // exact eye, then ease only the remaining tilt into the fitted orbit.
       elapsed = Math.max(0, now - start);
       previous = now;
-      const eye = eyeAt(elapsed);
-      const tilt = Math.atan2(eye.y - 12, Math.hypot(eye.x, eye.z));
+      const eye = eyeAt(elapsed, route());
+      const tilt = Math.atan2(eye.y - eye.cy, Math.hypot(eye.x, eye.z));
       // Budget by remaining rotation, including off-axis portraits.
-      duration = 1580 * remaining(tilt);
+      duration = 2350 * remaining(tilt, Math.hypot(eye.x, eye.y - eye.cy, eye.z));
       interrupt = () => {
         takeOrbit();
         settle();
       };
       revealing = true;
-      preview.reveal();
+      // The last wisps still glide on the compositor. Retire the
+      // worker and its WebGL context as soon as the valley is opaque.
+      blend = preview.reveal(elapsed, duration);
       window.dispatchEvent(new Event("watershed-settling"));
       performance.mark("watershed-flight");
       return land(0, eye);
@@ -214,10 +206,15 @@ export function descent(remaining: (tilt: number) => number, takeOrbit: () => vo
     elapsed += step;
     previous = now;
     if (dismissed || reduce.matches || arc >= duration) {
-      land(1, eyeAt(elapsed));
+      land(1, eyeAt(elapsed, route()));
       settle();
       return;
     }
-    land(glide(arc / duration), eyeAt(elapsed));
+    if (blend?.(arc)) {
+      blend = undefined;
+      stop();
+      stop = () => {};
+    }
+    land(glide(arc / duration), eyeAt(elapsed, route()));
   };
 }

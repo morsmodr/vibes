@@ -9,9 +9,15 @@ Plain HTML, CSS and one small script. No build step, no dependencies.
    An app that is not online yet uses `<div class="about">` in place of the link.
 2. Set `--accent` to one colour from the app.
 3. Give it a moving picture, one of:
-   - **A recording.** Four files in `media/`, named after the app: `name.mp4` and `name.jpg` (wide, 1600 × 900),
-     `name-tall.mp4` and `name-tall.jpg` (tall, 720 × 1280). About 15 seconds, no sound, ending where it began.
-     Keep the wide file near 3 MB and the tall one near 1.5 MB.
+   - **A recording.** About 15 seconds, no sound, ending where it began. Files in `media/`, named after the app:
+     - wide, 2560 × 1440: `name.av1.mp4` (AV1, near 3.5 MB), `name.hevc.mp4` (HEVC, for Safari on Apple devices
+       without AV1, near 5 MB);
+     - `name.mp4`, H.264 at 1600 × 900, for any browser that plays neither;
+     - tall, 720 × 1280: `name-tall.mp4` (H.264, near 1.5 MB);
+     - stills of each video's first frame, shown until it plays: `name.avif` and `name.jpg` (wide),
+       `name-tall.avif` and `name-tall.jpg` (tall). AVIF 4:4:4 at crf 30 is near 90 KB wide.
+
+     List the sources tall first, then AV1, HEVC and H.264, and the stills AVIF before JPEG, as in the Watershed section.
    - **A drawing.** `<canvas data-draw="media/name.js">`. The file exports one function that takes the canvas,
      draws a still frame, and returns `{ start, stop }`. See `media/milky-way.js`.
 4. Only the first section's picture has `fetchpriority="high"`. Every later one has `loading="lazy"`.
@@ -46,7 +52,11 @@ After that every push to `main` publishes. A Pages site is public even when the 
 - Only the app on screen plays. Pause stops everything and is remembered for the visit. With reduced motion set,
   nothing plays or downloads until Play is pressed.
 - Without JavaScript every picture, name, sentence and link is still there.
-- Apps are peers, so they slide past as one piece. A name in the list goes straight to its app, with the same slide.
+- Moving between apps, the next app rises over the one on screen behind a rough edge (`front.svg`, a ramp to the
+  page colour broken up by noise and grain), while the one on screen sinks back at a quarter of the page's speed.
+  It is driven by the scroll position, so it follows a finger or a wheel exactly, both ways, and it only moves layers.
+- A name in the list goes straight to its app, sliding the two screens past as one piece.
+- The next app starts playing as soon as Chrome knows a scroll will land on it, and the apps either side start loading.
 
 ## Decided, and why
 
@@ -55,5 +65,23 @@ After that every push to `main` publishes. A Pages site is public even when the 
 - **No transition between this page and an app.** With `@view-transition { navigation: auto }` on this page,
   Watershed stopped drawing after the link was clicked (0 frames a second for 9 seconds, in headless Chrome, with
   or without the same rule on Watershed). Without the rule it ran at 60. Not tried in a visible browser.
+- **Wide recordings at 2560 × 1440 in AV1.** At 1600 × 900, Chrome stretches the video 1.6 to 2.1 times on a
+  1440p or Retina screen and it looks soft. Scored with VMAF against a near-lossless copy at 2560 (higher is
+  sharper): H.264 at 1600, 2.5 MB, 75; H.264 at 2560, 5.9 MB, 86; HEVC at 2560, 5.0 MB, 90; AV1 at 2560,
+  3.5 MB, 89. AV1 and HEVC at 2560 played with 0 dropped frames in headless Chrome at 2× scale.
+- **The front is a moving picture, not a mask.** The first version cut the arriving app's top edge into
+  billows with a CSS mask. With every effect on and off in turn, uncapped in headless Chrome at 2× scale, the mask
+  version drew 210 to 338 frames a second against 740 to 1593 without effects, and missed frames at 60 Hz on a busy
+  machine. The moving picture drew 662 to 2864 against 2240 to 3685, and 61 to 62 a second at 60 Hz either way.
+- **The edge grows out of the join and flattens back onto it, rather than fading.** Fading it out as the join neared
+  the top of the window uncovered a strip of the leaving app above the join, seen as a sharp line. It flattens over
+  the last 4% of a move, the most that keeps that strip covered on a screen 1440 pixels tall.
+- **No darkening of the leaving app.** A shade above the edge came in all at once at the start of a move.
+- **An app's contents sink, not the app.** Chrome snaps to where an element is drawn, so moving the whole section
+  made a scroll back up stop 120 to 160 pixels short.
+- **The front's noise is filtered in sRGB.** In the default linear colour space the page's near-black came out
+  lighter than the gradient below it, leaving a visible line.
+- **The font is not trimmed.** It already holds only Latin letters. Trimming it to the characters the page could use
+  saved 9 to 15 KB of 131 KB.
 - **The wheel.** One notch of a mouse wheel is shorter than half a screen, so the browser snaps it back.
   The script finishes the move instead.
