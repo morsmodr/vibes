@@ -23,8 +23,10 @@ export const sunshine = storm.oneMinus().mul(clearing.mul(0.4).add(1));
 export const lowSun = normalize(vec3(bearing, elevation, -1));
 // Near cloud and its shadow move together. A slow change in the
 // crosswind stops the light tracing the same straight path all year.
-const wind = vec2(clock.mul(0.0033 * drift),
-  clock.mul(-0.00083).add(clock.mul(0.117).sin().mul(0.006)));
+export function cloudOffset(time: THREE.Node<"float">) {
+  return vec2(time.mul(0.0033 * drift), time.mul(-0.00083).add(time.mul(0.117).sin().mul(0.006)));
+}
+const wind = cloudOffset(clock);
 function cloud(p: THREE.Node<"vec2">) {
   return texture(field, p.add(wind)).r.add(storm.mul(0.23)).sub(clearing.mul(0.05));
 }

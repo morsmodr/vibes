@@ -106,7 +106,9 @@ function model(accent: number, stone: number) {
     box(x + .115, .49, z + .105, .04, .045, .045, 0xe6b062);
     box(x, -.69, z + .15, .62, 1.68, .32, stone, Shingle);
   }
+  const flue = new THREE.Vector3();
   function chimney(x: number, z: number, top: number, color = cream) {
+    flue.set(cos * x + sin * z, top + .0475, cos * z - sin * x);
     box(x, top - .47, z, .25, .86, .29, color, Plaster);
     box(x, top - .04, z, .34, .09, .37, dark);
     box(x, top + .025, z, .23, .045, .25, 0x302727);
@@ -159,7 +161,7 @@ function model(accent: number, stone: number) {
     shape.computeVertexNormals();
     return shape;
   }
-  return { turn, box, face, base, window, door, chimney, roof, geometry, threshold, indexCount: () => indices.length };
+  return { turn, box, face, base, window, door, chimney, flue, roof, geometry, threshold, indexCount: () => indices.length };
 }
 
 type House = ReturnType<typeof model>;
@@ -479,7 +481,7 @@ function yard(house: House, ground: Ground, basin: boolean, fence: boolean, side
     const end = fenceCount + (anchors.find(disturbed)?.start ?? fenceStart);
     shape.setDrawRange(first, end - first);
   }
-  return { shape, reseat };
+  return { shape, reseat, flue: house.flue };
 }
 
 export function village(seed: number, basin: boolean) {

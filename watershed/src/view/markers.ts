@@ -8,6 +8,7 @@ import { sandbags, savedHome } from "../hud/icons.ts";
 import { gridGeometry, waterDepth } from "./land.ts";
 import { groundLight } from "./atmosphere.ts";
 import { basin, key } from "./place.ts";
+import { chimneySmoke } from "./smoke.ts";
 import { houseTexture, village } from "./architecture.ts";
 
 const BRUSH = "#ff4f93";
@@ -207,6 +208,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   }
 
   const lightMap = lamplight();
+  let smoke: ReturnType<typeof chimneySmoke>;
   const reach = 6;
   function addHome(h: YearState["homes"][number]) {
     const group = new THREE.Group(), sign = locator();
@@ -266,15 +268,18 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     wall.visible = false;
     wall.receiveShadow = true;
     house.rotation.y = yaw;
+    const outlet = site.flue.applyQuaternion(house.quaternion);
+    const chimney = new THREE.Vector3();
     house.castShadow = house.receiveShadow = true;
     function seat() {
       site.reseat();
       group.position.set((h.x - half) * cell, heightAt(h.x, h.y), (h.y - half) * cell);
+      chimney.addVectors(group.position, outlet);
     }
     seat();
     group.add(house, sign, reflection, wall);
     scene.add(group);
-    return { group, sign, highWater, damage, light, warn, seat, wall, placed: 0 };
+    return { group, chimney, sign, highWater, damage, light, warn, seat, wall, placed: 0 };
   }
 
   // Use the same 3×3 footprint as the rules. The UI contract only
@@ -356,8 +361,10 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     homeAt,
     update({ farms, homes: houses, mode }: YearState, dt: number, rescued?: ReadonlyMap<number, Loss>) {
       const ease = still.matches ? 1 : 1 - Math.exp(-dt * 5);
+      smoke ??= chimneySmoke(scene, houses.length);
       for (const h of houses) {
         const site = homes[h.id] ??= addHome(h);
+        smoke(h.id, site.chimney, !!h.loss, still.matches);
         const depth = standingWater(h.x, h.y);
         // A damp high-water mark recedes slowly, but the actual water mesh
         // determines what disappears below the surface.
