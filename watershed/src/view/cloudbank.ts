@@ -9,57 +9,8 @@ export function clouds({ key, basin, pitch, bearing }: Valley) {
   const image = new ImageData(w, h);
   const mass = new Float32Array(w * h);
   const random = seededRandom(key ^ 0x4a2e19);
-  // Precompute the interpolation weights for each octave.
-  for (let level = 7, weight = 1; level >= 0; level--, weight *= 0.61) {
-    const span = 1 << level;
-    const stride = Math.ceil(w / span) + 1;
-    const grid = new Float32Array(stride * (Math.ceil(h / span) + 1));
-    for (let j = 0; j < grid.length; j++) grid[j] = random() - 0.5;
-    const blend = new Float32Array(span);
-    for (let i = 0; i < span; i++) {
-      const t = i / span;
-      blend[i] = t * t * (3 - 2 * t);
-    }
-    const row = new Float32Array(stride);
-    for (let y = 0; y < h; y++) {
-      const start = (y >> level) * stride, v = blend[y & (span - 1)];
-      for (let k = 0; k < stride; k++) {
-        const a = grid[start + k];
-        row[k] = weight * (a + (grid[start + k + stride] - a) * v);
-      }
-      for (let x = 0; x < w; x++) {
-        const i = x >> level;
-        mass[y * w + x] += row[i] + (row[i + 1] - row[i]) * blend[x & (span - 1)];
-      }
-    }
-  }
-  // Project clusters of overlapping domes onto the three flight levels.
-  // Smaller billows gather on their shoulders and break the silhouette.
+  noise(mass, w, h, 7, random);
   const height = h / bankCount;
-  const domes = new Float32Array(mass.length);
-  function billow(cx: number, cy: number, radius: number) {
-    const x0 = Math.max(0, Math.floor(cx - radius));
-    const x1 = Math.min(w, Math.ceil(cx + radius));
-    const y1 = Math.min(h, Math.ceil(cy + radius));
-    for (let y = Math.max(0, Math.floor(cy - radius)); y < y1; y++) {
-      const r2 = radius * radius - (y - cy) ** 2;
-      for (let x = x0; x < x1; x++) {
-        const z2 = r2 - (x - cx) ** 2;
-        const i = y * w + x;
-        if (z2 > domes[i]) domes[i] = z2;
-      }
-    }
-  }
-  for (let j = 0; j < 38; j++) {
-    const x = random() * w, y = random() * h;
-    const size = 36 + random() * 52;
-    billow(x, y, size);
-    for (let k = 0; k < 19; k++) {
-      const angle = random() * Math.PI * 2;
-      const r = size * (0.62 + random() * 0.78);
-      billow(x + r * Math.cos(angle), y + r * Math.sin(angle), size * (0.16 + 0.48 * random()));
-    }
-  }
   // Empty rows above the atlas let light probes see open sky.
   const pad = 48 * w;
   const top = new Float32Array(mass.length + pad);
@@ -72,7 +23,7 @@ export function clouds({ key, basin, pitch, bearing }: Valley) {
       const u = Math.max(0, Math.min(w - 1, Math.round(x + 33 * mass[rowU + x])));
       const v = Math.max(0, Math.min(h - 1, Math.round(y + 31 * mass[rowV + x])));
       const i = y * w + x, j = v * w + u;
-      top[pad + i] = Math.max(0, Math.sqrt(domes[j]) * depth + 22 * mass[j] + 12 * mass[i] - 6);
+      top[pad + i] = Math.max(0, (19 + 83 * mass[j] + 22 * mass[i]) * depth);
     }
   }
   // Follow the sun across successively wider parts of the cloud. The
@@ -99,64 +50,138 @@ export function clouds({ key, basin, pitch, bearing }: Valley) {
   return image;
 }
 
-export function opening({ basin }: Valley, wind: number, animate: boolean) {
+function noise(mass: Float32Array, w: number, h: number, coarse: number, random: () => number) {
+  // Precompute the interpolation weights for each octave.
+  for (let level = coarse, weight = 1; level >= 0; level--, weight *= 0.61) {
+    const span = 1 << level;
+    const stride = Math.ceil(w / span) + 1;
+    const grid = new Float32Array(stride * (Math.ceil(h / span) + 1));
+    for (let j = 0; j < grid.length; j++) grid[j] = random() - 0.5;
+    const blend = new Float32Array(span);
+    for (let i = 0; i < span; i++) {
+      const t = i / span;
+      blend[i] = t * t * (3 - 2 * t);
+    }
+    const row = new Float32Array(stride);
+    for (let y = 0; y < h; y++) {
+      const start = (y >> level) * stride, v = blend[y & (span - 1)];
+      for (let k = 0; k < stride; k++) {
+        const a = grid[start + k];
+        row[k] = weight * (a + (grid[start + k + stride] - a) * v);
+      }
+      for (let x = 0; x < w; x++) {
+        const i = x >> level;
+        mass[y * w + x] += row[i] + (row[i + 1] - row[i]) * blend[x & (span - 1)];
+      }
+    }
+  }
+}
+
+// A thin, wind-swept layer for the first paint, before any shader is ready.
+function cirrus(key: number, wind: number, animate: boolean, bearing: number, elevation: number) {
+  const veil = document.createElement("canvas");
+  veil.style.cssText = "position:absolute;width:100%;height:100%";
+  // Project the low sun through the same 54° lens as the game, looking
+  // along the river. Pitching down takes it above the top of the frame.
+  const xSun = .5 + Math.max(-.37, Math.min(.37, (bearing + .064) * innerHeight / innerWidth));
+  const sun = `${xSun * 100}% ${(0.23 - elevation) * 100}%`;
+  veil.style.background = `radial-gradient(ellipse 28vh 1.4vh at ${sun},#fffcecca,transparent 87%),
+    radial-gradient(circle at ${sun},#fff 1.15vh,#ffffed 1.52vh,#ffefadab 2.9vh,#ffa6543b 10vh,transparent 29vh),
+    linear-gradient(#446da1a3,#fbad6873 21%,transparent 49%)`;
+  veil.style.transformOrigin = `${xSun * 100}% 0%`;
+  const w = veil.width = innerWidth > innerHeight ? 336 : 192;
+  const h = veil.height = innerWidth > innerHeight ? 192 : 336;
+  const field = new Float32Array(w * (h + 7));
+  noise(field, w, h + 7, 6, seededRandom(key ^ 0x242342));
+  const frame = new ImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    const x = (i % w) / w - xSun, y = Math.floor(i / w) / h;
+    const n = field[i + w * 7], high = field[i];
+    const lit = Math.max(0, Math.min(1, .6 + (n - high) * 1.7));
+    const gleam = Math.max(0, 1 - 1.74 * Math.abs(x) - y);
+    frame.data[4 * i] = 66 + 200 * lit + 76 * gleam;
+    frame.data[4 * i + 1] = 88 + 170 * lit + 51 * gleam;
+    frame.data[4 * i + 2] = 120 + 128 * lit + 14 * gleam;
+    frame.data[4 * i + 3] = (20 + 115 * Math.max(0, .37 + n)) * Math.min(1, 13 * Math.abs(y - .23 + elevation) + 8 * Math.abs(x));
+  }
+  veil.getContext("2d")!.putImageData(frame, 0, 0);
+  if (animate) veil.animate([{ transform: "scale(1)" },
+    { transform: `translate3d(${wind * 1.6}%, -54%,0) scale(1.62)` }], { duration: 1510, easing: "cubic-bezier(.17,.12,.52,1)", fill: "forwards" });
+  return veil;
+}
+
+export function opening({ basin, key, bearing }: Valley, wind: number, animate: boolean, elevation: number) {
   const sky = document.createElement("div");
   sky.setAttribute("aria-hidden", "true");
   sky.style.cssText = "position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:20";
-  const light = basin ? "#efae77" : "#a8c9d6";
+  const light = basin ? "#f7a965" : "#acd1dd";
   const backdrop = document.createElement("div");
-  backdrop.style.cssText = `position:absolute;inset:0;background:radial-gradient(ellipse at 38% 0%,#fff2c9,${light} 31%,#456177 81%,#2f4456)`;
+  backdrop.style.cssText = `position:absolute;inset:0;background:radial-gradient(ellipse at ${50 + bearing * 100}% 9%,#ffffea 4%,#ffde9b9c 15%,transparent 47%),linear-gradient(145deg,${light},${basin ? "#875753" : "#426384"} 62%,#212c4a)`;
   const ground = document.createElement("canvas");
-  ground.style.cssText = "position:absolute;width:100%;height:100%;opacity:0;transition:opacity .6s";
+  ground.style.cssText = "position:absolute;width:100%;height:100%;opacity:0;transition:opacity .285s";
   const mist = document.createElement("div");
-  mist.style.cssText = "position:absolute;inset:0;background:linear-gradient(155deg,#ffefbe55,transparent 43%,#213e515e)";
+  mist.style.cssText = "position:absolute;inset:0;background:linear-gradient(155deg,#ffdf9736,transparent 42%,#172e4e51)";
   const title = document.createElement("div");
   title.textContent = "Watershed";
   title.style.cssText = `position:absolute;inset:0;display:grid;place-items:center;
     background:radial-gradient(ellipse at center,#10273669,transparent 64%);
     font:italic 400 clamp(52px,9vw,112px)/1 var(--water,Georgia,serif);letter-spacing:-.04em;
-    text-shadow:0 2px 17px #10262ca3;color:#fff9e8`;
-  backdrop.append(ground);
+    text-shadow:0 2px 12px #10262c99,0 1px 3px #10262c55;color:#fff9e8`;
+  backdrop.append(cirrus(key, wind, animate, bearing, elevation), ground);
   sky.append(backdrop, mist, title);
   document.body.append(sky);
   if (animate) title.animate([{ transform: "translateY(1.6%) scale(.94)" }, { transform: "none" }],
     { duration: 2800, easing: "ease-out" });
   performance.mark("watershed-sky");
 
-  function layers(field: ImageData) {
+  function layers(field: ImageData | ImageBitmap[]) {
     for (let i = 0; i < bankCount; i++) {
       const layer = document.createElement("canvas");
-      layer.width = field.width;
-      const h = layer.height = field.height / bankCount;
-      layer.getContext("2d")!.putImageData(field, 0, -i * h, 0, i * h, field.width, h);
+      if (field instanceof ImageData) {
+        layer.width = field.width;
+        const h = layer.height = field.height / bankCount;
+        layer.getContext("2d")!.putImageData(field, 0, -i * h, 0, i * h, field.width, h);
+      } else {
+        const bitmap = field[i];
+        layer.width = bitmap.width;
+        layer.height = bitmap.height;
+        const context = layer.getContext("bitmaprenderer");
+        if (context) context.transferFromImageBitmap(bitmap);
+        else {
+          layer.getContext("2d")!.drawImage(bitmap, 0, 0);
+          bitmap.close();
+        }
+      }
       layer.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover";
       layer.style.objectPosition = `${[36, 70, 51][i]}% ${[12, 93, 47][i]}%`;
       mist.append(layer);
-      const duration = 4840 + i * 170;
-      layer.animate([0, 0.23, 0.52, 0.78, 1].map((t, j) => {
-        const scale = 1.12 / (1 - t * .74);
+      const duration = 3680 + i * 269;
+      // Perspective speeds up close to the eye. Sample the curve here so
+      // the compositor can keep flying through a long frame on the page.
+      layer.animate(Array.from({ length: 21 }, (_, j) => {
+        const t = j / 20;
+        const scale = 1.04 / (1 - t * .675);
         return {
-          offset: t, opacity: [0, 0.59, 0.98, 0.62, 0][j],
-          transform: `translate3d(${wind * (t - .14) * 29}%,${(t - .1) * (i - .75) * 40}%,0) scale(${scale})`,
+          offset: t, opacity: Math.sin(Math.PI * t) ** 1.68,
+          transform: `translate3d(${wind * (t - .12) * 14}%,${(scale - 1) * (i - .61) * 22}%,0) scale(${scale})`,
         };
-      }), { duration, iterations: Infinity, delay: -duration * (0.16 + i / 3) });
+      }), { duration, iterations: Infinity, delay: -duration * (0.064 + i / 3) });
     }
-    mist.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 310 });
+    mist.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 });
     performance.mark("watershed-clouds");
   }
   function reveal() {
-    // Lose the map first. A last wisp crosses the real mountains as the
-    // camera tips forward, hiding differences in relief and river width.
+    // A last wisp crosses the live mountains while the camera tips forward.
     title.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, fill: "forwards" });
     backdrop.animate([{ opacity: 1 }, { opacity: 0 }],
-      { duration: 530, easing: "ease-in-out", fill: "forwards" });
-    mist.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1020, easing: "ease-in", fill: "forwards" });
+      { duration: 450, easing: "ease-in-out", fill: "forwards" });
+    mist.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 920, easing: "ease-in", fill: "forwards" });
     // The bank closest to the eye rushes past first. Keep the individual
     // drift animations running underneath the acceleration.
     for (const layer of mist.children) {
       const progress = Number(layer.getAnimations()[0]?.effect?.getComputedTiming().progress ?? 0);
-      layer.animate([{ scale: "1" }, { scale: String(1.22 + 1.03 * progress) }],
-        { duration: 1020, easing: "ease-in", fill: "forwards" });
+      layer.animate([{ scale: "1" }, { scale: String(1.57 + 1.83 * progress) }],
+        { duration: 796, easing: "cubic-bezier(.31,.05,.82,.35)", fill: "forwards" });
     }
   }
   return { sky, ground, layers, reveal };

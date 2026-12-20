@@ -4,7 +4,8 @@ import { STEPS_PER_SECOND } from "./game.ts";
 import { STEPS_PER_RUN_SECOND, type YearRecord } from "./year.ts";
 import * as THREE from "three/webgpu";
 import { ivec2, textureLoad } from "three/tsl";
-import type { FromWorker, Stats, ToWorker } from "./sim.worker.ts";
+import { simulation } from "./view/startup.ts";
+import type { Stats, ToWorker } from "./sim.worker.ts";
 import type { Comparison, UntouchedLoss } from "./comparison.worker.ts";
 import { MAX_HEIGHT, type Rect } from "./terrain.ts";
 import { rainAt, SEASON_SECONDS, type Phase } from "./weather.ts";
@@ -271,12 +272,11 @@ function showGame(g: YearState) {
 
 /** A worker runs the whole game on the CPU and streams depth and current together. */
 function workerSim() {
-  const worker = new Worker(new URL("./sim.worker.ts", import.meta.url), { type: "module" });
+  const { worker, listen } = simulation();
   const send = (msg: ToWorker, transfer: Transferable[] = []) => worker.postMessage(msg, transfer);
   const current = currentTexture(N);
   let depthTex: THREE.DataTexture | null = null;
-  worker.onmessage = (e: MessageEvent<FromWorker>) => {
-    const msg = e.data;
+  listen(msg => {
     if (msg.type === "terrain") {
       depthData = new Float32Array(msg.n * msg.n);
       depthTex = floatTexture(msg.n, depthData);
@@ -308,8 +308,7 @@ function workerSim() {
     } else if (msg.type === "stats") {
       stats = msg.stats;
     }
-  };
-  send({ type: "init", seed: SEED });
+  });
   return send;
 }
 

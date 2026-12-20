@@ -1,5 +1,6 @@
-import { basin, key } from "./place.ts";
-import { bearing, pitch, wind } from "./light.ts";
+import { simulation } from "./startup.ts";
+import { basin, key, study } from "./place.ts";
+import { bearing, elevation, pitch, wind } from "./light.ts";
 import { eyeAt } from "./approach.ts";
 import { clouds, opening } from "./cloudbank.ts";
 
@@ -35,7 +36,7 @@ function skip() {
 export function firstPaint() {
   if (dismissed || preview) return;
   const valley = { key, basin, bearing, pitch };
-  preview = opening(valley, wind, !reduce.matches);
+  preview = opening(valley, wind, !reduce.matches, elevation);
   if (reduce.matches) return skip();
   addEventListener("pointerdown", skip, true);
   addEventListener("wheel", skip, { capture: true, passive: true });
@@ -59,7 +60,7 @@ export function firstPaint() {
 
   // A missing preview must never prevent the live scene from opening.
   function fallback() {
-    if (preview?.ground === ground && !revealing) layers(clouds(valley));
+    if (preview?.ground === ground && !dismissed && !revealing) layers(clouds(valley));
   }
   if ("transferControlToOffscreen" in HTMLCanvasElement.prototype && typeof Worker !== "undefined") {
     try {
@@ -68,28 +69,38 @@ export function firstPaint() {
       const canvas = ground.transferControlToOffscreen();
       worker.onerror = fallback;
       worker.onmessage = ({ data }) => {
-        if (revealing || !preview) return;
-        if (data instanceof ImageData) {
+        if (dismissed || revealing || !preview) {
+          if (Array.isArray(data)) for (const bank of data) bank.close();
+          return;
+        }
+        if (Array.isArray(data) || data instanceof ImageData) {
           worker.onerror = null;
           layers(data);
         } else if (data) ready(() => worker.postMessage(size()));
       };
       worker.postMessage({ canvas, frame: size(), valley }, [canvas]);
+      if (!study) simulation().onSurface((heights, depth) => {
+        if (!dismissed && !revealing) worker.postMessage({ heights, depth, frame: size() });
+      });
     } catch { stop(); fallback(); }
     return;
   }
   fallback();
-  void import("./preview.ts").then(({ approach }) => {
-    if (preview?.ground !== ground || revealing) return;
-    const flight = approach(ground, size(), valley);
-    if (!flight) return;
-    stop = flight.stop;
-    ready(() => flight.resize(size()));
-  }).catch(error => console.warn("Relief preview unavailable", error));
+  if (!study) simulation().onSurface((heights, depth) => {
+    if (dismissed || revealing) return;
+    const surface = { heights, depth: depth.slice() };
+    void import("./preview.ts").then(({ approach }) => {
+      if (preview?.ground !== ground || revealing) return;
+      const flight = approach(ground, size(), valley, surface);
+      if (!flight) return;
+      stop = flight.stop;
+      ready(() => flight.resize(size()));
+    }).catch(error => console.warn("Relief preview unavailable", error));
+  });
 }
 
 export function descent(land: (progress: number, eye: ReturnType<typeof eyeAt>) => void) {
-  const lead = 200, duration = 1800;
+  const lead = 110, duration = 1800;
   let previous: number | undefined;
   let elapsed = 0;
   let step = 1000 / 60;

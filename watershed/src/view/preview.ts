@@ -1,12 +1,11 @@
-import { carveRivers, relief } from "../terrain.ts";
 import { seededRandom } from "../random.ts";
 
-import { eyeAt, type Frame, type Valley } from "./approach.ts";
+import { eyeAt, type Frame, type Surface, type Valley } from "./approach.ts";
 
 // The first descent uses a small mesh of the same catchment while Three and
-// the worker load. One draw, no downloaded assets, no second simulation.
+// the renderer loads. One draw, no downloaded assets, no second simulation.
 export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Frame,
-    { key, basin, bearing, pitch }: Valley) {
+    { key, basin, bearing, pitch }: Valley, { heights, depth }: Surface) {
   const context = canvas.getContext("webgl2", { alpha: false, antialias: false });
   if (!context) return;
   const gl = context;
@@ -62,7 +61,7 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
       uv = clamp(uv, .012,.988);
       vec4 soil = texture(terrain, uv);
       float fleck = bank(p*.58+soil.r*.015+bank(p*.11)*.026);
-      vec2 fine = uv + .006*vec2(fleck,bank(p*.94));
+      vec2 fine = uv + .002*vec2(fleck,bank(p*.94));
       soil = texture(terrain, fine);
       float height = soil.r + fleck*.09;
       float detail = grain(uv*2.7 + fleck*.014) + .52*grain(uv*6.8);
@@ -76,13 +75,13 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
       // Recover small breaks in the slope without enlarging the height mesh.
       float relief = soil.b - .5*(textureOffset(terrain,fine,ivec2(0,-1)).b
                                + textureOffset(terrain,fine,ivec2(0, 1)).b);
-      float shine = smoothstep(.13,.97,soil.b + .55*relief + gullies*.46 + fleck*.11);
-      vec3 ground = stone * (vec3(.3,.44,.62) + shine*vec3(1.1,.84,.52) + fleck*.29 + detail*.068);
-      vec3 water = ${basin ? "vec3(.355,.343,.274)" : "vec3(.155,.38,.415)"};
+      float shine = smoothstep(.13,.97,soil.b + .44*relief + gullies*.46 + fleck*.11);
+      vec3 ground = stone * (vec3(.3,.44,.62) + shine*vec3(1.1,.84,.52) + fleck*.29 + detail*.102);
+      vec3 water = ${basin ? "vec3(.227,.398,.412)" : "vec3(.165,.395,.418)"};
       float shore = soil.g + .053*detail;
-      float channel = smoothstep(.52,.84,shore)*(1.-smoothstep(0.,.09,margin));
-      ground += vec3(.18,.12,.05)*smoothstep(.25,.59,shore)*shine;
-      ground = mix(ground,water+shine*.08+fleck*.1+detail*.085,channel*.7);
+      float channel = smoothstep(.12,.58,shore)*(1.-smoothstep(0.,.09,margin));
+      ground += vec3(.13,.09,.05)*smoothstep(.25,.59,shore)*shine;
+      ground = mix(ground,water+shine*.145+fleck*.1+detail*.075,channel*.94);
 
       // The lower haze stays in the folds of the relief. Nearer clouds
       // are independent composited layers above this one draw.
@@ -94,16 +93,18 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
     }`);
   gl.linkProgram(program);
 
-  // Pack height, approximate channels, sun visibility and a noise source.
-  const n = 160;
-  const heights = relief(n, key), bed = heights.slice();
-  carveRivers(bed, n, key);
+  // The actual waterline and the terrain meet on the same grid as the game.
+  const n = Math.sqrt(heights.length);
   const pixels = new Uint8ClampedArray(4 * n * n);
   const random = seededRandom(key ^ 274632);
   for (let i = 0; i < heights.length; i++) {
     const x = i % n;
-    const dx = x && x < n - 1 ? (heights[i - 1] - heights[i + 1]) * n / 512 : 0;
-    const dz = i >= n && i < heights.length - n ? (heights[i - n] - heights[i + n]) * n / 512 : 0;
+    // Keep fine light at the bank but integrate the grade across a few
+    // cells inland so a runoff channel cannot alias into stripes.
+    const dx = x >= 3 && x < n - 3 ? (heights[i - 1] - heights[i + 1]
+      + heights[i - 3] - heights[i + 3]) * n / 2048 : 0;
+    const dz = i >= 3 * n && i < heights.length - 3 * n ? (heights[i - n] - heights[i + n]
+      + heights[i - 3 * n] - heights[i + 3 * n]) * n / 2048 : 0;
     let light = (bearing * dx + pitch - dz) / Math.sqrt(1 + dx * dx + dz * dz);
     // Trace the ridge shadow towards the same seeded sun as the live valley.
     for (let j = 1; j * n <= i && j <= 24; j++) {
@@ -112,8 +113,8 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
       const ridge = heights[i - x - j * n + u];
       if (ridge > heights[i] + pitch * 256 * j / n) { light *= 0.12; break; }
     }
-    pixels[4 * i] = heights[i] * 255 / 60;
-    pixels[4 * i + 1] = (heights[i] - bed[i]) * 176;
+    pixels[4 * i] = (heights[i] + depth[i]) * 255 / 60;
+    pixels[4 * i + 1] = depth[i] * 530;
     pixels[4 * i + 2] = 48 + light * 201;
     pixels[4 * i + 3] = random() * 255;
   }
@@ -121,6 +122,10 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
     console.warn("Opening shader failed", gl.getProgramInfoLog(program));
     return;
   }
+  // The cloud bake used this same context. Reset its targets even if
+  // texture allocation or image transfer failed halfway through.
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.activeTexture(gl.TEXTURE0);
   gl.useProgram(program);
   gl.enable(gl.DEPTH_TEST);
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
@@ -135,7 +140,7 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
     canvas.height = height;
     gl.viewport(0, 0, width, height);
     gl.uniform2f(uniform("frame"), width / height, inset);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 2 * n * (n - 1));
   }
   resize(frame);
