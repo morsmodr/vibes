@@ -1,4 +1,6 @@
 // Play the untouched valley off both the render thread and the live simulation.
+import { loadKernel } from "./reach/kernel.ts";
+import { couple } from "./reach/year.ts";
 import { act, advanceYear, createYear, type leftAlone } from "./year.ts";
 import { RULE_STEPS } from "./tuning.ts";
 import { recordRunoff, type Trace } from "./hud/runoff.ts";
@@ -9,10 +11,12 @@ export interface Comparison extends ReturnType<typeof leftAlone> {
   losses: UntouchedLoss[];
 }
 
-self.onmessage = ({ data: seed }: MessageEvent<number>) => {
+self.onmessage = async ({ data }: MessageEvent<number | {seed: number; bed: Float32Array}>) => {
+  const seed = typeof data === "number" ? data : data.seed;
   // Play leftAlone's three starts once, sampling at rule ticks while the
   // incoming pipes are still available. The final depths can't tell us this.
   const year = createYear(seed);
+  if (typeof data !== "number") couple(year, data.bed, await loadKernel());
   const { game } = year;
   const runoff = recordRunoff();
   while (game.mode !== "over") {

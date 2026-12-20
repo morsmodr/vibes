@@ -6,6 +6,7 @@ export const study = url.pathname.endsWith("/look.html");
 const landscape = params.get("landscape");
 const explicit = landscape === "alpine" || landscape === "basin";
 export const practice = explicit || params.has("seed");
+export const integrated = practice && !study && params.has("integrated");
 const today = Number(new Date().toISOString().slice(0, 10).replaceAll("-", ""));
 const raw = Number(params.get("seed") ?? (study || practice ? 42 : today));
 export const requested = Number.isSafeInteger(raw) ? raw : 42;

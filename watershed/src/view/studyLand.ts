@@ -15,12 +15,10 @@ export function createLand(...args: Parameters<typeof original>) {
   const land = original(...args);
   if (!detailed && !occlusion) return land;
   const [scene, n, cell, heights] = args;
-  const first = scene.userData.firstWater;
   let patches: ReturnType<typeof scatter>[] = [];
   let site: ReturnType<typeof bakeHabitat> | undefined;
-  scene.userData.firstWater = () => {
-    first();
-    if (scene.userData.firstWater || !waterDepth) return;
+  scene.userData.onRelief = () => {
+    if (!waterDepth) return;
     const start = performance.now();
     scene.userData.clearSites?.();
     const grid = scene.children.find(
@@ -46,7 +44,7 @@ export function createLand(...args: Parameters<typeof original>) {
     }
     const stones: THREE.InstancedMesh[] = [];
     if (occlusion) site = bakeHabitat(heights, waterDepth, trees, stones);
-    if (detailed) patches = populate(scene, n, cell, heights, waterDepth, grid.geometry, site?.field);
+    if (detailed) patches = populate(scene, n, cell, heights, waterDepth, grid.geometry, site?.field, land.sampleHeight);
     stones.push(...patches.filter((b) => b.mesh.castShadow).map((b) => b.mesh));
     site?.contacts();
     const clear = scene.userData.clearSites;
@@ -89,6 +87,7 @@ function populate(
   depth: Float32Array,
   g: THREE.BufferGeometry,
   field?: Uint8Array,
+  sampleHeight?: (x: number, y: number) => number | undefined,
 ) {
   const compact = mode === "balanced";
   const random = seededRandom(key ^ 0x713d55),
@@ -110,6 +109,8 @@ function populate(
   const blades = batch(grassTuft(), grassMaterial(), basin ? 18000 : compact ? 86000 : 185000);
   const cellIndex = (u: number, v: number) => Math.round(v) * n + Math.round(u);
   function height(u: number, v: number) {
+    const hit = sampleHeight?.(u, v);
+    if (hit !== undefined) return hit;
     const x = Math.floor(u),
       z = Math.floor(v),
       i = x + z * n,

@@ -24,18 +24,17 @@ export function currentTexture(n: number) {
 const palette = lightPalette(basin);
 
 export function createWater(n: number, cell: number, terrainTex: THREE.DataTexture, depthAt: DepthAt,
-  current: THREE.DataTexture) {
+  current: THREE.DataTexture, apron = 12) {
   const last = int(n - 1);
   const clampI = clamp as unknown as (v: IntNode, lo: IntNode, hi: IntNode) => IntNode; // the typings only allow floats
   const clampXY = (x: IntNode, y: IntNode) => [clampI(x, int(0), last), clampI(y, int(0), last)] as const;
   const i = int(vertexIndex);
   // Let the outer waterline meet the continuation of the hills. The
   // extra vertices only read edge samples, never extend the simulation.
-  const apron = 12;
   const width = int(n + 2 * apron);
   const [x, y] = clampXY(i.mod(width).sub(apron), i.div(width).sub(apron));
   const outside = positionLocal.x.abs().max(positionLocal.z.abs()).sub((n - 1) * cell / 2).max(0);
-  const reach = varying(outside.div(apron * cell));
+  const reach = varying(outside.div(Math.max(1, apron) * cell));
   const d = depthAt(x, y);
   const ground = textureLoad(terrainTex, ivec2(x, y)).r;
   const center = ground.add(d);

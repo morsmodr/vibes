@@ -12,10 +12,10 @@ export function displayDepth(sim: WaterSim, i: number) {
   if (x < 1 || x >= n - 1 || z < 1 || z >= n - 1) return d;
   let incoming = 0,
     outgoing = 0;
-  for (const side of [0, 1, 2, 3] as const) {
-    const j = i + [-1, 1, -n, n][side];
+  for (let side = 0; side < 4; side++) {
+    const j = i + (side === 0 ? -1 : side === 1 ? 1 : side === 2 ? -n : n);
     if (depth[j] <= 0.012) continue;
-    const flux = sim.inflow(x, z, side);
+    const flux = sim.inflow(x, z, side as 0 | 1 | 2 | 3);
     incoming = Math.max(incoming, flux);
     outgoing = Math.max(outgoing, -flux);
   }

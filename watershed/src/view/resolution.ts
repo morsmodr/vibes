@@ -1,0 +1,47 @@
+import type { WebGPURenderer } from "three/webgpu";
+
+// Respond to sustained frame pressure, not a single shader compile,
+// resize, GC pause, or tab switch. The canvas size is independent of
+// the HUD, ray casting, simulation resolution and the shadow cache.
+export function frameBudget(renderer: WebGPURenderer) {
+  const scales = [1, 0.92, 0.86, 0.78, 0.71];
+  let level = 0,
+    base = 1,
+    frames = 0,
+    start = 0,
+    good = 0;
+  function apply() {
+    renderer.setPixelRatio(base * scales[level]);
+    frames = good = start = 0;
+  }
+  function resize() {
+    base = Math.min(devicePixelRatio, Math.sqrt(1_024_000 / (innerWidth * innerHeight)));
+    // Start with headroom for the moving camera and initial shadow pass.
+    level = base * base * innerWidth * innerHeight > 850_000 ? 2 : 0;
+    apply();
+  }
+  function sample(now: number) {
+    if (!start || now - start > 1200) {
+      start = now;
+      frames = 0;
+      return;
+    }
+    frames++;
+    const elapsed = now - start;
+    if (elapsed < 480) return;
+    const ms = elapsed / frames;
+    start = now;
+    frames = 0;
+    if (ms > 17.55 && level < scales.length - 1) {
+      level += ms > 21 && level < scales.length - 2 ? 2 : 1;
+      apply();
+    } else if (level > 0 && ms < 16.98) {
+      // Several seconds of headroom before increasing detail again.
+      if (++good === 8) {
+        level--;
+        apply();
+      }
+    } else good = 0;
+  }
+  return { resize, sample };
+}

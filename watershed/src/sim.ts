@@ -33,13 +33,29 @@ export class WaterSim {
 
   // Optional physical extent and sealed perimeter for coupled-domain studies.
   // The normal game retains its 256-unit span and open ghost ring.
+  private readonly kernel?: import("./reach/kernel.ts").Kernel;
   private readonly sealed: boolean;
   evaporationLoss = 0;
   constructor(n: number, terrain: Float32Array, depth: Float32Array = new Float32Array(n * n),
-    domain?: { span: number; sealed: boolean }) {
+    domain?: { span: number; sealed: boolean; kernel?: import("./reach/kernel.ts").Kernel }) {
     this.sealed = domain?.sealed ?? false;
     this.n = n;
     this.cellArea = ((domain?.span ?? 256) / n) ** 2;
+    if (domain?.kernel) {
+      const k = domain.kernel;
+      if (!this.sealed || this.cellArea !== 1 || n*n !== k.depth.length) throw new Error("Incompatible reach grid");
+      this.kernel = k;
+      this.terrain = k.terrain;
+      this.depth = k.depth;
+      this.terrain.set(terrain);
+      this.depth.set(depth);
+      this.surface = k.surface;
+      this.fluxL = k.fluxL;
+      this.fluxR = k.fluxR;
+      this.fluxT = k.fluxT;
+      this.fluxB = k.fluxB;
+      return;
+    }
     this.terrain = terrain;
     this.depth = depth;
     const padded = (n + 2) * (n + 2);
@@ -51,7 +67,15 @@ export class WaterSim {
   }
 
   step(dt: number, count = 1): void {
-    for (let c = 0; c < count; c++) this.stepOnce(dt);
+    if (!this.kernel) {
+      for (let c = 0; c < count; c++) this.stepOnce(dt);
+      return;
+    }
+    for (let c = 0; c < count; c++) {
+      const shortfall = this.kernel.step(dt, (this.rain - this.evaporation) * dt);
+      this.evaporationLoss += Math.max(0, this.n * this.n * this.evaporation * dt - shortfall);
+      for (const sp of this.springs) this.depth[sp.index] += sp.rate * dt;
+    }
   }
 
   /** Net volume per simulation second entering a cell on the last step.

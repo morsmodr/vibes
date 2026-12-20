@@ -1,6 +1,4 @@
-import { detailed } from "./studyMode.ts";
 import * as THREE from "three/webgpu";
-import { basin, key } from "./place.ts";
 import { subdivide } from "./subdivide.ts";
 import type { Rect } from "../terrain.ts";
 
@@ -44,7 +42,7 @@ function* weathering(position: THREE.BufferAttribute | THREE.InterleavedBufferAt
 // Compare a local bench with the surrounding hillside. A summed area
 // table keeps both window sizes constant cost. This broad underlying
 // structure survives a brush stroke. Local runoff marks do not.
-function* shoulders(position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, n: number) {
+function* shoulders(basin: boolean, position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, n: number) {
   const stride = n + 1;
   const sum = new Float64Array(stride * stride);
   for (let z = 0; z < n; z++) {
@@ -74,7 +72,7 @@ function* shoulders(position: THREE.BufferAttribute | THREE.InterleavedBufferAtt
 
 // Only split the exposed slopes. The reservoir, riverbed and editable
 // flats keep the exact simulation triangles, as does the shared perimeter.
-export function* relief(source: THREE.BufferGeometry, n: number, depth: Float32Array, cell: number) {
+export function* relief(source: THREE.BufferGeometry, n: number, depth: Float32Array, cell: number, key: number, basin: boolean, detailed: boolean) {
   const base = source.getIndex()!.array;
   const position = source.getAttribute("position"), normal = source.getAttribute("normal");
   const count = n * n;
@@ -101,7 +99,7 @@ export function* relief(source: THREE.BufferGeometry, n: number, depth: Float32A
     exposure.addUpdateRange(y0 * n, (y1 - y0) * n);
   }
   updateExposure(0, 0, n, n);
-  source.setAttribute("shoulder", yield* shoulders(position, n));
+  source.setAttribute("shoulder", yield* shoulders(basin, position, n));
   const mask = new Float32Array(count);
   const { smoothstep } = THREE.MathUtils;
   for (let z = 2; z < n - 2; z++) {

@@ -4,7 +4,8 @@ import { fallingRain } from "./rain.ts";
 import { landing } from "./landing.ts";
 import { course } from "./approach.ts";
 import { descent, firstPaint, matchEye } from "./flyover.ts";
-import { basin, study } from "./place.ts";
+import { frameBudget } from "./resolution.ts";
+import { basin, study, integrated } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
 
 import * as THREE from "three/webgpu";
@@ -30,12 +31,13 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   const tasks = (globalThis as { scheduler?: { yield?(): Promise<void> } }).scheduler;
   const yieldTask = () => tasks?.yield?.() ?? new Promise<void>(resolve => setTimeout(resolve, 0));
   if (!study) await yieldTask();
-  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL: !gpu });
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: !integrated, forceWebGL: !gpu });
   if (!study && !gpu) await yieldTask();
   await renderer.init();
   const fallback = !("isWebGPUBackend" in renderer.backend);
   if (!study && fallback) await yieldTask();
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const budget = integrated ? frameBudget(renderer) : undefined;
+  if (!budget) renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
@@ -166,6 +168,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
 
   function resize() {
     const w = innerWidth, h = innerHeight;
+    budget?.resize();
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -287,6 +290,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       if (startup === "warming") return;
       if (startup === "idle" && fly) return void prepare();
       fly?.();
+      budget?.sample(performance.now());
       renderer.render(scene, camera);
       return true;
     },

@@ -1,6 +1,8 @@
 import "./style.css";
 import type { Action, YearState } from "./contract.ts";
-import { key as SEED, practice as PRACTICE } from "./view/place.ts";
+import { width, at } from "./reach/domain.ts";
+import { reachFrame } from "./reach/frame.ts";
+import { integrated, key as SEED, practice as PRACTICE } from "./view/place.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
 import { STEPS_PER_RUN_SECOND, type YearRecord } from "./year.ts";
 import * as THREE from "three/webgpu";
@@ -69,8 +71,10 @@ let record: YearRecord | undefined;
 let gameReceived = 0;
 let edits = 0; // terrain patches shown, for headless checks
 
-/** Ground height at a fractional cell, bilinear. */
+/** Intersect the live surface when available, otherwise the regular grid. */
 function heightAt(x: number, y: number) {
+  const hit = land?.sampleHeight?.(x, y);
+  if (hit !== undefined) return hit;
   const h = terrain!;
   const x0 = Math.max(0, Math.min(N - 2, Math.floor(x))), y0 = Math.max(0, Math.min(N - 2, Math.floor(y)));
   const fx = Math.min(1, Math.max(0, x - x0)), fy = Math.min(1, Math.max(0, y - y0));
@@ -211,7 +215,7 @@ function showWorld(n: number, h: Float32Array, p: Phase[], depthAt: DepthAt, cur
     }
   }
   groundHistory.push(h.slice());
-  scene.add(createWater(n, CELL, land.texture, depthAt, current));
+  if (!integrated) scene.add(createWater(n, CELL, land.texture, depthAt, current));
   markers = createMarkers(scene, camera, n, CELL, heightAt, depthAt);
   phases = p;
   hud.setYear(p);
@@ -244,7 +248,7 @@ function saveResult() {
 }
 
 function compareValley() {
-  if (baseline || comparison) return;
+  if (baseline || comparison || (integrated && !groundHistory[0])) return;
   try {
     const worker = new Worker(new URL("./comparison.worker.ts", import.meta.url), { type: "module" });
     baseline = worker;
@@ -257,7 +261,7 @@ function compareValley() {
     }
     worker.onmessage = (e: MessageEvent<Comparison>) => done(e.data);
     worker.onerror = () => done();
-    worker.postMessage(SEED);
+    worker.postMessage(integrated ? { seed: SEED, bed: groundHistory[0] } : SEED);
   } catch {
     baseline?.terminate();
     baseline = undefined;
@@ -265,8 +269,13 @@ function compareValley() {
 }
 
 function showGame(g: YearState) {
+  if (integrated && g.season === 1 && g.mode === "planning") compareValley();
   if (game?.mode !== g.mode) {
-    if (g.mode === "playing" && terrain) groundHistory[g.season + 1] = terrain.slice();
+    if (g.mode === "playing" && terrain) {
+      timing.target = performance.timeOrigin + performance.now();
+      timing.lagMs = timing.computeLag = 0;
+      groundHistory[g.season + 1] = terrain.slice();
+    }
     cancelTool();
     edgeLights.clear();
     pressed.clear();
@@ -294,25 +303,64 @@ function showGame(g: YearState) {
 function workerSim() {
   const { worker, listen } = simulation();
   const send = (msg: ToWorker, transfer: Transferable[] = []) => worker.postMessage(msg, transfer);
-  const current = currentTexture(N);
+  let original: Float32Array | undefined;
+  const current = currentTexture(integrated ? width : N);
+  const river = integrated ? reachFrame() : undefined;
+  function grid(source: Float32Array) {
+    return new THREE.DataTexture(source, width, width, THREE.RedFormat, THREE.FloatType);
+  }
+  const depth = river && grid(river.river), bed = river && grid(river.bed);
   let depthTex: THREE.DataTexture | null = null;
   listen(msg => {
     if (msg.type === "ground") {
+      if (integrated) { original = msg.heights; return; }
       terrain = msg.heights;
       land = createLand(scene, N, CELL, terrain);
       land.prepareGround();
     } else if (msg.type === "terrain") {
       depthData = new Float32Array(msg.n * msg.n);
       depthTex = floatTexture(msg.n, depthData);
+      if (river && depth && bed && msg.mesh) {
+        terrain = msg.terrain;
+        land = createLand(scene, N, CELL, terrain, msg.mesh, msg.outer, original);
+        original = undefined;
+        land.prepareGround();
+        scene.add(createWater(width, CELL, bed, (x, y) => textureLoad(depth, ivec2(x, y)).r, current.map, 0));
+      }
       const tex = depthTex;
       showWorld(msg.n, msg.terrain, msg.phases, (x, y) => textureLoad(tex, ivec2(x, y)).r, current.map);
     } else if (msg.type === "patch") {
       const { rect, data } = msg;
-      for (let r = 0; r < rect.h; r++) terrain!.set(data.subarray(r * rect.w, (r + 1) * rect.w), (rect.y0 + r) * N + rect.x0);
+      // A planning stroke changes ground, never depth or velocity.
+      // Preserve the thin-sheet correction already in the display bed.
+      for (let r = 0; r < rect.h; r++) {
+        const start = (rect.y0 + r) * N + rect.x0;
+        const row = data.subarray(r * rect.w, (r + 1) * rect.w);
+        if (river) {
+          const target = at(rect.x0, rect.y0 + r);
+          for (let x = 0; x < rect.w; x++) {
+            river.bed[target + x] = row[x] + (depthData![start + x] - river.river[target + x]);
+          }
+        }
+        terrain!.set(row, start);
+      }
+      if (bed) bed.needsUpdate = true;
       applyPatch(rect);
     } else if (msg.type === "water") {
       if (depthData && depthTex) {
-        const frame = waterFrame(depthData.length, msg.buffer);
+        const now = performance.timeOrigin + performance.now();
+        timing.step = msg.step;
+        timing.target = msg.target;
+        timing.samples++;
+        timing.computeLag = msg.sent - msg.target;
+        timing.lagMs = now - msg.target;
+        const full = integrated ? reachFrame(msg.buffer) : undefined;
+        const frame = full ?? waterFrame(depthData.length, msg.buffer);
+        if (river && depth && bed && full) {
+          river.river.set(full.river);
+          river.bed.set(full.bed);
+          depth.needsUpdate = bed.needsUpdate = true;
+        }
         depthData.set(frame.depth);
         current.data.set(frame.current);
         current.map.needsUpdate = true;
@@ -428,10 +476,11 @@ window.addEventListener("pagehide", e => {
 window.addEventListener("pageshow", e => { if (e.persisted) compareValley(); });
 
 let frames = 0, fps = 0, fpsStart = performance.now(), last = performance.now();
-const timing = { frameMs: 0 }; // exposed for headless measurement
+const timing = { frameMs: 0, target: 0, lagMs: 0, computeLag: 0, step: 0, samples: 0 }; // exposed for headless measurement
 (window as unknown as { watershed: object }).watershed = {
   timing,
   get stats() { return stats; },
+  integrated,
   get fps() { return fps; },
   get game() { return interactive ? game : null; },
   get result() { return result; },
@@ -446,6 +495,7 @@ const timing = { frameMs: 0 }; // exposed for headless measurement
 };
 
 renderer.setAnimationLoop(() => {
+  if (game?.mode === "playing" && timing.step) timing.lagMs = performance.timeOrigin + performance.now() - timing.target;
   const t0 = performance.now();
   const dt = Math.min(0.1, (t0 - last) / 1000);
   last = t0;
@@ -461,7 +511,10 @@ renderer.setAnimationLoop(() => {
   if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
   const editing = (canEdit() || homeMap.brush) && !(pointer.down && pointer.onRoof && !pointer.dragged);
   const hit = editing && !overRoof && (brush !== "plant" || (game?.farms.length ?? 0) < MAX_FARMS) ? pick() : null;
-  markers?.ring(brush === "plant" ? null : hit, radius / CELL);
+  // Include the real brush material in the initial scene compile.
+  // The zero-radius line is degenerate and never covers a pixel.
+  if (integrated && !interactive) markers?.ring({ x: half, y: half }, 0);
+  else markers?.ring(brush === "plant" ? null : hit, radius / CELL);
   const delay = pointer.dragged ? TOUCH_DRAG_MS : TOUCH_HOLD_MS;
   if (pointer.down && hit && brush !== "plant" && (!pointer.touch || t0 - pointer.since > delay)) {
     act({ type: brush, ...hit, radius, amount: BRUSH_RATE * dt });

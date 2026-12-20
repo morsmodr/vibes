@@ -1,5 +1,5 @@
 import type { FromWorker, ToWorker } from "../sim.worker.ts";
-import { basin, key } from "./place.ts";
+import { basin, key, integrated } from "./place.ts";
 
 // The entry point and the renderer must request precisely the same pair.
 export const surfaces = [
@@ -49,7 +49,7 @@ function start() {
     }
     deliver(data);
   };
-  worker.postMessage({ type: "init", seed: key } satisfies ToWorker);
+  worker.postMessage({ type: "init", seed: key, integrated } satisfies ToWorker);
   return {
     worker,
     onSurface(show: Preview) { surface = show; },

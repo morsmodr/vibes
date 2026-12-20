@@ -3,7 +3,7 @@ import { habitat, surfaces } from "./topsoil.ts";
 import { occlusion } from "./studyMode.ts";
 import { sandstonePixels, sectionHeight } from "./materials.ts";
 import { rockSurface, debris } from "./strata.ts";
-import { basin, key } from "./place.ts";
+import { basin, key, integrated } from "./place.ts";
 import * as THREE from "three/webgpu";
 import { attribute, cameraPosition, cross, dFdx, dFdy, dot, float, Fn, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, uv, varying, vec2, vec3 } from "three/tsl";
 import { field, groundLight, storm } from "./atmosphere.ts";
@@ -347,13 +347,14 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     const site = texture(habitat,p.xz.div(256).add(.5));
     const cover = site.b.mul(dry).mul(quiet.add(.32).clamp());
     land = mix(land,vec3(.125,.071,.031).mul(variation),cover.mul(.58));
-    land = land.mul(site.g.mul(-.66).add(1)).mul(site.r.mul(-.37).add(1));
+    const edge = integrated ? smoothstep(0.445, 0.5, border.x.max(border.y)).oneMinus() : float(1);
+    land = land.mul(site.g.mul(edge).mul(-.66).add(1)).mul(site.r.mul(edge).mul(-.37).add(1));
     bounce = land.mul(basin ? vec3(.16,.075,.043) : vec3(.046,.063,.080))
-      .mul(site.r).mul(storm.mul(-.82).add(1));
+      .mul(site.r).mul(edge).mul(storm.mul(-.82).add(1));
   }
   const albedo = land.mul(incident).mul(wet.max(stain).mul(-.47).add(1));
   const viewNormal = transformNormalToView(normalize(wallNormal.add(tangent)));
-  if(mapped){
+  if(mapped || (integrated && beyond)){
     const material = new THREE.MeshStandardNodeMaterial();
     material.normalNode = viewNormal;
     material.colorNode = albedo.mul(pores.mul(.52).add(.48));

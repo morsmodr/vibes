@@ -3,7 +3,10 @@ import { riverCell, surveyed } from "./framing.ts";
 import { contacts } from "./contact.ts";
 import { relief } from "./relief.ts";
 import { bearing, pitch } from "./light.ts";
-import { basin, study } from "./place.ts";
+import { surveyedLand, sampleSurvey } from "./surveyedLand.ts";
+import type { Survey } from "../reach/survey.ts";
+import { detailed } from "./studyMode.ts";
+import { basin, study, key } from "./place.ts";
 // The ground: a mesh of the heightfield, its colours, and the texture the water shader reads.
 
 import { nearestWater } from "../houses.ts";
@@ -11,45 +14,12 @@ import { groves } from "./groves.ts";
 import { talus } from "./stone.ts";
 import { ground } from "./ground.ts";
 import { createRanges } from "./ranges.ts";
-import { attribute, float, texture as sample, uv, vec2 } from "three/tsl";
+import { positionLocal, vec3, attribute, float, texture as sample, uv, vec2 } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { valleyFocus, type Rect } from "../terrain.ts";
 
-/** An n×n vertex grid in the XZ plane, centred, cell world units apart; vertex i = row * n + col. */
-export function gridGeometry(n: number, cell: number) {
-  // Both water and land used to grow four JS arrays, copy them to the
-  // GPU layout and rotate every vertex. Write straight into the final grid.
-  const last = n - 1, half = last * cell / 2;
-  const positions = new Float32Array(n * n * 3);
-  const normals = new Float32Array(positions.length);
-  const uv = new Float32Array(n * n * 2);
-  const Index = n * n > 65535 ? Uint32Array : Uint16Array;
-  const indices = new Index(last * last * 6);
-  let k = 0;
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      const i = y * n + x;
-      positions[3 * i] = x * cell - half;
-      positions[3 * i + 2] = y * cell - half;
-      normals[3 * i + 1] = 1;
-      uv[2 * i] = x / last;
-      uv[2 * i + 1] = 1 - y / last;
-      if (x === last || y === last) continue;
-      indices[k++] = i;
-      indices[k++] = i + n;
-      indices[k++] = i + 1;
-      indices[k++] = i + n;
-      indices[k++] = i + n + 1;
-      indices[k++] = i + 1;
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setIndex(new THREE.BufferAttribute(indices, 1));
-  g.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  g.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
-  g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-  return g;
-}
+import { gridGeometry, grade } from "./grid.ts";
+export { gridGeometry };
 
 function gridTexture(n: number, data: Float32Array) {
   const t = new THREE.DataTexture(data, n, n, THREE.RedFormat, THREE.FloatType);
@@ -122,7 +92,7 @@ function ridgeLight(n: number, cell: number, heights: Float32Array, geometry: TH
 }
 
 /** Adds the ground to the scene. heights is shared, not copied: edit it, then call patch. */
-export function createLand(scene: THREE.Scene, n: number, cell: number, heights: Float32Array) {
+export function createLand(scene: THREE.Scene, n: number, cell: number, heights: Float32Array, survey?: Survey, outerBed?: Float32Array, original?: Float32Array) {
   const initial = study ? valleyFocus(heights, n) : undefined;
   const half = (n - 1) / 2;
   const index = (p: number) => THREE.MathUtils.clamp(Math.round(p / cell + half), 0, n - 1);
@@ -177,7 +147,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     col.needsUpdate = true;
     ranges.patch();
     yield;
-    const rock = yield* relief(geometry, n, waterDepth, cell);
+    const rock = survey ? surveyedLand(geometry, survey, n) : yield* relief(geometry, n, waterDepth, cell, key, basin, detailed);
     slopeMesh = rock;
     mesh.geometry = rock.geometry;
     scene.add(stones.mesh, trees.mesh, trees.brush);
@@ -201,6 +171,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     if (target >= 0) aim(target % n, Math.floor(target / n));
     else aim(focus.x, focus.y);
     delete scene.userData.firstWater;
+    scene.userData.onRelief?.();
   }
   function run(work: Generator) {
     function advance() {
@@ -251,20 +222,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
         if (waterDepth && waterDepth[i] >= 0.075) soakedVersion = -1;
         // Keep bank details at low elevations. Blend the high ridges
         // toward their broader grade to soften isolated bright facets.
-        const w = Math.max(0, x - 3), e = Math.min(n - 1, x + 3);
-        const a = Math.max(0, y - 3) * n, b = Math.min(n - 1, y + 3) * n;
-        const nw = heights[a + w], ne = heights[a + e], sw = heights[b + w], se = heights[b + e];
-        const west = heights[y * n + w], east = heights[y * n + e];
-        const north = heights[a + x], south = heights[b + x];
-        const broadX = (nw + 3 * west + sw - ne - 3 * east - se) / (30 * cell);
-        const broadZ = (nw + 3 * north + ne - sw - 3 * south - se) / (30 * cell);
-        const fineX = (heights[i - (x > 0 ? 1 : 0)] - heights[i + (x < n - 1 ? 1 : 0)]) / (2 * cell);
-        const fineZ = (heights[i - (y > 0 ? n : 0)] - heights[i + (y < n - 1 ? n : 0)]) / (2 * cell);
-        const crest = smoothstep(h, 13, 34);
-        const fine = 0.38 + (0.62 - 0.21 * crest) * smoothstep(fineX * fineX + fineZ * fineZ, 0.12, 0.83);
-        const dx = THREE.MathUtils.lerp(broadX, fineX, fine);
-        const dz = THREE.MathUtils.lerp(broadZ, fineZ, fine);
-        const hollow = (nw + ne + sw + se + 2 * (west + east + north + south) - 12 * h) / (19 * cell);
+        const { dx, dz, hollow } = grade(heights, n, cell, x, y);
         soil(c, h, Math.sqrt(dx * dx + dz * dz), hollow);
         const exposure = THREE.MathUtils.clamp(-hollow + dx * 0.33, -1, 1);
         c.lerp(exposure > 0 ? grass : moss, Math.abs(exposure) * (1 - smoothstep(h, 13, 25)) * 0.6);
@@ -282,6 +240,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   }
   // sample the same CPU depth as the surface, but interpolate the soil response
   const moisture = new Uint8Array(2 * n * n);
+  const sampleHeight = survey ? sampleSurvey(survey, n, moisture) : undefined;
   const wet = new THREE.DataTexture(moisture, n, n, THREE.RGFormat);
   wet.minFilter = wet.magFilter = THREE.LinearFilter;
   wet.needsUpdate = true;
@@ -290,6 +249,12 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const footprints = contacts(n, cell);
   const contact = sample(footprints.map, soilUV).r;
   const material = ground(wetness.r, wetness.g, undefined, contact);
+  if (survey) {
+    // Fade only sub-cell displacement as the wet margin moves. Lattice
+    // vertices have zero residual and stay on the hydraulic bed.
+    const offset = attribute("relief", "float").mul(wetness.g.mul(8).min(1));
+    material.positionNode = vec3(positionLocal.x, positionLocal.y.sub(offset), positionLocal.z);
+  }
   const refreshLight = ridgeLight(n, cell, heights, geometry);
   const penumbra = attribute("penumbra", "vec4");
   // Three passes the filtered shadow here even though its type declares a zero-argument callback.
@@ -337,12 +302,12 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   };
   mesh.receiveShadow = true;
   mesh.castShadow = true;
-  const ranges = createRanges(n, cell, heights, colors, normal, wet);
+  const ranges = createRanges(n, cell, heights, colors, normal, wet, outerBed, original);
   const texture = gridTexture(n, heights); // shares the array, so edits reach the water shader
   scene.add(mesh, ranges.mesh);
 
   return {
-    prepareGround, refreshGround,
+    prepareGround, refreshGround, sampleHeight,
     /** Ground heights as a texture, for shaders. */
     texture,
     /** Shows the cells of rect after their heights changed. */

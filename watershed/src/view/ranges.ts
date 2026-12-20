@@ -1,3 +1,4 @@
+import { at, pad } from "../reach/domain.ts";
 import { subdivide } from "./subdivide.ts";
 import { balance, bearing, warmth } from "./light.ts";
 import { horizon } from "./horizon.ts";
@@ -8,7 +9,7 @@ import * as THREE from "three/webgpu";
 
 // Square rings share the exact vertex spacing of the outermost playable row.
 // Each successive ring takes a longer step. Only the inner seam needs updates.
-export function createRanges(n: number, cell: number, heights: Float32Array, inner: Float32Array, normals: THREE.BufferAttribute, soil: THREE.DataTexture) {
+export function createRanges(n: number, cell: number, heights: Float32Array, inner: Float32Array, normals: THREE.BufferAttribute, soil: THREE.DataTexture, outerBed?: Float32Array, original?: Float32Array) {
   const half = (n - 1) * cell / 2;
   const edge: number[] = [];
   for (let i = 0; i < n - 1; i++) edge.push(i);
@@ -20,7 +21,7 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   // step. This avoids long spokes at high zoom and saves distant vertices.
   const rings: { d: number; side: number; start: number }[] = [];
   let count = 0;
-  const step = (d: number) => cell + 0.052 * d;
+  const step = (d: number) => outerBed && d <= pad ? cell : cell + 0.052 * d;
   for (let d = 0; ; d += step(d)) {
     const side = Math.round(2 * (half + d) / step(d));
     rings.push({ d, side, start: count });
@@ -38,7 +39,7 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   const color = new THREE.Color();
   const grass = new THREE.Color(basin ? "#b6703e" : "#738d61"), rock = new THREE.Color(basin ? "#a95f45" : "#586e6c");
 
-  const { noise, ridgeHeight } = horizon({ key, basin, bearing, balance, warmth }, heights, n);
+  const { noise, ridgeHeight } = horizon({ key, basin, bearing, balance, warmth }, original ?? heights, n);
   const ice = new THREE.Color(basin ? "#fdba64" : "#fff8ed"), slate = new THREE.Color(basin ? "#b96332" : "#465d67");
 
   // Subcell sampling avoids steps where the widening rings no longer
@@ -56,7 +57,12 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
     const pz = THREE.MathUtils.clamp((z * scale + half) / cell, 0, n - 1);
     const blend = THREE.MathUtils.smoothstep(d, 0, 38 + 18 * warp);
     const far = ridgeHeight(x, z, d);
-    const h = blend === 1 ? far : THREE.MathUtils.lerp(read(heights, 1, 0, px, pz), far, blend);
+    let h = blend === 1 ? far : THREE.MathUtils.lerp(read(heights, 1, 0, px, pz), far, blend);
+    if (outerBed && d <= pad + 18) {
+      const i = Math.round(THREE.MathUtils.clamp(x + half, -pad, n - 1 + pad));
+      const j = Math.round(THREE.MathUtils.clamp(z + half, -pad, n - 1 + pad));
+      h = THREE.MathUtils.lerp(outerBed[at(i, j)], h, THREE.MathUtils.smoothstep(d, pad, pad + 18));
+    }
     pos.setXYZ(index, x, h, z);
     color.copy(grass).lerp(rock, THREE.MathUtils.smoothstep(d, 0, 220));
     const high = THREE.MathUtils.smoothstep(h, 48, 92);
@@ -160,7 +166,7 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
     const relief = new Float32Array(capacity);
     for (let i = width; i < count; i++) {
       const d = Math.max(Math.abs(pos.getX(i)), Math.abs(pos.getZ(i))) - half;
-      const amount = THREE.MathUtils.smoothstep(d, 1, 42)
+      const amount = THREE.MathUtils.smoothstep(d, outerBed ? pad : 1, 42)
         * (0.1 + 0.58 * THREE.MathUtils.smoothstep(d, 265, 540));
       const offset = sums[i] / weights[i];
       relief[i] = THREE.MathUtils.clamp(-offset / (0.42 + d * 0.0028), -1, 1)
@@ -192,5 +198,6 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   const beyond = p.x.abs().max(p.y.abs()).sub(half);
   const damp = texture(soil, p.div(n * cell).add(0.5)).rg.mul(smoothstep(0, 9, beyond).oneMinus());
   const mesh = new THREE.Mesh(geometry, ground(damp.r, damp.g, beyond));
+  mesh.receiveShadow = !!outerBed;
   return { mesh, patch, build };
 }

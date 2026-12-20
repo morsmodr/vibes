@@ -2,6 +2,10 @@
 // buffer in flight, so a slow renderer never queues frames), sends back only the terrain cells
 // an edit changed, and reports timing.
 //
+import { loadKernel } from "./reach/kernel.ts";
+import { couple, type PlayableWater } from "./reach/year.ts";
+import type { Survey } from "./reach/survey.ts";
+import { reachFrame, packReach } from "./reach/frame.ts";
 import { packCurrent, waterFrame } from "./view/current.ts";
 import { recordRunoff, type Traces } from "./hud/runoff.ts";
 import type { Proposal } from "./planting.ts";
@@ -13,7 +17,7 @@ import { act, advanceYear, createYear, quote, type YearRecord, type YearRun } fr
 import type { Action, YearState } from "./contract.ts";
 
 export type ToWorker =
-  | { type: "init"; seed: number }
+  | { type: "init"; seed: number; integrated?: boolean }
   | { type: "buffer"; buffer: ArrayBuffer }
   | { type: "quote"; id: number; strokes: Action[] }
   | { type: "action"; action: Action };
@@ -23,14 +27,15 @@ export interface Stats {
   msPerStepP95: number; // 95th percentile of per-tick averages
   stepsPerSecond: number; // achieved, not target
   volume: number;
+  wasm: boolean;
   worldMs: number; // terrain generation and warm-up
 }
 
 export type FromWorker =
   | { type: "ground"; heights: Float32Array }
-  | { type: "terrain"; n: number; terrain: Float32Array; phases: Phase[] }
+  | { type: "terrain"; n: number; terrain: Float32Array; phases: Phase[]; mesh?: Survey; outer?: Float32Array }
   | { type: "patch"; rect: Rect; data: Float32Array }
-  | { type: "water"; buffer: ArrayBuffer }
+  | { type: "water"; buffer: ArrayBuffer; step: number; target: number; sent: number }
   | { type: "game"; game: YearState; record?: YearRecord }
   | { type: "quoted"; id: number; cost: number | string; left: number; field?: Proposal }
   | { type: "runoff"; traces: Traces }
@@ -44,13 +49,14 @@ const GAME_INTERVAL_MS = 100;
 const runoff = recordRunoff();
 let world: YearRun | null = null;
 let spare: ReturnType<typeof waterFrame> | null = null;
+let coupled: PlayableWater | undefined;
 let stepsDone = 0;
 let startTime = 0;
 let windowSteps = 0;
 let windowMs = 0;
 let windowStart = 0;
 let gameSent = 0;
-let worldMs = 0;
+let worldMs = 0, accelerated = false;
 let tickAverages: number[] = [];
 
 const post = (msg: FromWorker, transfer: Transferable[] = []) => self.postMessage(msg, transfer);
@@ -70,9 +76,12 @@ let dirty = false;
 function flush() {
   if (!dirty || !world || !spare) return;
   spare.depth.set(world.sim.depth);
-  packCurrent(world.sim, spare.current);
+  if (coupled) packReach(coupled.reach.sim, spare.depth.buffer);
+  else packCurrent(world.sim, spare.current);
   const { buffer } = spare.depth;
-  post({ type: "water", buffer }, [buffer]);
+  const sent = performance.timeOrigin + performance.now();
+  const target = startTime ? performance.timeOrigin + startTime + stepsDone * 1000 / STEPS_PER_SECOND : sent;
+  post({ type: "water", buffer, step: world.played, target, sent }, [buffer]);
   spare = null;
   dirty = false;
 }
@@ -82,6 +91,10 @@ function publish(record?: YearRecord) {
   gameSent = performance.now();
 }
 
+// A timer nesting clamp can add 4 ms even when a batch is overdue.
+// Use a task for catch-up without starving input and returned buffers.
+const resume = new MessageChannel();
+resume.port1.onmessage = tick;
 function tick() {
   if (!world) return;
   const now = performance.now();
@@ -90,6 +103,7 @@ function tick() {
   if (count > 0) {
     // Time the batch, not single steps: worker timers are coarsened to ~0.1 ms.
     const t0 = performance.now();
+    const before = world.played;
     // Sample at rule ticks, independent of wall-clock batching. Always stop
     // at the planning boundary, even if the worker has more steps due.
     for (let left = count; left > 0 && world.game.mode === "playing";) {
@@ -99,13 +113,15 @@ function tick() {
       if (world.played % RULE_STEPS === 0) runoff.sample(world);
     }
     const ms = performance.now() - t0;
-    stepsDone += due; // drop steps we could not afford rather than spiralling
-    windowSteps += count;
+    const advanced = world.played - before;
+    // Carry outstanding work across bounded batches in the coupled game.
+    stepsDone += coupled ? advanced : due;
+    windowSteps += advanced;
     windowMs += ms;
-    tickAverages.push(ms / count);
+    tickAverages.push(ms / advanced);
   }
 
-  dirty = true;
+  if (count > 0) dirty = true;
   flush();
   if (world.game.mode !== "playing") {
     post({ type: "runoff", traces: runoff.traces() });
@@ -124,7 +140,7 @@ function tick() {
         msPerStepP95: sorted[Math.floor(sorted.length * 0.95)] ?? 0,
         stepsPerSecond: (windowSteps * 1000) / (now - windowStart),
         volume: world.sim.volume(),
-        worldMs,
+        wasm: accelerated, worldMs,
       },
     });
     windowSteps = 0;
@@ -132,20 +148,33 @@ function tick() {
     windowStart = now;
     tickAverages = [];
   }
-  setTimeout(tick, 1000 / 60);
+  if (!coupled) return void setTimeout(tick, 1000 / 60);
+  // Aim for four steps per frame. Subtract the work we just did, and
+  // give the event loop a turn between batches so actions stay responsive.
+  const next = startTime + (stepsDone + RULE_STEPS) * 1000 / STEPS_PER_SECOND;
+  const wait = next - performance.now();
+  if (wait <= 0) resume.port2.postMessage(0);
+  else setTimeout(tick, wait);
 }
 
-self.onmessage = (e: MessageEvent<ToWorker>) => {
+self.onmessage = async (e: MessageEvent<ToWorker>) => {
   const msg = e.data;
   if (msg.type === "init") {
     const t0 = performance.now();
+    const loading = msg.integrated ? loadKernel() : undefined;
     world = withTerrainSnapshot(heights => {
       post({ type: "ground", heights }, [heights.buffer]);
     }, () => createYear(msg.seed));
+    const kernel = loading && await loading;
+    const study = msg.integrated ? couple(world, undefined, kernel) : undefined;
+    accelerated = !!kernel;
+    coupled = study?.sim;
+    const mesh = study?.mesh;
+    const outer = coupled?.reach.sim.terrain.slice();
     worldMs = performance.now() - t0;
     const { n, terrain } = world.sim;
-    spare = waterFrame(n * n);
-    post({ type: "terrain", n, terrain: terrain.slice(), phases: world.phases });
+    spare = coupled ? reachFrame() : waterFrame(n * n);
+    post({ type: "terrain", n, terrain: terrain.slice(), phases: world.phases, mesh, outer }, mesh ? Object.values(mesh).map(a => a.buffer) : []);
     dirty = true;
     flush();
     publish();
