@@ -286,6 +286,8 @@ button.home-pin:focus-visible { border-radius: 50%; outline-offset: 0; }
 .home-pin svg { width: 17px; height: 17px; }
 button.home-pin { z-index: 1; }
 .home-pin.flooded span { --pin: #833b29; }
+.home-pin.saved span { --pin: #a8ffea; color: #103a34; outline: 2px solid currentColor; }
+.home-pin.saved svg { width: 20px; height: 20px; stroke-width: 2.3; }
 button.home-pin:hover span { outline: 2px solid var(--paper); }
 .home-pin[aria-pressed="true"] { z-index: 2; }
 .home-pin[aria-pressed="true"] span { outline: 2px solid var(--paper); outline-offset: 3px; box-shadow: 0 1px 12px #29170eaa; }

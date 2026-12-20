@@ -1,9 +1,10 @@
-import type { YearState } from "../contract.ts";
+import type { Loss, YearState } from "../contract.ts";
 import * as THREE from "three/webgpu";
 import { attribute, mix, positionLocal, smoothstep, texture, uniform, uv, vec3 } from "three/tsl";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { FARM_RADIUS, type Farm } from "../farms.ts";
 import { HOME } from "../tuning.ts";
+import { savedHome } from "../hud/icons.ts";
 import { gridGeometry, waterDepth } from "./land.ts";
 import { groundLight } from "./atmosphere.ts";
 import { basin } from "./place.ts";
@@ -115,7 +116,7 @@ function lamplight() {
   return map;
 }
 
-type Sign = "home" | "crop" | "flood" | "lost" | "withered";
+type Sign = "home" | "saved" | "crop" | "flood" | "lost" | "withered";
 const signs = new Map<Sign, THREE.CanvasTexture>();
 function symbol(kind: Sign) {
   const cached = signs.get(kind);
@@ -123,9 +124,10 @@ function symbol(kind: Sign) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 64;
   const c = canvas.getContext("2d")!;
-  c.fillStyle = kind === "lost" || kind === "withered" ? "#8e4127" : "#142d28";
-  c.strokeStyle = "#fff7d9";
-  c.lineWidth = 3;
+  const saved = kind === "saved";
+  c.fillStyle = saved ? "#a8ffea" : kind === "lost" || kind === "withered" ? "#8e4127" : "#142d28";
+  c.strokeStyle = saved ? "#103a34" : "#fff7d9";
+  c.lineWidth = saved ? 4 : 3;
   c.beginPath();
   c.arc(32, 31, 26, 0, Math.PI * 2);
   c.fill();
@@ -135,6 +137,14 @@ function symbol(kind: Sign) {
   if (kind === "crop") c.fill(new Path2D("M30 48 L30 36 Q14 37 14 20 Q30 20 32 31 Q32 15 51 14 Q51 34 35 35 L35 48 Z"));
   c.lineWidth = 4;
   c.lineCap = "round";
+  if (saved) {
+    // A mint disc with a checked roof stays legible on sunlit water and dark slopes.
+    c.translate(10, 9);
+    c.scale(1.83, 1.83);
+    c.lineJoin = "round";
+    c.lineWidth = 2.3;
+    c.stroke(new Path2D(savedHome));
+  }
   if (kind === "withered") c.stroke(new Path2D("M22 21 L42 41 M42 21 L22 41"));
   if (kind === "flood" || kind === "lost") {
     c.stroke(new Path2D("M16 31 Q20 26 25 31 T35 31 T45 31 L49 30 M16 41 Q20 36 25 41 T35 41 T45 41 L49 40"));
@@ -328,13 +338,15 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     const opacity = kind === "home" ? THREE.MathUtils.smoothstep(pixel, 0.14, 0.23) : 1;
     sign.visible = opacity > 0;
     sign.material.opacity = opacity;
-    sign.scale.setScalar(unit * (kind === "home" ? 15 : 18));
-    sign.position.y = top + pixel * 15;
+    const saved = kind === "saved";
+    sign.renderOrder = saved ? 6 : 5;
+    sign.scale.setScalar(unit * (saved ? 34 : kind === "home" ? 15 : 18));
+    sign.position.y = top + pixel * (saved ? 22 : 15);
     sign.material.map = symbol(kind);
   }
   return {
     homeAt,
-    update({ farms, homes: houses, mode }: YearState, dt: number) {
+    update({ farms, homes: houses, mode }: YearState, dt: number, rescued?: ReadonlyMap<number, Loss>) {
       const ease = still.matches ? 1 : 1 - Math.exp(-dt * 5);
       for (const h of houses) {
         const site = homes[h.id] ??= addHome(h);
@@ -344,7 +356,8 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         site.highWater.value = Math.max(depth, site.highWater.value - dt * 0.075);
         site.damage.value += ((h.loss ? 1 : 0) - site.damage.value) * ease;
         site.warn(mode === "playing" && !h.loss, depth, dt);
-        locate(site, h.loss ? "lost" : "home", Math.max(ROOF + 0.34, depth));
+        const saved = mode === "over" && rescued?.has(h.id);
+        locate(site, h.loss ? "lost" : saved ? "saved" : "home", Math.max(ROOF + 0.34, depth));
       }
       farms.forEach((f, i) => {
         const site = fields[i] ??= addField(f);

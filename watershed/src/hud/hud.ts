@@ -160,7 +160,7 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
 
   $("result-line").onclick = onHomes;
   $("again").onclick = () => location.reload();
-  function finish(game: YearState, result: Result, untouched: Loss[]) {
+  function finish(game: YearState, result: Result, saved: Loss[]) {
     // A practice seed can also be a valid calendar date.
     const score = practice ? { ...result, day: "practice", year: 0 } : result;
     const text = formatResult(score);
@@ -170,7 +170,6 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
     comparison.hidden = score.leftAlone === undefined;
     if (score.leftAlone !== undefined) write(comparison, homesVsLeftAlone(score.homesSaved, score.leftAlone));
     write($("result-score"), `${Number(score.harvest.toFixed(2))} harvest · ${Number(score.earthUsed.toFixed(2))} earth moved`);
-    const saved = untouched.filter(loss => game.homes.some(h => !h.loss && h.x === loss.x && h.y === loss.y));
     root.style.setProperty("--saved-count", String(saved.length));
     $("saved-homes").replaceChildren(...saved.map(loss => {
       const item = document.createElement("li");

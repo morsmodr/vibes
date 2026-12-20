@@ -1,5 +1,6 @@
 import { MathUtils, Spherical, Vector3, type PerspectiveCamera } from "three/webgpu";
 import type { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { landing } from "../view/landing.ts";
 
 function shortest(angle: number) {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
@@ -71,6 +72,21 @@ export function createHomeFocus(camera: PerspectiveCamera, controls: OrbitContro
 
   return {
     aim, cancel,
+    reveal(roofs: Vector3[], height: number, ground: (x: number, z: number) => number) {
+      // Keep the player's view when the roofs and their signs already fit.
+      if (roofs.every(roof => {
+        const p = roof.clone().project(camera);
+        const y = (1 - p.y) * innerHeight / 2;
+        return Math.abs(p.z) <= 1 && Math.abs(p.x) <= 1 - 48 / innerWidth && y > 48 && y < height - 22;
+      })) return;
+      const pivot = controls.target.clone();
+      pivot.y = 29; // the stage's wide orbit
+      const { eye, target } = landing(camera, pivot, roofs, ground);
+      const to = new Spherical().setFromVector3(eye.sub(target));
+      controls.maxDistance = Math.max(controls.maxDistance, to.radius);
+      visits.length = 0;
+      glide(target, to, false);
+    },
     get current() { return visits.at(-1)?.id; },
     get moving() { return !!turn; },
     update(dt: number) {

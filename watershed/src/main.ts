@@ -1,4 +1,4 @@
-import type { Action, YearState } from "./contract.ts";
+import type { Action, Loss, YearState } from "./contract.ts";
 import { key as SEED, practice as PRACTICE } from "./view/place.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
 import { STEPS_PER_RUN_SECOND, type YearRecord } from "./year.ts";
@@ -53,6 +53,8 @@ let stats: Stats | null = null;
 let game: YearState | null = null;
 let result: Result | undefined;
 let comparison: Comparison | undefined;
+const rescued = new Map<number, Loss>();
+let revealRescues = false;
 let baseline: Worker | undefined;
 let record: YearRecord | undefined;
 let gameReceived = 0;
@@ -200,9 +202,18 @@ function showWorld(n: number, h: Float32Array, p: Phase[], depthAt: DepthAt, cur
 function finish(g: YearState) {
   if (!g.result) return;
   result = { ...g.result };
-  if (comparison) result.leftAlone = comparison.homesSaved;
+  if (comparison) {
+    result.leftAlone = comparison.homesSaved;
+    // A different home can flood in its place, even when the total is tied.
+    for (const loss of comparison.losses) {
+      const home = g.homes.find(h => !h.loss && h.x === loss.x && h.y === loss.y);
+      if (home) rescued.set(home.id, loss);
+    }
+    revealRescues = rescued.size > 0;
+    homeMap.markRescues(rescued);
+  }
   if (!baseline) saveResult();
-  hud.finish(g, result, comparison?.losses ?? []);
+  hud.finish(g, result, [...rescued.values()]);
 }
 
 function saveResult() {
@@ -351,7 +362,8 @@ function frameView() {
 }
 addEventListener("resize", frameView); // after the stage's own listener, which resets the projection
 frameView();
-new ResizeObserver(frameView).observe(document.getElementById("bank")!);
+const bank = document.getElementById("bank")!;
+new ResizeObserver(frameView).observe(bank);
 
 // --- Frame loop ---
 
@@ -422,7 +434,15 @@ renderer.setAnimationLoop(() => {
     setRain(rain, dt);
   }
   // Seat the houses for the first live frame. Input and HUD wait for landing.
-  if (game) markers?.update(game, dt);
+  if (game) markers?.update(game, dt, rescued);
+  // Wait for the recap to finish rising before checking the space above it.
+  if (revealRescues && markers && !homeMap.open && !bank.getAnimations().length) {
+    revealRescues = false;
+    frameView();
+    const sites = markers;
+    focus.reveal([...rescued.keys()].map(id => sites.roof(id)), innerHeight - hud.bankHeight(),
+      (x, z) => heightAt(x / CELL + half, z / CELL + half));
+  }
 
   if (homeMap.open) renderer.render(scene, homeMap.camera);
   else if (game) render();

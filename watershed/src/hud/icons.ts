@@ -1,5 +1,7 @@
 // In the same 24-unit grid, a shovel, a raised bank, a seedling and a roof.
+export const savedHome = "M2 11 12 3l10 8M5 9v12h14V9M8.5 14l2.5 2.5 5-5";
 const paths = {
+  saved: savedHome,
   down: "M6 9l6 6 6-6",
   close: "M6 6l12 12M18 6 6 18",
   check: "M4 12l5 5L20 6",
