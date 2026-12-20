@@ -33,7 +33,7 @@ const CELL = SIZE / N; // world units per cell
 const valley = document.getElementById("valley")!;
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 
-const { scene, camera, controls, setRain, render, renderer } = await createStage(canvas, WEBGPU);
+const { scene, camera, controls, setRain, render, renderer, frameHomes } = await createStage(canvas, WEBGPU);
 
 // --- World state: a copy of the worker's ---
 
@@ -199,6 +199,11 @@ function showGame(g: YearState) {
     // Browsers may deny even the localStorage getter. Sharing must still work.
     try { recordResult(localStorage, g.result); } catch { /* session only */ }
   }
+  if (!game && markers) {
+    const sites = markers;
+    sites.update(g, 0);
+    frameHomes(g.homes.map(h => sites.roof(h.id)));
+  }
   game = g;
   if (homeMap.open) homeMap.update(g);
   gameReceived = performance.now();
@@ -352,11 +357,12 @@ renderer.setAnimationLoop(() => {
     hud.update(time, game);
     const rain = WEATHER[game.ended ? "calm" : phases[phaseAt(phases, time)].kind].rain / WEATHER.storm.rain;
     setRain(rain, dt);
-    markers?.update(game, dt);
   }
+  // Seat the houses for the first live frame. Input and HUD wait for landing.
+  if (game) markers?.update(game, dt);
 
   if (homeMap.open) renderer.render(scene, homeMap.camera);
-  else render();
+  else if (game) render();
   // Project with the final camera for this frame, including the orbit and zoom.
   if (game?.mode === "playing" && markers) edgeLights.update(game, markers);
   timing.frameMs = performance.now() - t0;

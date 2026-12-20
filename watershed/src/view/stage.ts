@@ -1,4 +1,5 @@
 import { bearing, pitch, warmth } from "./light.ts";
+import { landing } from "./landing.ts";
 import { descent, firstPaint } from "./flyover.ts";
 import { basin } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
@@ -38,21 +39,48 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   controls.target.set(0, MAX_HEIGHT * 0.2, 0);
   // Keep the orbit pivot on the playable catchment. At close range look
   // straight at its floor, and lift the camera if a ridge rises behind it.
+  let roofs: THREE.Vector3[] = [];
   let floor = 0;
   let fly: (() => void) | undefined;
+  let refit: (() => void) | undefined;
   let groundAt: ((x: number, z: number) => number) | undefined;
   scene.userData.frameValley = (x: number, z: number, sample: (x: number, z: number) => number) => {
     groundAt = sample;
-    floor = sample(x, z);
-    controls.target.set(x, 29, z);
-    camera.position.set(x + 10, 68, z + 156);
-    fly = descent(t => {
+    const river = new THREE.Vector3(x, 29, z);
+    function fit() {
+      const end = landing(camera, river, roofs, sample);
+      floor = sample(end.target.x, end.target.z);
+      controls.target.copy(end.target);
+      camera.position.copy(end.eye);
+      controls.maxDistance = Math.max(SIZE * 1.65, end.eye.distanceTo(end.target) + 1);
+      return end;
+    }
+    let end = fit();
+    let width = innerWidth, height = innerHeight;
+    refit = () => {
+      if (width === innerWidth && height === innerHeight) return;
+      // Reframe an untouched arrival on rotation. Respect a player's orbit.
+      if (!fly && camera.position.distanceToSquared(end.eye) > .01) {
+        refit = undefined;
+        return;
+      }
+      width = innerWidth;
+      height = innerHeight;
+      end = fit();
+    };
+    fly = descent((t, eye) => {
       // The overhead catchment opens towards the pass. Ease the last
       // few degrees of tilt as the horizon enters the frame.
       const arc = Math.sin(Math.PI * t);
-      controls.target.set(x * t, 12 + 17 * t, z * t);
-      camera.position.set((x + 10) * t - 49 * arc, 68 + 245 * (1 - t) ** 2,
-        18 + (138 + z) * t + 35 * arc);
+      controls.target.set(end.target.x * t, 12 + 17 * t, end.target.z * t);
+      const dx = end.eye.x - end.target.x, dz = end.eye.z - end.target.z;
+      const yaw = Math.atan2(dx, dz);
+      // Keep the horizontal radius positive through a wide portrait turn.
+      const angle = THREE.MathUtils.lerp(Math.atan2(eye.x, eye.z), yaw, t)
+        - .33 * arc * Math.max(0, 1 - Math.abs(yaw));
+      const radius = THREE.MathUtils.lerp(Math.hypot(eye.x, eye.z), Math.hypot(dx, dz), t) + 20 * arc;
+      camera.position.set(controls.target.x + Math.sin(angle) * radius,
+        end.eye.y + (eye.y - end.eye.y) * (1 - t) ** 2, controls.target.z + Math.cos(angle) * radius);
       camera.lookAt(controls.target);
       camera.updateMatrixWorld();
       if (t === 1) fly = undefined;
@@ -111,6 +139,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     scene,
     camera,
     controls,
+    frameHomes(points: THREE.Vector3[]) { roofs = points; },
     /** Eases the sky and the sun toward the weather. rain is 0 when dry and 1 in a storm. */
     setRain(rain: number, dt: number) {
       scene.userData.soak?.(dt);
@@ -127,6 +156,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     render() {
       scene.userData.firstWater?.();
       scene.userData.clearSites?.();
+      refit?.();
       if (groundAt) {
         const d = camera.position.distanceTo(controls.target);
         const y = THREE.MathUtils.lerp(floor, 29, THREE.MathUtils.smoothstep(d, 40, 145));
