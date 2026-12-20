@@ -160,6 +160,8 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 - Erosion passed all six metrics after rebase (17.8 ms brushing). Commit 89004ab switched all live valleys to CPU simulation. Subsequent comparisons cover both drawing backends on that grid.
 - **Horizon.** Join widening rings to the boundary vertices and blend the adjacent relief into receding ridges. Only the original square simulates. A flat extension exposed the seam on 777. Dry cuts could also win the initial focus on 42, so snap to a nearby wet channel once on first depth. The locked pivot and camera clearance keep the view on the valley. 1.32 / 1.26 ms, 60 fps capped on daily, practice and WebGL2.
 
+- **Slopes.** Use centred differences on the grid and blend scree, turf and meadow by grade and height. Read wetness from the worker depth without another message. Dropped full-range normal updates while brushing. Best desktop / emulated phone 1.49 / 1.31 ms, capped 60 fps.
+
 ### Stream 3: interface
 
 - **The screen follows `design/target-frame.html`.** `src/hud/hud.ts` builds it, `src/hud/year.ts` draws the year curve from the rates in `src/weather.ts`, and `src/view/markers.ts` draws fields, their flags and the ring under the pointer.

@@ -1,8 +1,9 @@
 // The ground: a mesh of the heightfield, its colours, and the texture the water shader reads.
 
 import { createRanges } from "./ranges.ts";
+import { float, mix, texture as sample, uv, vec2 } from "three/tsl";
 import * as THREE from "three/webgpu";
-import { valleyFocus, MAX_HEIGHT, type Rect } from "../terrain.ts";
+import { valleyFocus, type Rect } from "../terrain.ts";
 
 /** An n×n vertex grid in the XZ plane, centred, cell world units apart; vertex i = row * n + col. */
 export function gridGeometry(n: number, cell: number) {
@@ -17,25 +18,23 @@ function gridTexture(n: number, data: Float32Array) {
   return t;
 }
 
-// Low-poly palette, picked by height with steep slopes turning to rock.
-const palette = {
-  sand: new THREE.Color("#d8c79a"),
-  grass: new THREE.Color("#8fae5d"),
-  forest: new THREE.Color("#5f8a4a"),
-  rock: new THREE.Color("#8d8578"),
-  snow: new THREE.Color("#f1f0ea"),
-};
+const meadow = new THREE.Color("#b4c377");
+const reeds = new THREE.Color("#809e5e");
+const forest = new THREE.Color("#446b51");
+const stone = new THREE.Color("#878574");
+const scree = new THREE.Color("#aaa38a");
+const snow = new THREE.Color("#e9eee5");
+const { smoothstep } = THREE.MathUtils;
 
-function cellColor(n: number, cell: number, h: Float32Array, x: number, y: number, c: THREE.Color) {
-  const i = y * n + x;
-  const t = h[i] / MAX_HEIGHT;
-  const dx = h[y * n + Math.min(n - 1, x + 1)] - h[y * n + Math.max(0, x - 1)];
-  const dz = h[Math.min(n - 1, y + 1) * n + x] - h[Math.max(0, y - 1) * n + x];
-  const slope = Math.hypot(dx, dz) / (2 * cell);
-  if (t > 0.78) c.copy(palette.snow);
-  else if (slope > 1.1) c.copy(palette.rock);
-  else if (t < 0.04) c.copy(palette.sand);
-  else c.copy(t < 0.3 ? palette.grass : palette.forest).lerp(palette.rock, Math.max(0, (t - 0.5) * 1.5));
+/** A continuous mix from valley grasses to steep, exposed rock. */
+function soil(c: THREE.Color, height: number, slope: number, hollow: number) {
+  c.copy(meadow).lerp(reeds, smoothstep(height, 2, 13));
+  c.lerp(forest, smoothstep(height + slope * 6, 8, 24));
+  c.lerp(stone, smoothstep(slope, 0.46, 1.25));
+  c.lerp(scree, smoothstep(height, 25, 47) * 0.7);
+  c.lerp(snow, smoothstep(height - slope * 4, 36, 52));
+  // Sheltered gullies hold more moisture. High shoulders dry first.
+  return c.multiplyScalar(1 - 0.26 * THREE.MathUtils.clamp(hollow, -0.6, 1));
 }
 
 // The worker streams a single grid for the lifetime of the stage. Keep its
@@ -69,21 +68,52 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   };
   const geometry = gridGeometry(n, cell);
   const pos = geometry.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < n * n; i++) pos.setY(i, heights[i]);
   const colors = new Float32Array(n * n * 3);
-  const c = new THREE.Color();
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      cellColor(n, cell, heights, x, y, c);
-      c.toArray(colors, (y * n + x) * 3);
+  const col = new THREE.BufferAttribute(colors, 3);
+  const normal = geometry.attributes.normal as THREE.BufferAttribute;
+  geometry.setAttribute("color", col);
+  const c = new THREE.Color(), v = new THREE.Vector3();
+  function update(rect: Rect) {
+    const x0 = Math.max(0, rect.x0 - 2), x1 = Math.min(n, rect.x0 + rect.w + 2);
+    const y0 = Math.max(0, rect.y0 - 2), y1 = Math.min(n, rect.y0 + rect.h + 2);
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = y * n + x, h = heights[i];
+        const left = heights[y * n + Math.max(0, x - 1)], right = heights[y * n + Math.min(n - 1, x + 1)];
+        const back = heights[Math.max(0, y - 1) * n + x], front = heights[Math.min(n - 1, y + 1) * n + x];
+        const dx = (left - right) / (2 * cell), dz = (back - front) / (2 * cell);
+        v.set(dx, 1, dz).normalize();
+        const hollow = (left + right + back + front - 4 * h) / cell;
+        soil(c, h, Math.sqrt(dx * dx + dz * dz), hollow);
+        col.setXYZ(i, c.r, c.g, c.b);
+        pos.setY(i, h);
+        normal.setXYZ(i, v.x, v.y, v.z);
+      }
+    }
+    for (const attribute of [pos, normal, col]) {
+      attribute.addUpdateRange(y0 * n * 3, (y1 - y0) * n * 3);
+      attribute.needsUpdate = true;
     }
   }
-  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  geometry.computeVertexNormals(); // flat shading derives normals per face, so edits need no recompute
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 }));
+  update({ x0: 0, y0: 0, w: n, h: n });
+  // sample the same CPU depth as the surface, but interpolate the soil response
+  const moisture = new Uint8Array(n * n);
+  const wet = new THREE.DataTexture(moisture, n, n, THREE.RedFormat);
+  wet.minFilter = wet.magFilter = THREE.LinearFilter;
+  wet.needsUpdate = true;
+  const wetness = sample(wet, vec2(uv().x, float(1).sub(uv().y)).mul((n - 1) / n).add(0.5 / n)).r;
+  const material = new THREE.MeshStandardNodeMaterial({ vertexColors: true });
+  material.colorNode = mix(float(1), float(0.54), wetness);
+  material.roughnessNode = mix(float(0.95), float(0.38), wetness);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.onBeforeRender = () => {
+    if (!waterDepth) return;
+    for (let i = 0; i < moisture.length; i++) moisture[i] = Math.min(255, waterDepth[i] * 1400);
+    wet.needsUpdate = true;
+  };
   mesh.receiveShadow = true;
   mesh.castShadow = true;
-  const ranges = createRanges(n, cell, heights, colors);
+  const ranges = createRanges(n, cell, heights, colors, normal);
   const texture = gridTexture(n, heights); // shares the array, so edits reach the water shader
   scene.add(mesh, ranges.mesh);
 
@@ -92,24 +122,9 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     texture,
     /** Shows the cells of rect after their heights changed. */
     patch(rect: Rect) {
-      const col = geometry.attributes.color as THREE.BufferAttribute;
-      for (let y = rect.y0; y < rect.y0 + rect.h; y++)
-        for (let x = rect.x0; x < rect.x0 + rect.w; x++) pos.setY(y * n + x, heights[y * n + x]);
-      // Slope colours depend on neighbours, so recolour one cell beyond the edit.
-      const y0 = Math.max(0, rect.y0 - 1), y1 = Math.min(n - 1, rect.y0 + rect.h);
-      const x0 = Math.max(0, rect.x0 - 1), x1 = Math.min(n - 1, rect.x0 + rect.w);
-      for (let y = y0; y <= y1; y++) {
-        for (let x = x0; x <= x1; x++) {
-          cellColor(n, cell, heights, x, y, c);
-          col.setXYZ(y * n + x, c.r, c.g, c.b);
-        }
-      }
-      // Upload only the rows that changed.
-      pos.addUpdateRange(y0 * n * 3, (y1 - y0 + 1) * n * 3);
-      col.addUpdateRange(y0 * n * 3, (y1 - y0 + 1) * n * 3);
-      pos.needsUpdate = col.needsUpdate = true;
+      update(rect);
       texture.needsUpdate = true;
-      if (rect.x0 < 44 / cell || rect.y0 < 44 / cell || rect.x0 + rect.w > n - 44 / cell || rect.y0 + rect.h > n - 44 / cell) {
+      if (rect.x0 <= 2 || rect.y0 <= 2 || rect.x0 + rect.w >= n - 2 || rect.y0 + rect.h >= n - 2) {
         ranges.patch();
       }
     },

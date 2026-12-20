@@ -2,7 +2,7 @@ import * as THREE from "three/webgpu";
 
 // Square rings share the exact vertex spacing of the outermost playable row.
 // Each successive ring takes a longer step. Only the inner seam needs updates.
-export function createRanges(n: number, cell: number, heights: Float32Array, inner: Float32Array) {
+export function createRanges(n: number, cell: number, heights: Float32Array, inner: Float32Array, normals: THREE.BufferAttribute) {
   const half = (n - 1) * cell / 2;
   const edge: number[] = [];
   for (let i = 0; i < n - 1; i++) edge.push(i);
@@ -20,29 +20,25 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   const color = new THREE.Color();
   const grass = new THREE.Color("#738d61"), rock = new THREE.Color("#586e6c");
 
-  const relief = new Float32Array(count);
-  function build(patch: boolean) {
+  function build() {
     for (let k = 0; k < rings.length; k++) {
       const d = rings[k];
-      if (patch && d >= 52) break;
       for (let j = 0; j < width; j++) {
         const src = edge[j], index = k * width + j;
         const x = ((src % n) * cell - half) * (1 + d / half);
         const z = (Math.floor(src / n) * cell - half) * (1 + d / half);
-        if (!patch) relief[index] = ridgeHeight(x, z, d);
         const offset = Math.min(half, d * 0.8);
         const px = Math.round((x * (half - offset) / (half + d) + half) / cell);
         const pz = Math.round((z * (half - offset) / (half + d) + half) / cell);
         const mirror = pz * n + px;
         const blend = THREE.MathUtils.smoothstep(d, 0, 52);
-        const h = THREE.MathUtils.lerp(heights[mirror], relief[index], blend);
+        const h = THREE.MathUtils.lerp(heights[mirror], ridgeHeight(x, z, d), blend);
         pos.setXYZ(index, x, h, z);
         color.copy(grass).lerp(rock, THREE.MathUtils.smoothstep(d, 0, 220));
         colors.setXYZ(index,
           THREE.MathUtils.lerp(inner[mirror * 3], color.r, blend),
           THREE.MathUtils.lerp(inner[mirror * 3 + 1], color.g, blend),
           THREE.MathUtils.lerp(inner[mirror * 3 + 2], color.b, blend));
-        if (patch) continue;
         if (k) {
           const next = k * width + (j + 1) % width;
           const at = 6 * (index - width);
@@ -61,9 +57,25 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   geometry.setAttribute("position", pos);
   geometry.setAttribute("color", colors);
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-  build(false);
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
-  return { mesh, patch: () => build(true) };
+  build();
+  // Only the shared row follows editing. Copy its normals too so grazing
+  // light cannot trace a square, and leave the rest of the range untouched.
+  function patch() {
+    const outer = geometry.attributes.normal as THREE.BufferAttribute;
+    for (let j = 0; j < width; j++) {
+      const i = edge[j];
+      pos.setY(j, heights[i]);
+      colors.setXYZ(j, inner[3 * i], inner[3 * i + 1], inner[3 * i + 2]);
+      outer.copyAt(j, normals, i);
+    }
+    for (const attr of [pos, colors, outer]) {
+      attr.addUpdateRange(0, width * 3);
+      attr.needsUpdate = true;
+    }
+  }
+  patch();
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1 }));
+  return { mesh, patch };
 }
 
 // Broken ridgelines rise in successive folds, well behind the playable foothills.
