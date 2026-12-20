@@ -6,6 +6,7 @@ import * as THREE from "three/webgpu";
 import { clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, mix, normalize, positionLocal, positionWorld, pow, reflect, select, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
 import { treeCover } from "./reflection.ts";
 import { gridGeometry } from "./land.ts";
+import { cloudOffset } from "./wind.ts";
 import { clock, daylight, field, lowSun, skyColor, storm, sunshine } from "./atmosphere.ts";
 
 type IntNode = THREE.Node<"int">;
@@ -102,7 +103,8 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const reachUV = positionWorld.xz.mul(0.0037);
     const bend = texture(field, reachUV).level(float(0)).r.sub(0.5);
     const phase = clock.mul(0.53).add(positionWorld.x.mul(0.013)).add(bend.mul(0.58)).fract();
-    const drift = vec2(clock.mul(0.0058), clock.mul(-0.0026));
+    // Wind roughens the surface. The worker current still carries the water.
+    const drift = cloudOffset(clock).mul(1.76);
     // Let the current carry short filaments past a stationary break.
     // Filter the fine layer as it recedes to keep the far falls steady.
     const distance = cameraPosition.sub(positionWorld).length();
@@ -110,7 +112,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     function ripples(t: THREE.Node<"float">) {
       const q = positionWorld.xz.sub(flow.mul(t.sub(0.5).mul(5.15)));
       const broad = texture(field, q.mul(vec2(0.022, 0.029)).add(bend.mul(0.47)).add(drift)).level(lod.mul(0.55));
-      const chop = texture(field, vec2(q.x.add(q.y.mul(0.56)), q.y.sub(q.x.mul(0.56))).mul(0.069).add(broad.r.mul(0.13)).sub(drift)).level(lod.add(0.33));
+      const chop = texture(field, vec2(q.x.add(q.y.mul(0.56)), q.y.sub(q.x.mul(0.56))).mul(0.069).add(broad.r.mul(0.13)).add(drift)).level(lod.add(0.33));
       const eddy = q.add(chop.gb.sub(0.5).mul(0.23)).add(broad.gb.mul(0.56));
       const froth = texture(field, eddy.mul(0.074).add(bend.mul(0.33)).add(drift.mul(0.62))).level(lod.add(0.28));
       const filament = froth.a.sub(0.5).mul(0.65).add(dot(flow, froth.gb.sub(0.5)).mul(0.44))

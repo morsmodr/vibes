@@ -3,7 +3,8 @@ import { attribute, float, int, mix, positionLocal, positionWorld, smoothstep, t
 import type { DepthAt } from "./water.ts";
 import type { Farm } from "../farms.ts";
 import { seededRandom } from "../random.ts";
-import { field, groundLight } from "./atmosphere.ts";
+import { airVelocity } from "./wind.ts";
+import { clock, field, groundLight, storm } from "./atmosphere.ts";
 import { basin } from "./place.ts";
 import { layout, type Plot } from "./plot.ts";
 
@@ -37,7 +38,13 @@ function cropMaterial(n: number, cell: number, depthAt?: DepthAt) {
   const growth = state.x, stress = state.y;
   const wet = state.z.max(depthAt ? saturation(n, cell, depthAt) : float(0));
   const cover = attribute("canopy", "vec3");
-  material.positionNode = positionLocal.add(vec3(0, cover.y.mul(growth.sub(1)), 0));
+  // One wind sample for all fields. Only live stems bend, progressively
+  // from the root to the tip. Haystacks and trellis posts have zero reach.
+  const air = new THREE.Vector2();
+  const wind = uniform(air).onFrameUpdate(() => airVelocity(clock.value, storm.value, air));
+  const wave = positionLocal.xz.dot(wind).mul(.91).sub(clock.mul(2.9)).sin();
+  const bend = cover.y.mul(growth).pow(2).mul(wave.mul(.021).add(.031));
+  material.positionNode = positionLocal.add(vec3(wind.x.mul(bend), cover.y.mul(growth.sub(1)), wind.y.mul(bend)));
   const base = attribute("color", "vec3");
   const spent = mix(vec3(.37,.204,.067), vec3(.154,.089,.046), wet);
   const tint = mix(base, spent, cover.x.mul(stress));

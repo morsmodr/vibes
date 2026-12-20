@@ -18,6 +18,7 @@ import { createStage, SIZE } from "./view/stage.ts";
 import { createLand, floatTexture, type Land } from "./view/land.ts";
 import { waterFrame } from "./view/current.ts";
 import { createWater, currentTexture, type DepthAt } from "./view/water.ts";
+import { createBirds } from "./view/birds.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";
 import { DETAIL_RADIUS, type Ground } from "./hud/earthwork.ts";
 import { createHomeGuides } from "./hud/guides.ts";
@@ -52,6 +53,7 @@ let terrain: Float32Array | null = null; // for picking
 let depthData: Float32Array | null = null;
 let traces: Traces = {};
 let land: Land | null = null;
+let birds: ReturnType<typeof createBirds> | undefined;
 let markers: Markers | null = null;
 let phases: Phase[] = [];
 let stats: Stats | null = null;
@@ -476,6 +478,11 @@ renderer.setAnimationLoop(() => {
     hud.update(time, game);
     const rain = game.ended ? 0 : rainAt(phases, time) / MAX_RAIN;
     setRain(rain, dt);
+    if (!homeMap.open && document.documentElement.dataset.landed === "true") {
+      birds ??= createBirds(scene, camera, controls.target,
+        (x, z) => heightAt(x / CELL + half, z / CELL + half));
+      birds(dt);
+    }
   } else if (game) {
     // Prime the wet banks and carry ripples and moving shadows through
     // the flight. The worker and the planning tools still wait for input.
