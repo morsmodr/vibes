@@ -1,11 +1,8 @@
-export type Valley = { key: number; basin: boolean; bearing: number; pitch: number; wind: number };
+export type Valley = { key: number; basin: boolean; bearing: number; pitch: number };
 export type Frame = { width: number; height: number; inset: number };
 
-// Both renderers follow the same arc through the dissolve. Keep losing
-// altitude even if the full scene takes several seconds to arrive.
-export function eyeAt(seconds: number) {
-  const arc = 1 / (1 + seconds * 0.235);
-  const angle = 0.32 * arc;
-  const distance = 36 + 72 * arc;
-  return { x: distance * Math.sin(angle), y: 198 + 158 * arc, z: distance * Math.cos(angle) };
+// The preview zooms around the projection of (0, 12, 0). Put the live
+// camera at the corresponding distance on that same ray for the dissolve.
+export function eyeAt(scale: number) {
+  return { x: 32 / scale, y: 12 + 344 / scale, z: 102 / scale };
 }

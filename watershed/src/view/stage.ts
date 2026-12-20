@@ -1,7 +1,7 @@
 import { bearing, pitch, warmth } from "./light.ts";
 import { landing } from "./landing.ts";
 import { descent, firstPaint } from "./flyover.ts";
-import { basin } from "./place.ts";
+import { basin, study } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
 
 import * as THREE from "three/webgpu";
@@ -133,6 +133,35 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   addEventListener("resize", resize);
   resize();
 
+  let startup: "idle" | "warming" | "ready" = study ? "ready" : "idle";
+  async function prepare() {
+    startup = "warming";
+    // Keep the browser from waiting on an unfinished swap chain while
+    // it composites the clouds. Prime shadow and colour passes together.
+    canvas.style.visibility = "hidden";
+    try {
+      await renderer.compileAsync(scene, camera);
+      renderer.render(scene, camera);
+      const context = renderer.getContext() as GPUCanvasContext | WebGL2RenderingContext;
+      if ("getConfiguration" in context) {
+        await context.getConfiguration()?.device.queue.onSubmittedWorkDone();
+      } else if ("fenceSync" in context) {
+        // Poll without a blocking readback on WebGL2.
+        const fence = context.fenceSync(context.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (!fence) return;
+        context.flush();
+        while (context.clientWaitSync(fence, 0, 0) === context.TIMEOUT_EXPIRED) {
+          await new Promise(requestAnimationFrame);
+        }
+        context.deleteSync(fence);
+      }
+    } catch (error) {
+      console.warn("Falling back to first-frame compilation", error);
+    } finally {
+      canvas.style.visibility = "";
+      startup = "ready";
+    }
+  }
   let lingeringCloud = 0;
   return {
     renderer,
@@ -166,6 +195,10 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         camera.position.y = Math.max(minY, camera.position.y);
         camera.lookAt(controls.target);
       }
+      // Kick off pipeline compilation once, with the real homes and trees
+      // in place. Do not submit a queue of frames behind the first draw.
+      if (startup === "warming") return;
+      if (startup === "idle" && fly && !scene.userData.firstWater) return void prepare();
       if (!scene.userData.firstWater) fly?.();
       renderer.render(scene, camera);
     },

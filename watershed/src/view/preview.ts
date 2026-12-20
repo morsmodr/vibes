@@ -6,7 +6,7 @@ import { eyeAt, type Frame, type Valley } from "./approach.ts";
 // The first descent uses a small mesh of the same catchment while Three and
 // the worker load. One draw, no downloaded assets, no second simulation.
 export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Frame,
-    { key, basin, bearing, pitch, wind }: Valley) {
+    { key, basin, bearing, pitch }: Valley) {
   const context = canvas.getContext("webgl2", { alpha: false, antialias: false });
   if (!context) return;
   const gl = context;
@@ -44,7 +44,6 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
     precision highp float;
     uniform sampler2D terrain;
     uniform vec3 eye, sun;
-    uniform float drift;
     in vec3 world;
     out vec4 color;
 
@@ -85,35 +84,13 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
       ground += vec3(.18,.12,.05)*smoothstep(.25,.59,shore)*shine;
       ground = mix(ground,water+shine*.16+fleck*.17+detail*.125,channel);
 
-      // Look down through mist pooling in valleys, then through gaps in a
-      // higher cloud bank. The nearer layer passes the camera more quickly.
-      vec3 ray = (world-eye) / (eye.y-world.y);
-      vec2 breeze = vec2(drift,-.19*drift);
-      vec2 low = (eye.xz + ray.xz*(eye.y-82.))*.00019 + breeze*.41;
-      vec2 cloud = (eye.xz + ray.xz*(eye.y-169.))*.00026 + breeze + vec2(0.,.18);
-      float wisps = bank(low + .006*bank(low*2.1 - breeze*.14));
-      vec2 curl = vec2(bank(cloud*1.8 - breeze*.16),bank(cloud*3.1 + breeze*.23));
-      vec2 q = cloud + .0038*curl;
-      float tuft = grain(q*33. + breeze*1.9);
-      float density = bank(q) + .043*tuft;
-      // Sample a short distance into the sun for relief on the cloud tops.
-      float neighbour = bank(q + sun.xz*.0027);
-      float rim = density - bank(q + sun.xz*.00072);
-      // Project shadow from a fixed height along the sunlight, never from the eye.
-      vec2 shadowUV = (world.xz + sun.xz*((169.-world.y)/sun.y))*.00026 + breeze + vec2(0.,.18);
-      float front = bank(low*.73) + .24*(p.x-.43*p.y);
-      float veil = smoothstep(.04,.44,front + .63*wisps);
-      float lowBank = smoothstep(.18,.5,p.y - .22*p.x + wisps*.62 + .3*front);
-      float mass = density + veil*.22 + lowBank*.47 - height*.13;
-      float mist = smoothstep(.055,.38,mass);
-      float edge = smoothstep(.08,.36,mass) * (1.-smoothstep(.36,.62,mass));
-      vec3 shade = ${basin ? "vec3(.46,.39,.37)" : "vec3(.31,.43,.57)"};
-      vec3 silver = mix(shade,vec3(1.,.96,.88),
-        smoothstep(-.22,.47,(density-neighbour)*.88 + .64*rim + .125-ray.z*.22 + .1*curl.y));
-      silver += vec3(.24,.19,.12)*edge*smoothstep(.03,.24,rim + density-neighbour);
-      ground *= mix(vec3(1.14,1.03,.91),vec3(.57,.7,.82),smoothstep(-.1,.3,bank(shadowUV)+.05-height*.18));
-      vec3 haze = mix(ground,shade,.075+.31*veil+.32*smoothstep(.05,.46,margin)+.24*lowBank);
-      color = vec4(mix(haze,silver,mist),1.);
+      // The lower haze stays in the folds of the relief. Nearer clouds
+      // are independent composited layers above this one draw.
+      vec2 shadow = (world.xz + sun.xz*((169.-world.y)/sun.y))*.00026;
+      float veil = smoothstep(-.04,.33,bank(shadow) - height*.18);
+      ground *= mix(vec3(1.14,1.03,.94),vec3(.58,.72,.86),veil);
+      vec3 haze = ${basin ? "vec3(.77,.58,.45)" : "vec3(.57,.69,.79)"};
+      color = vec4(mix(ground,haze,.12+.21*veil+.46*smoothstep(.02,.38,margin)),1.);
     }`);
   gl.linkProgram(program);
 
@@ -150,33 +127,17 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, n, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(pixels.buffer));
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   const uniform = (name: string) => gl.getUniformLocation(program, name);
-  const eye = uniform("eye"), drift = uniform("drift");
+  const eye = eyeAt(1);
+  gl.uniform3f(uniform("eye"), eye.x, eye.y, eye.z);
   gl.uniform3f(uniform("sun"), bearing, pitch, -1);
   function resize({ width, height, inset }: Frame) {
     canvas.width = width;
     canvas.height = height;
     gl.viewport(0, 0, width, height);
     gl.uniform2f(uniform("frame"), width / height, inset);
-  }
-  resize(frame);
-  const start = performance.now();
-  let next: number;
-  function fly() {
-    const t = (performance.now() - start) / 1000;
-    const pos = eyeAt(t);
-    gl.uniform3f(eye, pos.x, pos.y, pos.z);
-    gl.uniform1f(drift, t * 0.0038 * wind);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 2 * n * (n - 1));
-    next = requestAnimationFrame(fly);
   }
-  fly();
-  return {
-    started: performance.timeOrigin + start,
-    resize,
-    stop() {
-      cancelAnimationFrame(next);
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
-    },
-  };
+  resize(frame);
+  return { resize, stop: () => gl.getExtension("WEBGL_lose_context")?.loseContext() };
 }
