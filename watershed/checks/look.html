@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Watershed / Receiving valley</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body {
+        margin: 0;
+        background: #152221;
+        font: 15px system-ui;
+        color: ivory;
+      }
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100dvh;
+      }
+      aside {
+        position: absolute;
+        left: 16px;
+        top: 16px;
+        padding: 12px 16px;
+        background: #0c2221df;
+        border-radius: 10px;
+        max-width: calc(100% - 64px);
+      }
+      a,
+      button {
+        display: inline-block;
+        color: #ffe6af;
+        font: inherit;
+        text-decoration: none;
+        margin: 4px 10px 0 0;
+        border: 0;
+        background: none;
+        cursor: pointer;
+        padding: 0;
+      }
+      a[aria-current="true"] {
+        border-bottom: 1px solid;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas></canvas>
+    <aside>
+      <div id="state">Filling valley…</div>
+      <nav></nav>
+    </aside>
+    <script type="module" src="../src/reach/live.ts"></script>
+  </body>
+</html>

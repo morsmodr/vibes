@@ -31,9 +31,15 @@ export class WaterSim {
   rain = 0; // depth units per sim second, on every cell
   evaporation = 0.0004; // depth units per sim second
 
-  constructor(n: number, terrain: Float32Array, depth: Float32Array = new Float32Array(n * n)) {
+  // Optional physical extent and sealed perimeter for coupled-domain studies.
+  // The normal game retains its 256-unit span and open ghost ring.
+  private readonly sealed: boolean;
+  evaporationLoss = 0;
+  constructor(n: number, terrain: Float32Array, depth: Float32Array = new Float32Array(n * n),
+    domain?: { span: number; sealed: boolean }) {
+    this.sealed = domain?.sealed ?? false;
     this.n = n;
-    this.cellArea = (256 / n) ** 2;
+    this.cellArea = ((domain?.span ?? 256) / n) ** 2;
     this.terrain = terrain;
     this.depth = depth;
     const padded = (n + 2) * (n + 2);
@@ -79,6 +85,12 @@ export class WaterSim {
       s[(n + 1) * w + 1 + x] = b[(n - 1) * n + x];
     }
 
+    if (this.sealed) {
+      for (let j = 1; j <= n; j++) {
+        s[j] = s[(n + 1) * w + j] = s[j * w] = s[j * w + n + 1] = Infinity;
+      }
+    }
+
     // 2. Outflow through each pipe, scaled so a cell never sends more than it holds.
     //    Ghost cells keep zero flux, so nothing flows back in from beyond the edge.
     for (let y = 0; y < n; y++) {
@@ -107,6 +119,7 @@ export class WaterSim {
     // 3. Move water: inflow from neighbours' pipes minus own outflow, plus rain, minus evaporation.
     const gain = (this.rain - this.evaporation) * dt;
     const area = this.cellArea;
+    let shortfall = 0;
     for (let y = 0; y < n; y++) {
       const row = y * n, prow = (y + 1) * w + 1;
       for (let x = 0; x < n; x++) {
@@ -114,8 +127,10 @@ export class WaterSim {
         const inflow = fr[p - 1] + fl[p + 1] + fb[p - w] + ft[p + w];
         const v = d[row + x] + (dt * (inflow - fl[p] - fr[p] - ft[p] - fb[p])) / area + gain;
         d[row + x] = v > 0 ? v : 0;
+        if (v < 0) shortfall -= v;
       }
     }
+    this.evaporationLoss += Math.max(0, n * n * this.evaporation * dt - shortfall) * area;
     for (const sp of this.springs) d[sp.index] += sp.rate * dt;
   }
 
