@@ -1,0 +1,33 @@
+// One post-warmup snapshot. No game loop, tools, clock or worker.
+import { ivec2, textureLoad } from "three/tsl";
+import { createWorld } from "../game.ts";
+import { createStage, SIZE } from "./stage.ts";
+import { createLand, floatTexture } from "./land.ts";
+import { createWater } from "./water.ts";
+
+const params = new URLSearchParams(location.search);
+const seed = Number(params.get("seed") ?? 42);
+const rain = Math.min(1, Math.max(0, Number(params.get("rain")) || 0));
+const gpu = !params.has("cpu") && !!(await navigator.gpu?.requestAdapter().catch(() => null));
+const { renderer, scene, camera, controls, setRain, render } = await createStage(document.querySelector("canvas")!, gpu);
+const { sim } = createWorld(256, seed);
+const { n, terrain, depth } = sim;
+const { texture } = createLand(scene, n, SIZE / n, terrain);
+const water = floatTexture(n, depth);
+scene.add(createWater(n, SIZE / n, texture, (x, y) => textureLoad(water, ivec2(x, y)).r));
+
+function frame() {
+  camera.setViewOffset(innerWidth, innerHeight, 0, (innerWidth < 600 ? 140 : 148) / 2, innerWidth, innerHeight);
+}
+addEventListener("resize", frame);
+frame();
+setRain(rain, 10); // settle immediately for comparisons
+let last = performance.now();
+renderer.setAnimationLoop(() => {
+  const now = performance.now();
+  controls.update();
+  setRain(rain, params.has("still") ? 0 : Math.min(0.1, (now - last) / 1000));
+  last = now;
+  render();
+  document.documentElement.dataset.ready = "true";
+});

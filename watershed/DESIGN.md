@@ -152,6 +152,9 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 
 ### Stream 2: view
 
+- **Postcards.** Run `node --experimental-strip-types metrics/postcards.ts [directory]` from here. It reuses port 5192 or starts and closes its own Vite server. `look.html?seed=42&rain=1` shows the initial water without running the rules. Add `&still` to freeze the view clock. Default output goes to the system temp directory.
+- **Timing method.** Headless Chrome on Metal, M4 Air. Daily address at 1280×800 and a 390×844 phone viewport at 2× pixel ratio. View timings below are best mean milliseconds per frame of three 55-frame windows after 150 frames uncapped, gating animation requests on WebGPU queue completion. They include browser and game work. Ungated rAF ran ahead of the GPU, so I discarded it. Baseline before and after adding the separate viewer (same game code) was 1.41 / 1.47 ms under heavy load. Capped spot checks showed 60 fps on daily, GPU practice and WebGL2. A phone viewport does not measure phone hardware.
+
 ### Stream 3: interface
 
 - **The screen follows `design/target-frame.html`.** `src/hud/hud.ts` builds it, `src/hud/year.ts` draws the year curve from the rates in `src/weather.ts`, and `src/view/markers.ts` draws fields, their flags and the ring under the pointer.
