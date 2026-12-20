@@ -1,7 +1,7 @@
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
 
 import * as THREE from "three/webgpu";
-import { atmosphere, clock } from "./atmosphere.ts";
+import { atmosphere, clearing, clock, storm } from "./atmosphere.ts";
 import { uniform } from "three/tsl";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MAX_HEIGHT } from "../terrain.ts";
@@ -9,7 +9,7 @@ import { MAX_HEIGHT } from "../terrain.ts";
 export const SIZE = 256; // world units across the map, whatever the grid
 
 const CLEAR_SKY = new THREE.Color("#cfe3ea");
-const STORM_SKY = new THREE.Color("#8e9ca3");
+const STORM_SKY = new THREE.Color("#9bb0bd");
 const SUN_DIR = new THREE.Vector3(0.27, 0.82, -0.85).normalize();
 
 /** Direction to the sun, for materials that light themselves. */
@@ -22,7 +22,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
-  const sky = CLEAR_SKY.clone(); // one colour shared by background, fog and water, darkened by rain
+  const sky = CLEAR_SKY.clone();
   const scene = new THREE.Scene();
   atmosphere(scene, sky);
   const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -67,7 +67,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   addEventListener("resize", resize);
   resize();
 
-  const target = new THREE.Color();
+  let lingeringCloud = 0;
   return {
     renderer,
     scene,
@@ -75,10 +75,15 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     controls,
     /** Eases the sky and the sun toward the weather. rain is 0 when dry and 1 in a storm. */
     setRain(rain: number, dt: number) {
+      const cover = Math.sqrt(THREE.MathUtils.clamp(rain, 0, 1));
       if (!still.matches && dt < 1) clock.value += dt;
-      const ease = 1 - Math.exp(-dt * 1.5);
-      sky.lerp(target.copy(CLEAR_SKY).lerp(STORM_SKY, Math.sqrt(rain)), ease);
-      sun.intensity += (sunIntensity * (1 - 0.55 * Math.sqrt(rain)) - sun.intensity) * ease;
+      storm.value += (cover - storm.value) * (1 - Math.exp(-dt * 1.8));
+      // The thin cover clears first. The difference between the two time
+      // scales gives a brief burst of direct light only as the storm ends.
+      lingeringCloud = Math.max(cover, THREE.MathUtils.lerp(lingeringCloud, cover, 1 - Math.exp(-dt * 0.55)));
+      clearing.value = Math.max(0, lingeringCloud - storm.value) * 2;
+      sky.copy(CLEAR_SKY).lerp(STORM_SKY, storm.value);
+      sun.intensity = sunIntensity * (1 - 0.63 * storm.value + 0.23 * clearing.value);
     },
     render() {
       scene.userData.firstWater?.();

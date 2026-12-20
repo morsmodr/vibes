@@ -164,6 +164,8 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 
 - **Air.** A single wrapping noise texture drifts over the sky, shafts, slopes and foreground wisps. Evaluate haze along the view ray instead of marching a volume. The first shafts cut off sharply at the skyline, so feather their onset below the sun. Best 1.61 / 1.48 ms. Capped 60 fps.
 
+- **Weather.** Rain thickens the shared cloud field, cools the direct light and shortens visibility. Let two decay times drive the clearing instead of scheduling a flash. Checked a storm, one second into clearing and settled daylight at fixed steps. Matched the viewer to the 640 px bank breakpoint. Best 1.58 / 1.47 ms, 60 fps capped.
+
 ### Stream 3: interface
 
 - **The screen follows `design/target-frame.html`.** `src/hud/hud.ts` builds it, `src/hud/year.ts` draws the year curve from the rates in `src/weather.ts`, and `src/view/markers.ts` draws fields, their flags and the ring under the pointer.

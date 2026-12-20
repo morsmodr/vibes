@@ -30,10 +30,13 @@ function cloudMap() {
 
 const field = cloudMap();
 export const clock = uniform(0);
+export const storm = uniform(0);
+export const clearing = uniform(0);
+export const sunshine = storm.oneMinus().mul(clearing.mul(0.4).add(1));
 export const lowSun = vec3(0.055, 0.056, -0.997);
 const wind = vec2(0.003, -0.001).mul(clock);
 function cloud(p: THREE.Node<"vec2">) {
-  return texture(field, p.add(wind)).r;
+  return texture(field, p.add(wind)).r.add(storm.mul(0.23)).sub(clearing.mul(0.05));
 }
 
 // Project the same gaps along the light path onto peaks and valley floor.
@@ -43,19 +46,19 @@ function gap(p: THREE.Node<"vec3">) {
 }
 
 export const daylight = gap(positionWorld);
-export const groundLight = mix(vec3(0.44, 0.6, 0.71), vec3(1.2, 1.13, 0.96), daylight);
+export const groundLight = mix(vec3(0.44, 0.6, 0.71), vec3(1.2, 1.13, 0.96), daylight.mul(sunshine));
 
 export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   const pale = uniform(sky);
   const amber = vec3(1.28, 0.94, 0.48);
   const direction = normalize(positionLocal);
   const gapCentre = vec2(0.18, 0.48);
-  const cover = cloud(direction.xy.sub(lowSun.xy).mul(1.45, 2.4).add(gapCentre));
+  const cover = cloud(direction.xy.sub(lowSun.xy).mul(1.45, 2.4).add(gapCentre)).sub(storm.mul(0.17));
   const opening = smoothstep(0.31, 0.65, cover).oneMinus();
   const radius = length(direction.sub(lowSun));
-  const halo = radius.mul(-5).exp().mul(opening.mul(0.32).add(0.79));
-  scene.backgroundNode = mix(pale.mul(opening.mul(0.27).add(0.85)), amber, halo)
-    .add(radius.mul(-45).exp().mul(0.68));
+  const halo = sunshine.mul(radius.mul(-5).exp().mul(opening.mul(0.32).add(0.79)));
+  scene.backgroundNode = mix(pale.mul(opening.mul(0.32).add(0.84)), amber, halo)
+    .add(radius.mul(-45).exp().mul(0.68).mul(sunshine));
 
   const delta = positionWorld.sub(cameraPosition);
   const ray = normalize(delta);
@@ -72,8 +75,8 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   const fringe = smoothstep(0.34, 0.69, length(screenUV.sub(0.5)));
   const mist = cloud(ray.xy.mul(0.7, 1.9).add(cameraPosition.xz.div(410)));
   const vapour = smoothstep(0.4, 0.68, mist).mul(fringe).mul(0.55);
-  const haze = smoothstep(94, 1030, distance).pow(0.76);
-  const light = beams.mul(0.44).add(away.mul(-7).exp().mul(0.37));
+  const haze = smoothstep(94, 1030, distance.mul(storm.mul(0.76).add(1))).pow(0.76);
+  const light = sunshine.mul(beams.mul(0.44).add(away.mul(-7).exp().mul(0.37)));
   const veil = mix(pale.mul(0.84), amber, light.mul(1.67).min(1));
   scene.fogNode = fog(veil, mix(haze, float(1), vapour.add(light).min(1)));
 }

@@ -17,17 +17,18 @@ const water = floatTexture(n, depth);
 scene.add(createWater(n, SIZE / n, texture, (x, y) => textureLoad(water, ivec2(x, y)).r));
 
 function frame() {
-  camera.setViewOffset(innerWidth, innerHeight, 0, (innerWidth < 600 ? 140 : 148) / 2, innerWidth, innerHeight);
+  camera.setViewOffset(innerWidth, innerHeight, 0, (innerWidth <= 640 ? 140 : 148) / 2, innerWidth, innerHeight);
 }
 addEventListener("resize", frame);
 frame();
 setRain(rain, 10); // settle immediately for comparisons
+const still = params.has("still");
 let last = performance.now();
 renderer.setAnimationLoop(() => {
   const now = performance.now();
   controls.update();
-  setRain(rain, params.has("still") ? 0 : Math.min(0.1, (now - last) / 1000));
+  setRain(rain, still ? 0 : Math.min(0.1, (now - last) / 1000));
   last = now;
   render();
-  document.documentElement.dataset.ready = "true";
+  document.documentElement.dataset.ready ??= "true";
 });
