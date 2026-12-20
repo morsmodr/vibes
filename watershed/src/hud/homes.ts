@@ -1,6 +1,7 @@
 // One camera for the map. The player's orbit, zoom and brush stay where they were.
 import * as THREE from "three/webgpu";
-import type { Loss, YearState } from "../contract.ts";
+import type { YearState } from "../contract.ts";
+import type { UntouchedLoss } from "../comparison.worker.ts";
 import { SEASON_SECONDS, SEASONS } from "../weather.ts";
 import { suggest, type Ground, type Stroke } from "./earthwork.ts";
 import { drawing } from "./flow.ts";
@@ -36,7 +37,8 @@ function frame(camera: THREE.PerspectiveCamera, roofs: THREE.Vector3[], area: DO
   }
 }
 
-export function createHomeMap(root: HTMLElement, view: THREE.PerspectiveCamera, ground: Ground, cancel: () => void) {
+export function createHomeMap(root: HTMLElement, view: THREE.PerspectiveCamera, ground: Ground, cancel: () => void,
+  groundHistory: readonly Float32Array[]) {
   const camera = view.clone();
   const draw = drawing(camera, ground);
   const dialog = document.createElement("dialog");
@@ -76,7 +78,7 @@ export function createHomeMap(root: HTMLElement, view: THREE.PerspectiveCamera, 
   const key = dialog.querySelector<HTMLElement>("#map-key")!;
   const notice = dialog.querySelector<HTMLElement>("#map-notice")!;
   let roofs: THREE.Vector3[] = [], homes: Home[] = [], flooded: Home[] = [];
-  let rescued: ReadonlyMap<number, Loss> = new Map();
+  let rescued: ReadonlyMap<number, UntouchedLoss> = new Map();
   let traces: Traces = {};
   let game: YearState;
   let selected: Home | undefined;
@@ -90,14 +92,21 @@ export function createHomeMap(root: HTMLElement, view: THREE.PerspectiveCamera, 
   function paint() {
     if (!dialog.open) return;
     if (detail) {
-      const path = traces[detail.id]?.path;
+      const loss = rescued.get(detail.id);
+      // A rescued home has two histories. Never substitute the player's
+      // autumn flow for missing evidence from the untouched flood.
+      const trace = loss ? loss.trace : traces[detail.id];
+      const changed = loss && draw.earthworks(detail, groundHistory[0],
+        groundHistory[Math.ceil(loss.atSec / SEASON_SECONDS)]);
       const guide = !tools.hidden && game.earth.limit - game.earth.used >= 1 ? guides[tool] : [];
-      paths.innerHTML = (path ? draw.flow(path) : "") + draw.stroke(guide);
-      const season = path && SEASONS[Math.ceil(traces[detail.id].at / SEASON_SECONDS) - 1];
+      paths.innerHTML = (changed || "") + (trace ? draw.flow(trace.path) : "") + draw.stroke(guide);
+      const season = trace && SEASONS[Math.ceil(trace.at / SEASON_SECONDS) - 1];
       const hint = tools.hidden ? "" : guide.length ? "<span class='guide'>Suggested stroke</span>"
         : game.earth.limit - game.earth.used < 1 ? "Earth depleted"
         : tool === "dig" ? "No dry outlet" : "No clear bank";
-      const legend = (season ? `<span>${season} flow</span>` : "") + hint;
+      const legend = loss
+        ? (trace ? "<span>Flow if left alone</span>" : "") + (changed ? "<span class='works'>Your changes</span>" : "")
+        : (season ? `<span>${season} flow</span>` : "") + hint;
       if (legend !== key.dataset.legend) {
         key.dataset.legend = legend;
         key.innerHTML = legend;
@@ -125,6 +134,12 @@ export function createHomeMap(root: HTMLElement, view: THREE.PerspectiveCamera, 
   }
   new ResizeObserver(layout).observe(area);
 
+  function explainRescue(home: Home) {
+    const loss = rescued.get(home.id);
+    note.textContent = loss ? loss.reason.replace(/^The .+? home flooded/, "Left alone, this home flooded") : "Home safe";
+    paths.classList.toggle("untouched", !!loss);
+  }
+
   function select(home: Home | undefined) {
     selected = home;
     const index = home ? flooded.indexOf(home) : -1;
@@ -139,6 +154,7 @@ export function createHomeMap(root: HTMLElement, view: THREE.PerspectiveCamera, 
   function zoom(home?: Home) {
     cancel();
     detail = home;
+    paths.classList.remove("untouched");
     notice.hidden = true;
     back.hidden = !home;
     title.hidden = !!home;
@@ -148,7 +164,7 @@ export function createHomeMap(root: HTMLElement, view: THREE.PerspectiveCamera, 
     if (home?.loss) select(home);
     else if (home && game.ended) {
       next.hidden = true;
-      note.textContent = rescued.has(home.id) ? "You saved this home" : "Home safe";
+      explainRescue(home);
     } else if (home) {
       guides = suggest(home, traces[home.id], game, ground);
       choose(guides.fill.length || !guides.dig.length ? "fill" : "dig");
@@ -185,7 +201,7 @@ export function createHomeMap(root: HTMLElement, view: THREE.PerspectiveCamera, 
     if (dialog.open && detail && !tools.hidden) paint();
   }
 
-  function markRescues(saved: ReadonlyMap<number, Loss>) {
+  function markRescues(saved: ReadonlyMap<number, UntouchedLoss>) {
     rescued = saved;
     // The comparison can finish while the player is inspecting the map.
     for (const [i, h] of homes.entries()) {
@@ -193,8 +209,11 @@ export function createHomeMap(root: HTMLElement, view: THREE.PerspectiveCamera, 
       const pin = area.children[i];
       pin.classList.add("saved");
       pin.innerHTML = `<span>${icon("saved")}</span>`;
-      pin.setAttribute("aria-label", `You saved home ${h.id + 1}`);
-      if (detail === h) note.textContent = "You saved this home";
+      pin.setAttribute("aria-label", `You saved home ${h.id + 1}. Show flow if left alone.`);
+      if (dialog.open && detail === h) {
+        explainRescue(h);
+        layout();
+      }
     }
   }
   return {
@@ -210,7 +229,7 @@ export function createHomeMap(root: HTMLElement, view: THREE.PerspectiveCamera, 
       clearTimeout(timer);
       timer = window.setTimeout(() => notice.hidden = true, 1700);
     },
-    show(state: YearState, flow: Traces, roof: (id: number) => THREE.Vector3) {
+    show(state: YearState, flow: Traces, roof: (id: number) => THREE.Vector3, id?: number) {
       detail = undefined;
       update(state);
       close.textContent = game.ended ? "Back to results" : "Back to valley";
@@ -231,7 +250,7 @@ export function createHomeMap(root: HTMLElement, view: THREE.PerspectiveCamera, 
       }));
       markRescues(rescued);
       dialog.showModal();
-      zoom();
+      zoom(homes.find(h => h.id === id));
     },
   };
 }

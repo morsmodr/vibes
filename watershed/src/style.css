@@ -37,7 +37,16 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #view { display: block; width: 100%; height: 100%; touch-action: none; }
 #hud { pointer-events: none; user-select: none; -webkit-user-select: none; }
 
-#hud[inert] { visibility: hidden; }
+#hud[inert]:not(.arriving) { visibility: hidden; }
+/* Animate two small layers. The toolbar's measured height drives the camera. */
+@media (prefers-reduced-motion: no-preference) {
+  #hud.arriving > .top { animation: settle 580ms cubic-bezier(.25,.65,.3,1) backwards; }
+  #hud.arriving > .bank { --lift: 7px; animation: settle 600ms 65ms cubic-bezier(.25,.65,.3,1) backwards; }
+}
+@keyframes settle {
+  from { opacity: 0; transform: translateY(var(--lift, -4px)); }
+  to { opacity: 1; transform: translateY(0); }
+}
 .top { position: fixed; inset: 0 0 auto; display: flex; align-items: flex-start; justify-content: space-between; padding: max(18px, env(safe-area-inset-top)) var(--pad); text-shadow: 0 1px 8px var(--mist); }
 .storm .top { color: var(--paper); text-shadow: 0 1px 5px #122230; }
 .when { display: grid; justify-items: start; pointer-events: auto; }
@@ -326,6 +335,14 @@ button.home-pin:hover span { outline: 2px solid var(--paper); }
 .inflow.distant > path:first-child { stroke-width: 6px; }
 .inflow.distant > path:nth-child(2) { stroke-width: 3px; }
 .inflow.distant g { stroke-width: 2px; }
+#paths .works path:first-child { stroke: #401931a8; stroke-width: 5px; }
+#paths .works path + path { stroke: #ff98be; stroke-width: 2.5px; }
+@media (prefers-reduced-motion: no-preference) {
+  .untouched .inflow > path { stroke-dasharray: 1; animation: trace-in .85s cubic-bezier(.3,.12,.25,1) backwards; }
+  .untouched .inflow g { animation: show-arrows .28s .62s backwards; }
+}
+@keyframes trace-in { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes show-arrows { from { opacity: 0; } to { opacity: 1; } }
 .suggestion path:first-child { stroke: #52163680; stroke-width: 8px; }
 .suggestion path:nth-child(2) { stroke: #ff8cbe; stroke-width: 3.5px; stroke-dasharray: 6 8; }
 .suggestion circle { fill: var(--flag); stroke: var(--paper); stroke-width: 2px; }
@@ -356,6 +373,7 @@ button.home-pin:hover span { outline: 2px solid var(--paper); }
 #map-key span { display: flex; align-items: center; gap: 7px; }
 #map-key span::before { content: ""; width: 20px; border-top: 3px solid #6de6f5; }
 #map-key span.guide::before { border-top: 3px dashed #ff8cbe; }
+#map-key span.works::before { border-color: #ff98be; }
 #map-notice { bottom: calc(107px + env(safe-area-inset-bottom)); background: #0c211fe8; border-radius: 7px; padding: 8px 14px; }
 
 /* Enlarge the touch target without enlarging the light. */

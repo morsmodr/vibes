@@ -53,7 +53,33 @@ export function drawing(camera: THREE.PerspectiveCamera, ground: Ground) {
         arrows += `<path transform="translate(${xy(prev)}) rotate(${dir.angle() * 180 / Math.PI})" d="M-4 -4L1 0L-4 4"/>`;
         gap = 0;
       }
-      return `<g class="inflow${small ? " distant" : ""}"><path d="${d}"/><path d="${d}"/><g>${arrows}</g></g>`;
+      return `<g class="inflow${small ? " distant" : ""}"><path pathLength="1" d="${d}"/><path pathLength="1" d="${d}"/><g>${arrows}</g></g>`;
+    },
+    earthworks(home: Cell, before: Float32Array, after: Float32Array) {
+      if (!before || !after || before === after) return "";
+      // Outline actual changes to the ground within the same reach as the
+      // inflow trace. A brush can overlap itself or undo a previous stroke.
+      const changed = (x: number, y: number) => {
+        if (x < 0 || y < 0 || x >= n || y >= n) return false;
+        const i = y * n + x;
+        return Math.abs(after[i] - before[i]) > .03;
+      };
+      let edges = "";
+      for (let y = home.y - 24; y <= home.y + 24; y++) {
+        for (let x = home.x - 24; x <= home.x + 24; x++) {
+          const a = changed(x, y), b = changed(x + 1, y);
+          const c = changed(x + 1, y + 1), d = changed(x, y + 1);
+          if (a === b && b === c && c === d) continue;
+          const ends: THREE.Vector2[] = [];
+          if (a !== b) ends.push(project({ x: x + .5, y }));
+          if (b !== c) ends.push(project({ x: x + 1, y: y + .5 }));
+          if (c !== d) ends.push(project({ x: x + .5, y: y + 1 }));
+          if (d !== a) ends.push(project({ x, y: y + .5 }));
+          if (ends.length === 4 && a) ends.unshift(ends.pop()!);
+          for (let i = 0; i < ends.length; i += 2) edges += `M${xy(ends[i])}L${xy(ends[i + 1])}`;
+        }
+      }
+      return edges ? `<g class="works"><path d="${edges}"/><path d="${edges}"/></g>` : "";
     },
     stroke(path: Cell[]) {
       if (!path.length) return "";

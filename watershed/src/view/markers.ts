@@ -307,10 +307,11 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     return false;
   }
 
-  function homeAt(x: number, y: number, touch: boolean, current?: number) {
+  function homeAt(x: number, y: number, touch: boolean, current?: number, only?: ReadonlyMap<number, Loss>) {
     let best = Infinity, id: number | undefined;
     for (const [i, { group, sign }] of homes.entries()) {
-      const radius = i === current ? 28 : touch ? 24 : 15;
+      if (only && !only.has(i)) continue;
+      const radius = i === current ? 28 : touch ? 24 : only ? 17 : 15;
       point.copy(group.position);
       point.y += ROOF;
       const roof = screenDistance(point, x, y);

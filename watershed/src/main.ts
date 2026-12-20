@@ -1,11 +1,11 @@
-import type { Action, Loss, YearState } from "./contract.ts";
+import type { Action, YearState } from "./contract.ts";
 import { key as SEED, practice as PRACTICE } from "./view/place.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
 import { STEPS_PER_RUN_SECOND, type YearRecord } from "./year.ts";
 import * as THREE from "three/webgpu";
 import { ivec2, textureLoad } from "three/tsl";
 import type { FromWorker, Stats, ToWorker } from "./sim.worker.ts";
-import type { Comparison } from "./comparison.worker.ts";
+import type { Comparison, UntouchedLoss } from "./comparison.worker.ts";
 import { MAX_HEIGHT, type Rect } from "./terrain.ts";
 import { rainAt, SEASON_SECONDS, type Phase } from "./weather.ts";
 import { MAX_RAIN } from "./hud/year.ts";
@@ -53,7 +53,9 @@ let stats: Stats | null = null;
 let game: YearState | null = null;
 let result: Result | undefined;
 let comparison: Comparison | undefined;
-const rescued = new Map<number, Loss>();
+const rescued = new Map<number, UntouchedLoss>();
+// Original and pre-season heights. Later work must not explain an earlier rescue.
+const groundHistory: Float32Array[] = [];
 let revealRescues = false;
 let baseline: Worker | undefined;
 let record: YearRecord | undefined;
@@ -190,6 +192,7 @@ function setTool(t: Tool) {
 
 function showWorld(n: number, h: Float32Array, p: Phase[], depthAt: DepthAt, current: THREE.DataTexture) {
   terrain = h;
+  groundHistory.push(h.slice());
   land = createLand(scene, n, CELL, terrain);
   scene.add(createWater(n, CELL, land.texture, depthAt, current));
   markers = createMarkers(scene, camera, n, CELL, heightAt);
@@ -246,6 +249,7 @@ function compareValley() {
 
 function showGame(g: YearState) {
   if (game?.mode !== g.mode) {
+    if (g.mode === "playing" && terrain) groundHistory[g.season + 1] = terrain.slice();
     cancelTool();
     edgeLights.clear();
     pressed.clear();
@@ -253,6 +257,8 @@ function showGame(g: YearState) {
   }
   if (g.result && !game?.result) finish(g);
   if (!game && markers) {
+    // Lay out the first forecast and load the typefaces behind the descent.
+    hud.update(g.time, g);
     const sites = markers;
     sites.update(g, 0);
     frameHomes(g.homes.map(h => sites.roof(h.id)));
@@ -317,12 +323,7 @@ const hud = createHud(root, {
   debug: params.has("debug"),
   onTool: setTool,
   canEdit,
-  onHomes() {
-    if (!game || !markers || pressed.size || (!canEdit() && !game.ended)) return;
-    cancelTool();
-    focus.cancel();
-    homeMap.show(game, traces, markers.roof);
-  },
+  onHomes: () => inspectHomes(),
   onStart() {
     if (!canEdit()) return;
     starting = true;
@@ -332,14 +333,24 @@ const hud = createHud(root, {
 });
 const focus = createHomeFocus(camera, controls);
 valley.addEventListener("pointerdown", focus.cancel);
+function inspectHomes(id?: number) {
+  if (!game || !markers || pressed.size || (!canEdit() && !game.ended)) return;
+  cancelTool();
+  focus.cancel();
+  homeMap.show(game, traces, markers.roof, id);
+}
 function homeAt(x: number, y: number, touch: boolean) {
-  if (!landed || homeMap.open || game?.ended) return;
-  return markers?.homeAt(x, y, touch, focus.current);
+  if (!landed || homeMap.open) return;
+  return markers?.homeAt(x, y, touch, focus.current, game?.ended ? rescued : undefined);
 }
 const edgeLights = createEdgeLights(valley, camera, TAP_SLOP, {
   homeAt,
   aim(id, source) {
-    if (!markers || homeMap.open || game?.ended) return;
+    if (!markers || homeMap.open) return;
+    if (game?.ended) {
+      if (source === "roof" && rescued.has(id)) inspectHomes(id);
+      return;
+    }
     cancelTool();
     focus.aim(id, markers.roof(id), source);
   },
@@ -349,7 +360,7 @@ const ground: Ground = {
   height: heightAt,
   depth: (x, y) => depthData![y * N + x],
 };
-const homeMap = createHomeMap(root, camera, ground, cancelTool);
+const homeMap = createHomeMap(root, camera, ground, cancelTool, groundHistory);
 const guides = createHomeGuides(root, camera, ground, hud);
 bindBrush(valley);
 bindBrush(homeMap.area);
@@ -364,6 +375,11 @@ addEventListener("resize", frameView); // after the stage's own listener, which 
 frameView();
 const bank = document.getElementById("bank")!;
 new ResizeObserver(frameView).observe(bank);
+// The camera can invite the HUD in early. Only landing unlocks input.
+function revealHud() {
+  if (game) root.classList.add("arriving");
+}
+window.addEventListener("watershed-settling", revealHud, { once: true });
 
 // --- Frame loop ---
 
@@ -421,7 +437,8 @@ renderer.setAnimationLoop(() => {
 
   if (!landed && game && document.documentElement.dataset.landed === "true") {
     landed = true;
-    document.getElementById("hud")!.inert = false;
+    revealHud();
+    root.inert = false;
   }
   if (game && landed) {
     // Extrapolate between the worker's updates so the playhead glides.
