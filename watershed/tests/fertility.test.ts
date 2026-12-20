@@ -79,7 +79,9 @@ test("compare the best legal farm sites across three scored worlds", (t) => {
       if (top === -1 || map[i] > map[top]) top = i;
     }
     assert.equal(best.inland, 1);
-    assert.ok(best.bank > best.setback && best.setback > best.inland);
+    assert.equal(best.wetCentre, 0);
+    assert.equal(best.bank, 0, "no field may cover visible water");
+    assert.ok(best.setback > best.inland, "fertile dry banks remain playable");
     bestSites.add(top);
     t.diagnostic(`Seed ${seed}: best at (${top % n}, ${Math.floor(top / n)}), multipliers ${JSON.stringify(best)}`);
   }

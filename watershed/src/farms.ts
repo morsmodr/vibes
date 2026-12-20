@@ -1,11 +1,12 @@
 // Farms want steady water but drown when flooded. Rain waters every field; between rains a
 // field stays damp only with water nearby, so the player brings water to farms or farms to water.
 
+import type { Plot } from "./view/plot.ts";
 import type { Water } from "./game.ts";
 import { FIELD } from "./tuning.ts";
 
 export const MAX_FARMS = 5;
-export const FARM_RADIUS = 5; // world units (cells at 256²); the field the farm flattens and floods
+export const FARM_RADIUS = 5; // world units (cells at 256²); the growing and flood footprint
 const { WET_RADIUS, WET_DEPTH, FLOOD_DEPTH, GROW, WITHER, DROWN } = FIELD;
 
 export type FarmState = "dry" | "damp" | "flooded" | "dead";
@@ -13,6 +14,7 @@ export type FarmState = "dry" | "damp" | "flooded" | "dead";
 export interface Farm {
   x: number;
   y: number;
+  plot?: Plot; // fixed when planted, independent of later water and edits
   health: number; // 0..1
   state: FarmState;
   name?: string; // how a loss sentence names the field, from its setting
@@ -38,17 +40,46 @@ function survey(sim: Water, cx: number, cy: number, r: number) {
   return { meanDepth: sum / count, maxDepth, relief: hi - lo };
 }
 
-/** Why a field can't go here, or null if it can. */
+/** Fit the local plane to the same disc the rules flood. The two axes
+ * have equal second moments and zero covariance on this symmetric grid. */
+export function fieldSite(sim: Water, farms: Farm[], x: number, y: number) {
+  const { n, terrain, depth } = sim;
+  const r = Math.round(FARM_RADIUS * n / 256);
+  const edge = Math.min(x, y, n - 1 - x, n - 1 - y) < r + 2;
+  let total = 0, count = 0, moment = 0, sx = 0, sy = 0, water = 0;
+  if (!edge) for (let v = -r; v <= r; v++) for (let u = -r; u <= r; u++) {
+    if (u*u + v*v > r*r) continue;
+    const i = (y + v) * n + x + u;
+    const h = terrain[i];
+    total += h;
+    count++;
+    moment += u*u;
+    sx += u*h;
+    sy += v*h;
+    water = Math.max(water, depth[i]);
+  }
+  const level = total / (count || 1), dx = sx / (moment || 1), dy = sy / (moment || 1);
+  const grade = Math.hypot(dx, dy);
+  let relief = 0, step = 0;
+  if (!edge) for (let v = -r; v <= r; v++) for (let u = -r; u <= r; u++) {
+    if (u*u + v*v > r*r) continue;
+    const i = (y + v) * n + x + u;
+    relief = Math.max(relief, Math.abs(terrain[i] - level - u*dx - v*dy));
+    if ((u+1)**2 + v*v <= r*r) step = Math.max(step, Math.abs(terrain[i] - terrain[i+1]));
+    if ((v+1)**2 + u*u <= r*r) step = Math.max(step, Math.abs(terrain[i] - terrain[i+n]));
+  }
+  const problem = farms.length >= MAX_FARMS ? "No fields left to plant"
+    : edge ? "Move farther inside the valley"
+    : farms.some(f => Math.hypot(f.x - x, f.y - y) < r * 2.5) ? "Leave more space between fields"
+    : water >= .075 ? "Water crosses this field · Move up the bank"
+    : grade > .42 || step > .9 ? "Too steep · Find a gentler slope"
+    : !(relief <= .95) ? "Uneven ground · Try a smoother bench"
+    : null;
+  return { level, dx, dy, grade, problem };
+}
+
 export function placementProblem(sim: Water, farms: Farm[], x: number, y: number): string | null {
-  if (farms.length >= MAX_FARMS) return "No fields left to plant";
-  const cells = sim.n / 256; // cells per world unit
-  const margin = (FARM_RADIUS + 2) * cells;
-  if (x < margin || y < margin || x >= sim.n - margin || y >= sim.n - margin) return "Too close to the edge";
-  if (farms.some((f) => Math.hypot(f.x - x, f.y - y) < FARM_RADIUS * 2.5 * cells)) return "Too close to another field";
-  const s = survey(sim, x, y, Math.round(FARM_RADIUS * cells));
-  if (s.meanDepth > WET_DEPTH) return "Too wet for a field here";
-  if (s.relief > 7) return "Too steep for a field here";
-  return null;
+  return fieldSite(sim, farms, Math.round(x), Math.round(y)).problem;
 }
 
 /** Advances every farm by dt seconds and returns the harvest gathered, times each field's fertility. */

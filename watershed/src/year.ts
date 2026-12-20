@@ -5,16 +5,17 @@
 // gives them). A season plays in SEASON_STEPS water steps, whatever the wall clock does, and the
 // rules update every RULE_STEPS steps, so the batch sizes a caller uses never change the result.
 
-import { brush, flatten, type Rect } from "./terrain.ts";
+import { brush } from "./terrain.ts";
 import { createWorld, DT } from "./game.ts";
 import { phaseAt, rainAt, SEASON_SECONDS, SEASONS, WEATHER, type PhaseKind } from "./weather.ts";
-import { FARM_RADIUS, placementProblem, updateFarms } from "./farms.ts";
+import { updateFarms } from "./farms.ts";
 import type { Action, Loss, Outcome, Year, YearState } from "./contract.ts";
 import { earthCost, patch, trySpend } from "./earthworks.ts";
-import { farmYield, fertilityMap } from "./fertility.ts";
+import { planField, type Proposal } from "./planting.ts";
+import { fertilityMap } from "./fertility.ts";
 import { challengeOfSeed } from "./daily.ts";
 import { nearestWater, placeHomes, setting, soakHome, type Home } from "./houses.ts";
-import { BANK_HEIGHT, EARTH_LIMIT, SANDBAGS, FIELD_HOME_DISTANCE, HOME, RULE_STEPS, SEASON_STEPS } from "./tuning.ts";
+import { BANK_HEIGHT, EARTH_LIMIT, SANDBAGS, HOME, RULE_STEPS, SEASON_STEPS } from "./tuning.ts";
 
 export const N = 256; // every game runs the 256×256 CPU simulation
 export const STEPS_PER_RUN_SECOND = SEASON_STEPS / SEASON_SECONDS;
@@ -64,12 +65,14 @@ export function act(year: Year, action: RuleAction): Outcome {
  * What an action would cost in earth, without doing it: for showing a suggested bank or drain's
  * price before the player commits. Same checks and the same number act would charge.
  */
-export function quote(year: Year, action: RuleAction): { cost: number } | { problem: string } {
+export type Quote = ({ cost: number } | { problem: string }) & { field?: Proposal };
+export function quote(year: Year, action: RuleAction): Quote {
   const r = apply(year as YearRun, action, false);
-  return "problem" in r ? r : { cost: (r as { cost: number }).cost };
+  if ("rect" in r) throw new Error("A quote cannot commit an edit");
+  return r;
 }
 
-function apply(y: YearRun, action: RuleAction, commit: boolean): Outcome | { cost: number } {
+function apply(y: YearRun, action: RuleAction, commit: boolean): Outcome | Quote {
   const g = y.game;
   if (action.type === "sandbag") {
     if (g.mode === "over") return { problem: "The year is over" };
@@ -97,29 +100,36 @@ function apply(y: YearRun, action: RuleAction, commit: boolean): Outcome | { cos
   if (!inMap(action.x, action.y)) return { problem: "Outside the valley" };
 
   const { sim } = y;
-  const before = sim.terrain.slice();
-  let rect: Rect;
-  let x = action.x, yy = action.y;
+  const { x, y: yy } = action;
   if (action.type === "plant") {
-    x = Math.round(x);
-    yy = Math.round(yy);
-    const problem = placementProblem(sim, g.farms, x, yy)
-      ?? (g.homes.some((h) => Math.hypot(h.x - x, h.y - yy) < FIELD_HOME_DISTANCE) ? "Too close to a home" : null);
-    if (problem) return { problem };
-    rect = flatten(sim.terrain, N, x, yy, FARM_RADIUS + 1, FARM_RADIUS + 4);
-  } else {
-    const { radius, amount } = action;
-    if (!(radius > 0 && radius <= 32) || !Number.isFinite(amount)) return { problem: "That brush can't be used" };
-    // Homes are buildings: earth can be moved beside one, never under it.
-    if (g.homes.some((h) => Math.hypot(h.x - x, h.y - yy) < radius + HOME_FOOTPRINT)) return { problem: "Too close to a home" };
-    rect = brush(sim.terrain, N, x, yy, radius, action.type === "fill" ? Math.abs(amount) : -Math.abs(amount));
-    if (action.type === "fill") {
-      for (let r = rect.y0; r < rect.y0 + rect.h; r++)
-        for (let c = rect.x0; c < rect.x0 + rect.w; c++) {
-          const i = r * N + c;
-          sim.terrain[i] = Math.min(sim.terrain[i], Math.max(before[i], y.natural[i] + BANK_HEIGHT));
-        }
-    }
+    const plan = planField(y, Math.round(x), Math.round(yy));
+    if (plan.problem !== undefined) return { problem: plan.problem, field: plan.field };
+    const { field, cost, rect, after } = plan;
+    const earth = trySpend(g.earth, cost);
+    if (!earth) return { problem: "Not enough earth · Try a flatter site", field };
+    if (!commit) return { cost, field };
+    for (let j = 0; j < rect.h; j++)
+      sim.terrain.set(after.subarray(j * rect.w, (j + 1) * rect.w), (rect.y0 + j) * N + rect.x0);
+    g.earth = earth;
+    const { x: cx, y: cy, fertility, plot } = field;
+    g.farms.push({ x: cx, y: cy, plot, health: .6, state: field.watered ? "damp" : "dry",
+      name: fieldName(y, cx, cy), fertility });
+    y.record.actions.push({ step: y.played, action: { ...action } });
+    sim.terrainChanged?.(rect);
+    return { rect };
+  }
+  const { radius, amount } = action;
+  if (!(radius > 0 && radius <= 32) || !Number.isFinite(amount)) return { problem: "That brush can't be used" };
+  // Homes are buildings: earth can be moved beside one, never under it.
+  if (g.homes.some((h) => Math.hypot(h.x - x, h.y - yy) < radius + HOME_FOOTPRINT)) return { problem: "Too close to a home" };
+  const before = sim.terrain.slice();
+  const rect = brush(sim.terrain, N, x, yy, radius, action.type === "fill" ? Math.abs(amount) : -Math.abs(amount));
+  if (action.type === "fill") {
+    for (let r = rect.y0; r < rect.y0 + rect.h; r++)
+      for (let c = rect.x0; c < rect.x0 + rect.w; c++) {
+        const i = r * N + c;
+        sim.terrain[i] = Math.min(sim.terrain[i], Math.max(before[i], y.natural[i] + BANK_HEIGHT));
+      }
   }
 
   // Pay for the ground that moved, or put it back.
@@ -127,12 +137,11 @@ function apply(y: YearRun, action: RuleAction, commit: boolean): Outcome | { cos
   const earth = trySpend(g.earth, cost);
   if (!earth || !commit) {
     sim.terrain.set(before);
-    if (!earth) return { problem: action.type === "plant" ? "Not enough earth left to level a field" : "Not enough earth left" };
+    if (!earth) return { problem: "Not enough earth left" };
     return { cost };
   }
   g.earth = earth;
   y.record.actions.push({ step: y.played, action: { ...action } });
-  if (action.type === "plant") g.farms.push({ x, y: yy, health: 0.6, state: "dry", name: fieldName(y, x, yy), fertility: farmYield(1, y.fertility, N, x, yy) });
   sim.terrainChanged?.(rect);
   return { rect };
 }

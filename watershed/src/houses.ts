@@ -74,7 +74,7 @@ export function setting(distanceToWater: number, heightAboveWater: number): stri
  * Candidates are dry, level cells near water and a little above it. Sorted by height above the
  * water they are split into five bands, from most to least exposed, and the seed picks one home
  * from each band, spaced apart. If a band has nothing far enough from the homes already placed,
- * the rest come from any band, then at half the spacing, and finally from any dry cell.
+ * the rest come from any band, then at half the spacing, then from other supported shelves. Never build on a cliff.
  */
 export function placeHomes(seed: number, n: number, terrain: Float32Array, depth: Float32Array): Home[] {
   const { distance, surface } = nearestWater(n, terrain, depth, HOME.maxDistance);
@@ -88,8 +88,9 @@ export function placeHomes(seed: number, n: number, terrain: Float32Array, depth
     if (near.wet >= HOME.dryDepth) continue;
     const above = terrain[i] - surface[i];
     const spot = { x, y, above: distance[i] === Infinity ? Infinity : above, distance: distance[i] };
+    if (near.relief > HOME.maxRelief) continue;
     dry.push(spot);
-    if (near.relief > HOME.maxRelief || distance[i] < HOME.minDistance || distance[i] > HOME.maxDistance) continue;
+    if (distance[i] < HOME.minDistance || distance[i] > HOME.maxDistance) continue;
     if (above >= HOME.minHeight && above <= HOME.maxHeight) candidates.push(spot);
   }
   candidates.sort((a, b) => a.above - b.above || a.y - b.y || a.x - b.x);
@@ -103,6 +104,8 @@ export function placeHomes(seed: number, n: number, terrain: Float32Array, depth
   const take = (pool: typeof candidates, spacing: number) => {
     for (const c of shuffle(pool)) {
       if (chosen.length >= COUNT) return;
+      // Check the foundation after shuffling to preserve supported addresses.
+      if (around(n, terrain, depth, c.x, c.y, 1).relief > .92) continue;
       if (chosen.every((h) => Math.hypot(h.x - c.x, h.y - c.y) >= spacing)) { chosen.push(c); return; }
     }
   };
