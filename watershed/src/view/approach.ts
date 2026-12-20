@@ -6,3 +6,5 @@ export type Frame = { width: number; height: number; inset: number };
 export function eyeAt(scale: number) {
   return { x: 32 / scale, y: 12 + 344 / scale, z: 102 / scale };
 }
+
+export type Surface = { heights: Float32Array; depth: Float32Array };
