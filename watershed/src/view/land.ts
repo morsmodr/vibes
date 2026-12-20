@@ -1,3 +1,5 @@
+import { contacts } from "./contact.ts";
+import { relief } from "./relief.ts";
 import { bearing, pitch } from "./light.ts";
 import { basin, study } from "./place.ts";
 // The ground: a mesh of the heightfield, its colours, and the texture the water shader reads.
@@ -139,6 +141,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const aim = (x: number, y: number) => scene.userData.frameValley?.((x - half) * cell, (y - half) * cell,
     (wx: number, wz: number) => heights[index(wz) * n + index(wx)]);
   aim(focus.x, focus.y);
+  let slopeMesh: { patch(rect: Rect): void } | undefined;
   let stones: ReturnType<typeof talus> | undefined;
   let floodplain: ReturnType<typeof nearestWater> | undefined;
   let trees: ReturnType<typeof groves> | undefined;
@@ -167,17 +170,25 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     }
     col.needsUpdate = true;
     ranges.patch();
+    yield;
+    const rock = yield* relief(geometry, n, waterDepth, cell);
+    slopeMesh = rock;
+    mesh.geometry = rock.geometry;
     scene.add(stones.mesh, trees.mesh, trees.brush);
+    const debris = stones.mesh;
+    footprints.update(stand.mesh, stand.brush, debris);
     // Homes and fields enter as groups after the first depth upload.
     // Clear their immediate surroundings once, after placement.
     let seen = 0;
     scene.userData.clearSites = () => {
+      if (seen === scene.children.length) return;
       while (seen < scene.children.length) {
         const site = scene.children[seen++];
         if (!(site instanceof THREE.Group)) continue;
         stand.patch({ x0: index(site.position.x) - 5, y0: index(site.position.z) - 5, w: 10, h: 10 });
         scene.userData.invalidateShadows?.();
       }
+      footprints.update(stand.mesh, stand.brush, debris);
     };
     let best = Infinity, target = -1;
     for (let i = 0; i < waterDepth.length; i++) {
@@ -241,7 +252,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
         const fineX = (heights[i - (x > 0 ? 1 : 0)] - heights[i + (x < n - 1 ? 1 : 0)]) / (2 * cell);
         const fineZ = (heights[i - (y > 0 ? n : 0)] - heights[i + (y < n - 1 ? n : 0)]) / (2 * cell);
         const crest = smoothstep(h, 13, 34);
-        const fine = 0.19 + (0.81 - 0.61 * crest) * smoothstep(fineX * fineX + fineZ * fineZ, 0.12, 0.83);
+        const fine = 0.38 + (0.62 - 0.21 * crest) * smoothstep(fineX * fineX + fineZ * fineZ, 0.12, 0.83);
         const dx = THREE.MathUtils.lerp(broadX, fineX, fine);
         const dz = THREE.MathUtils.lerp(broadZ, fineZ, fine);
         const hollow = (nw + ne + sw + se + 2 * (west + east + north + south) - 12 * h) / (19 * cell);
@@ -265,8 +276,11 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const wet = new THREE.DataTexture(moisture, n, n, THREE.RGFormat);
   wet.minFilter = wet.magFilter = THREE.LinearFilter;
   wet.needsUpdate = true;
-  const wetness = sample(wet, vec2(uv().x, float(1).sub(uv().y)).mul((n - 1) / n).add(0.5 / n));
-  const material = ground(wetness.r, wetness.g);
+  const soilUV = vec2(uv().x, float(1).sub(uv().y)).mul((n - 1) / n).add(0.5 / n);
+  const wetness = sample(wet, soilUV);
+  const footprints = contacts(n, cell);
+  const contact = sample(footprints.map, soilUV).r;
+  const material = ground(wetness.r, wetness.g, undefined, contact);
   const refreshLight = ridgeLight(n, cell, heights, geometry);
   const penumbra = attribute("penumbra", "vec2");
   // Three passes the filtered shadow here even though its type declares a zero-argument callback.
@@ -325,8 +339,10 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     patch(rect: Rect) {
       update(rect);
       refreshLight(rect);
+      slopeMesh?.patch(rect);
       stones?.patch(rect);
       trees?.patch(rect);
+      if (trees && stones) footprints.update(trees.mesh, trees.brush, stones.mesh);
       scene.userData.invalidateShadows?.();
       texture.needsUpdate = true;
       if (rect.x0 <= 3 || rect.y0 <= 3 || rect.x0 + rect.w >= n - 3 || rect.y0 + rect.h >= n - 3) {

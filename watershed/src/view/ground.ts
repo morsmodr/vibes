@@ -1,11 +1,12 @@
+import { rockSurface, debris } from "./strata.ts";
 import { basin, key } from "./place.ts";
 import * as THREE from "three/webgpu";
-import { attribute, cameraPosition, dot, float, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, varying, vec2, vec3 } from "three/tsl";
+import { attribute, cameraPosition, cross, dFdx, dFdy, dot, float, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, varying, vec2, vec3 } from "three/tsl";
 import { field, groundLight, storm } from "./atmosphere.ts";
 import { fractures } from "./stone.ts";
 
 // Shading only. The surface used for picking and flow stays at the simulated height.
-export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">) {
+export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">) {
   const p = positionWorld, n = normalWorldGeometry;
   const close = smoothstep(145, 520, length(p.sub(cameraPosition))).oneMinus();
   const turf = attribute("color", "vec3");
@@ -124,8 +125,10 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
       : mix(vec3(0.046, 0.071, 0.097), vec3(0.32, 0.275, 0.224), mineral);
     let bed = mix(land, ridge, exposure.mul(0.81)).mul(outcrop);
     if (!basin) {
-      const frost = p.y.add(gully.mul(51)).add(wash.mul(41)).add(slab.b.sub(0.63).mul(48)).sub(grade.mul(83));
-      bed = mix(bed, vec3(0.83, 0.9, 1), smoothstep(53, 67, frost));
+      const snow = texture(field, vec2(cliff.x.add(cliff.y.mul(0.65)).mul(0.009), p.y.mul(0.0028)));
+      const frost = p.y.add(gully.mul(41)).add(wash.mul(35)).add(slab.b.sub(0.63).mul(46))
+        .add(snow.a.sub(0.5).mul(101)).sub(grade.mul(61)).sub(n.x.mul(17));
+      bed = mix(bed, vec3(0.83, 0.9, 1), smoothstep(45, 58, frost));
     }
     land = mix(land, bed, outer);
     detail = detail.add(vec3(cleft.x, gully, cleft.y).mul(outer.mul(exposure.mul(0.77).add(0.23))));
@@ -140,13 +143,39 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     land = land.mul(layers.mul(scarp).mul(0.94).add(1));
     detail = detail.add(vec3(0, bedding.b.sub(0.5).mul(scarp).mul(0.74), 0));
   }
+  const bedrock = rockSurface();
+  const dirt = debris();
+  const rocky = smoothstep(0.06, 0.36, n.y.oneMinus().add(noise.mul(0.44)).add(bedrock.tone.mul(0.39)));
+  const bare = rocky.max(smoothstep(15, 36, p.y).mul(basin ? 0.78 : 0.46));
+  const rugged = bedrock.tone.mul(2.14).add(1.05).clamp(0.23, 1.65);
+  const benchRock = smoothstep(0.038, 0.21, n.y.oneMinus().add(noise.mul(0.21)).add(dirt.b.mul(0.21)));
+  const bankRock = smoothstep(3, 13, p.y).oneMinus().mul(benchRock.max(shore)).mul(close);
+  const variation = dirt.b.mul(2.14).add(1.02).clamp(0.22, 1.9);
+  const pebble = vec3(dirt.r, 0, dirt.g).mul(close.mul(1.94));
+  land = land.mul(mix(mix(float(1), variation, close), rugged, bare));
+  const barRock = mix(basin ? vec3(0.081, 0.043, 0.032) : vec3(0.04, 0.057, 0.067),
+    basin ? vec3(0.45, 0.225, 0.141) : vec3(0.35, 0.32, 0.254), dirt.b.add(noise).mul(1.9).add(0.51).clamp());
+  land = mix(land, barRock.mul(rugged), bankRock.mul(0.63));
+  const striation = smoothstep(0.18, 0.62, n.y.oneMinus()).mul(smoothstep(5, 17, p.y));
+  const joints = mix(float(1), rugged, striation.mul(0.91));
+  const fineGrain = debris(3.21);
+  const soilDetail = bare.oneMinus().mul(smoothstep(47, 153, length(p.sub(cameraPosition))).oneMinus());
+  land = land.mul(joints).mul(fineGrain.b.mul(1.43).add(1).clamp(0.46, 1.65).sub(1).mul(soilDetail).add(1));
+  detail = detail.mul(0.54).add(mix(pebble, bedrock.slope, bare));
+  detail = detail.add(vec3(fineGrain.r, 0, fineGrain.g).mul(soilDetail.mul(1.24)));
+  if (contact) {
+    const shade = contact.mul(dirt.b.mul(0.83).add(1)).clamp();
+    land = land.mul(mix(vec3(1), vec3(0.18, 0.21, 0.23), shade));
+  }
   // Flatten exposed benches and steepen the lip below them without
   // changing any positions, including where the two meshes meet.
   const lip = smoothstep(11, 37, p.y).mul(smoothstep(0.59, 0.94, n.y).sub(0.43));
   const normal = basin ? normalize(n.add(vec3(0, lip.mul(0.53), 0))) : n;
-  const tangent = detail.sub(normal.mul(dot(normal, detail)));
+  const faceNormal = normalize(cross(dFdx(p), dFdy(p)));
+  const wallNormal = normalize(mix(normal, faceNormal.mul(dot(faceNormal, n).sign()), scarp.mul(0.49)));
+  const tangent = detail.sub(wallNormal.mul(dot(wallNormal, detail)));
   const material = new THREE.MeshPhongNodeMaterial({ shininess: 23 });
-  material.normalNode = transformNormalToView(normalize(normal.add(tangent)));
+  material.normalNode = transformNormalToView(normalize(wallNormal.add(tangent)));
   material.colorNode = land.mul(basin ? groundLight.mul(vec3(0.81, 0.96, 1.13)) : groundLight).mul(wet.max(stain).mul(-0.47).add(1));
   material.specularNode = vec3(wet.max(stain).max(rock.mul(storm)).mul(0.063).add(0.002));
   return material;

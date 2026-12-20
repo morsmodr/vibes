@@ -1,3 +1,4 @@
+import { subdivide } from "./subdivide.ts";
 import { balance, bearing, warmth } from "./light.ts";
 import { seededRandom } from "../random.ts";
 import { basin, key } from "./place.ts";
@@ -28,7 +29,7 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   }
   // Keep a fixed ceiling on extra detail. Each interior edge split adds
   // one vertex and two faces. Never discard the seam on larger grids.
-  const capacity = Math.max(count, 49000);
+  const capacity = Math.max(count, 96000);
   const pos = new THREE.BufferAttribute(new Float32Array(capacity * 3), 3);
   const colors = new THREE.BufferAttribute(new Float32Array(capacity * 3), 3);
   const IndexArray = capacity <= 65535 ? Uint16Array : Uint32Array;
@@ -125,9 +126,9 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
       // Allow longer edges away from the valley and its main skyline.
       // Steep drops still merit extra samples even at lower elevations.
       const flank = THREE.MathUtils.smoothstep(z, -375, -130);
-      const span = 2.4 + d * 0.013 + (basin ? 1.5 : 3.8) * flank;
+      const span = 1.58 + d * 0.0075 + (basin ? 1.72 : 3.5) * flank;
       const importance = THREE.MathUtils.smoothstep(h, 47, 93);
-      if ((dx * dx + dz * dz) * importance + dy * dy * 0.32 < span * span) return -1;
+      if ((dx * dx + dz * dz) * importance + dy * dy * 0.43 < span * span) return -1;
       const id = Math.min(a, b) * capacity + Math.max(a, b);
       const existing = midpoints.get(id);
       if (existing !== undefined) return existing;
@@ -137,38 +138,9 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
       return count++;
     }
 
-    function triangle(i: number, j: number, k: number) {
-      indices[at++] = i; indices[at++] = j; indices[at++] = k;
-    }
-    function divide(t: number, i: number, j: number, k: number, ij: number, jk: number) {
-      indices[t] = i; indices[t + 1] = ij; indices[t + 2] = k;
-      if (jk < 0) triangle(ij, j, k);
-      else {
-        triangle(ij, j, jk);
-        triangle(ij, jk, k);
-      }
-    }
-
-    for (let pass = 0; pass < 3 && count < capacity; pass++) {
+    for (let pass = 0; pass < 4 && count < capacity; pass++) {
       midpoints.clear();
-      const end = at;
-      for (let t = 0; t < end; t += 3) {
-        // Give the startup scheduler a checkpoint every 8,192 triangles.
-        if (t % (8192 * 3) === 0) yield;
-        const a = indices[t], b = indices[t + 1], c = indices[t + 2];
-        const ab = split(a, b), bc = split(b, c), ca = split(c, a);
-        if (ab < 0 && bc < 0 && ca < 0) continue;
-        // Cut off each corner with two split edges. For one or two
-        // splits, rotate the triangle to start at the first divided edge.
-        if (ab >= 0 && bc >= 0 && ca >= 0) {
-          indices[t] = ab; indices[t + 1] = bc; indices[t + 2] = ca;
-          triangle(a, ab, ca);
-          triangle(b, bc, ab);
-          triangle(c, ca, bc);
-        } else if (ab >= 0 && ca < 0) divide(t, a, b, c, ab, bc);
-        else if (bc >= 0 && ab < 0) divide(t, b, c, a, bc, ca);
-        else divide(t, c, a, b, ca, ab);
-      }
+      at = yield* subdivide(indices, at, split);
     }
     return at;
   }
@@ -191,7 +163,7 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
     for (let i = width; i < count; i++) {
       const d = Math.max(Math.abs(pos.getX(i)), Math.abs(pos.getZ(i))) - half;
       const amount = THREE.MathUtils.smoothstep(d, 1, 42)
-        * (0.19 + 0.55 * THREE.MathUtils.smoothstep(d, 265, 540));
+        * (0.1 + 0.58 * THREE.MathUtils.smoothstep(d, 265, 540));
       pos.setY(i, pos.getY(i) + amount * sums[i] / weights[i]);
     }
   }
@@ -297,7 +269,7 @@ function ridgeHeight(x: number, z: number, distance: number, phase: number, left
         (Math.abs(u) + Math.abs(w)) * 0.72);
       if (t >= 2) return 0;
       const joints = noise(x * 0.09, z * 0.082);
-      const face = t + 0.066 * joints + 0.155 * noise(x * 0.04, z * 0.035);
+      const face = t + 0.088 * joints + 0.155 * noise(x * 0.04, z * 0.035);
       const cap = 1 - THREE.MathUtils.smoothstep(face, 0.42, 0.54);
       return 0.36 * (1 - THREE.MathUtils.smoothstep(face, 0.46, 1.56))
         + 0.21 * (1 - THREE.MathUtils.smoothstep(face, 0.72, 0.82))
@@ -318,7 +290,7 @@ function ridgeHeight(x: number, z: number, distance: number, phase: number, left
     const fissure = Math.abs(noise(x * 0.042 + drift, z * 0.032));
     const extent = divide * 0.78 + folds + bench + terrace * (14 + shelf)
       + (0.27 - fissure) * 9 * (1 - THREE.MathUtils.smoothstep(distance, 300, 445));
-    const blur = 3 + 9 * terrace + 29 * THREE.MathUtils.smoothstep(distance, 290, 605);
+    const blur = 1 + 7 * terrace + 29 * THREE.MathUtils.smoothstep(distance, 290, 605);
     const steps = (29 - 8 * terrace) * THREE.MathUtils.smoothstep(extent, 45 - blur, 55 + blur)
       + 37 * THREE.MathUtils.smoothstep(extent, 87 - blur, 96 + blur);
     const cap = towers * (0.98 + 0.024 * noise(x * 0.108, z * 0.064));
@@ -330,7 +302,8 @@ function ridgeHeight(x: number, z: number, distance: number, phase: number, left
   const spurX = x + 0.27 * z + 41 * fold;
   const ravine = Math.abs(noise(spurX * 0.031, z * 0.011));
   const rib = Math.abs(noise(spurX * 0.083 + ravine * 0.68, z * 0.027));
-  const h = 4 + folds + divide * (0.62 + 1.03 * v - ravine * 0.46 - rib * 0.26);
+  const chute = Math.abs(noise(spurX * 0.177 + rib * 0.52, z * 0.056));
+  const h = 4 + folds + divide * (0.73 + 1.01 * v - ravine * 0.61 - rib * 0.34 - chute * 0.135);
   // Ease the tallest summits back into the opening frame without a flat cap.
   const excess = Math.max(0, h - 127);
   return h - 0.8 * excess * excess / (excess + 20);

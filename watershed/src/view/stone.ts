@@ -43,7 +43,7 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
     normal.fromBufferAttribute(normals, i).lerp(outward, 0.23).normalize();
     normals.setXYZ(i, normal.x, normal.y, normal.z);
   }
-  const mesh = new THREE.InstancedMesh(geometry, material, 2400);
+  const mesh = new THREE.InstancedMesh(geometry, material, 3700);
   const indices: number[] = [];
   const pose = new THREE.Object3D();
   const stone = new THREE.Color(basin ? "#604d48" : "#757269");
@@ -51,13 +51,13 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
   const half = (n - 1) / 2;
   let seed = 137;
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-  for (let j = 0; j < 7200; j++) {
+  for (let j = 0; j < 11900 && indices.length < 1470; j++) {
     const x = 4 + Math.floor(random() * (n - 8)), y = 4 + Math.floor(random() * (n - 8));
     const i = y * n + x, h = heights[i];
     const cliff = Math.max(heights[i + 2], heights[i - 2], heights[i + n * 2], heights[i - n * 2]) - h;
     const channel = Math.max(depth[i - 1], depth[i + 1], depth[i + n], depth[i - n]) > 0.18;
-    if (depth[i] > 0.42 || (channel ? cliff < 0.34 : cliff < 2.46 || h > 36)) continue;
-    const radius = (channel ? 0.33 : 0.78) + random() * Math.min(cliff * 0.4, 1.14);
+    if (depth[i] > 0.42 || (channel ? cliff < 0.29 : cliff < 1.37 || h > 28)) continue;
+    const radius = (channel ? 0.31 : 0.42) + random() * Math.min(cliff * 0.29, 0.79);
     const turn = random() * 3;
     for (let k = 0; k < 5 && indices.length < mesh.instanceMatrix.count; k++) {
       const spread = k * 0.78;
@@ -69,7 +69,7 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
       const dz = heights[index + n] - heights[index - n];
       if (depth[index] > 0.48 || dx * dx + dz * dz > 3.24 * cell * cell) continue;
       const r = radius * (1 - k * 0.19) * (channel ? 0.82 : 1);
-      pose.position.set((u - half) * cell, heights[index] - r * 0.21, (v - half) * cell);
+      pose.position.set((u - half) * cell, heights[index] - r * 0.31, (v - half) * cell);
       pose.scale.set((1.13 + 0.24 * Math.cos(turn)) * r, r * (0.4 + random() * 0.48), (0.57 + 0.1 * k) * r);
       pose.rotation.set(random() * 0.7, turn + random() * 0.65, random() * 0.58);
       pose.updateMatrix();
@@ -82,8 +82,8 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
   // initial waterline. Seat each piece on the actual grid triangle so
   // even the smallest stones meet the bank, including on a steep bend.
   const pale = new THREE.Color(basin ? "#d29d73" : "#beb295");
-  const edge = Math.min(mesh.instanceMatrix.count, indices.length + 820);
-  for (let j = 0; j < 9500 && indices.length < edge; j++) {
+  const edge = Math.min(mesh.instanceMatrix.count, indices.length + 2250);
+  for (let j = 0; j < 32000 && indices.length < edge; j++) {
     const x = 4 + Math.floor(random() * (n - 8)), z = 4 + Math.floor(random() * (n - 8));
     const i = z * n + x;
     if (depth[i] > 0.24) continue;
@@ -91,7 +91,7 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
     if (dx * dx + dz * dz < 0.025) continue;
     const turn = Math.atan2(dx, dz);
     const alongX = Math.cos(turn), alongZ = -Math.sin(turn);
-    const size = 0.15 + 0.36 * random();
+    const size = 0.115 + 0.32 * random();
     for (let k = 0; k < 9 && indices.length < edge; k++) {
       const along = (random() - 0.5) * (0.68 + k * 0.5), across = random() * 1.45 - 0.87;
       const u = x + along * alongX - across * alongZ, v = z + along * alongZ + across * alongX;
@@ -103,7 +103,7 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
       const h = a + b < 1
         ? heights[q] * (1 - a - b) + heights[q + 1] * a + heights[q + n] * b
         : heights[q + n + 1] * (a + b - 1) + heights[q + 1] * (1 - b) + heights[q + n] * (1 - a);
-      pose.position.set((u - half) * cell, h - 0.07 * r, (v - half) * cell);
+      pose.position.set((u - half) * cell, h - 0.14 * r, (v - half) * cell);
       pose.scale.set(r, r * (0.33 + random() * 0.41), r * (0.5 + random() * 0.42));
       pose.rotation.set(random() * 0.61, turn + random() - 0.5, random() * 0.6 - 0.3);
       pose.updateMatrix();
