@@ -1,12 +1,14 @@
 import * as THREE from "three/webgpu";
-import { clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, max, mix, normalize, positionLocal, positionWorld, pow, select, smoothstep, textureLoad, uniform, varying, vec3, vec4, vertexIndex } from "three/tsl";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { ivec2, textureLoad } from "three/tsl";
 import type { FromWorker, GameState, Stats, ToWorker } from "./sim.worker.ts";
 import { MAX_HEIGHT, type Rect } from "./terrain.ts";
 import { phaseAt, RUN_SECONDS, SEASON_SECONDS, SEASONS, WEATHER, type Phase } from "./weather.ts";
 import { FARM_RADIUS, MAX_FARMS, type Farm } from "./farms.ts";
 import { advance, brushAt, createWorld, placeFarm, STEPS_PER_SECOND, type World } from "./game.ts";
 import { GpuWater } from "./gpu/water.ts";
+import { createStage, SIZE } from "./view/stage.ts";
+import { createLand, floatTexture, type Land } from "./view/land.ts";
+import { createWater, type DepthAt } from "./view/water.ts";
 
 // With WebGPU the water runs on the GPU at 512² and the rules on this thread; without it, a
 // worker runs everything at 256² on the CPU. ?cpu forces the fallback; ?n= sets the grid.
@@ -14,182 +16,18 @@ const params = new URLSearchParams(location.search);
 const GPU = !params.has("cpu") && !!(await navigator.gpu?.requestAdapter().catch(() => null));
 const N = Number(params.get("n")) || (GPU ? 512 : 256);
 const SEED = Number(params.get("seed")) || Math.floor(Math.random() * 1e6);
-const SIZE = 256; // world units across the map, whatever the grid
 const CELL = SIZE / N; // world units per cell
 
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 const hud = document.querySelector<HTMLDivElement>("#hud")!;
 
-const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL: !GPU });
-await renderer.init();
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
-
-const CLEAR_SKY = new THREE.Color("#cfe3ea");
-const STORM_SKY = new THREE.Color("#8e9ca3");
-const SKY = CLEAR_SKY.clone(); // one colour shared by background, fog and water, darkened by rain
-const scene = new THREE.Scene();
-scene.background = SKY;
-scene.fog = new THREE.Fog(SKY, SIZE * 0.9, SIZE * 2.6);
-scene.fog.color = SKY; // Fog copies its colour; share it instead
-
-const camera = new THREE.PerspectiveCamera(45, 1, 1, SIZE * 6);
-camera.position.set(SIZE * 0.55, SIZE * 0.62, SIZE * 0.95);
-const controls = new OrbitControls(camera, canvas);
-controls.target.set(0, MAX_HEIGHT * 0.2, 0);
-controls.enableDamping = true;
-controls.maxPolarAngle = Math.PI * 0.45;
-controls.minDistance = SIZE * 0.15;
-controls.maxDistance = SIZE * 2.2;
-
-const SUN_DIR = new THREE.Vector3(-0.6, 0.75, -0.35).normalize();
-scene.add(new THREE.HemisphereLight("#e8f1f5", "#5b4a3a", 1.1));
-const sun = new THREE.DirectionalLight("#fff1dc", 2.2);
-sun.position.copy(SUN_DIR).multiplyScalar(SIZE);
-sun.castShadow = true;
-const SUN_INTENSITY = sun.intensity;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -SIZE * 0.6, right: SIZE * 0.6, top: SIZE * 0.6, bottom: -SIZE * 0.6, far: SIZE * 3 });
-sun.shadow.bias = -0.0005;
-scene.add(sun);
-
-function resize() {
-  const w = innerWidth, h = innerHeight;
-  renderer.setSize(w, h, false);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
-}
-addEventListener("resize", resize);
-resize();
-
-/** An n×n vertex grid in the XZ plane, centred, CELL world units apart; vertex i = row * n + col. */
-function gridGeometry(n: number) {
-  const g = new THREE.PlaneGeometry((n - 1) * CELL, (n - 1) * CELL, n - 1, n - 1);
-  g.rotateX(-Math.PI / 2);
-  return g;
-}
-
-// Low-poly palette, picked by height with steep slopes turning to rock.
-const palette = {
-  sand: new THREE.Color("#d8c79a"),
-  grass: new THREE.Color("#8fae5d"),
-  forest: new THREE.Color("#5f8a4a"),
-  rock: new THREE.Color("#8d8578"),
-  snow: new THREE.Color("#f1f0ea"),
-};
-
-function cellColor(n: number, h: Float32Array, x: number, y: number, c: THREE.Color) {
-  const i = y * n + x;
-  const t = h[i] / MAX_HEIGHT;
-  const dx = h[y * n + Math.min(n - 1, x + 1)] - h[y * n + Math.max(0, x - 1)];
-  const dz = h[Math.min(n - 1, y + 1) * n + x] - h[Math.max(0, y - 1) * n + x];
-  const slope = Math.hypot(dx, dz) / (2 * CELL);
-  if (t > 0.78) c.copy(palette.snow);
-  else if (slope > 1.1) c.copy(palette.rock);
-  else if (t < 0.04) c.copy(palette.sand);
-  else c.copy(t < 0.3 ? palette.grass : palette.forest).lerp(palette.rock, Math.max(0, (t - 0.5) * 1.5));
-}
-
-function terrainMesh(n: number, h: Float32Array) {
-  const g = gridGeometry(n);
-  const pos = g.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < n * n; i++) pos.setY(i, h[i]);
-  const colors = new Float32Array(n * n * 3);
-  const c = new THREE.Color();
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      cellColor(n, h, x, y, c);
-      c.toArray(colors, (y * n + x) * 3);
-    }
-  }
-  g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  g.computeVertexNormals(); // flat shading derives normals per face, so edits need no recompute
-  const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 }));
-  mesh.receiveShadow = true;
-  mesh.castShadow = true;
-  return mesh;
-}
-
-/** Earthen walls around the map edge, from the ground down to a flat base, so it reads as a diorama. */
-function skirtMesh(n: number, h: Float32Array) {
-  const half = (n - 1) / 2, base = -6;
-  const edges: number[][] = [[], [], [], []]; // cell indices along each side, walked clockwise
-  for (let i = 0; i < n; i++) {
-    edges[0].push(i);
-    edges[1].push(i * n + n - 1);
-    edges[2].push((n - 1) * n + (n - 1 - i));
-    edges[3].push((n - 1 - i) * n);
-  }
-  const pos: number[] = [];
-  for (const edge of edges) {
-    for (let j = 0; j < edge.length - 1; j++) {
-      const [a, b] = [edge[j], edge[j + 1]];
-      const ax = ((a % n) - half) * CELL, az = (Math.floor(a / n) - half) * CELL;
-      const bx = ((b % n) - half) * CELL, bz = (Math.floor(b / n) - half) * CELL;
-      pos.push(ax, h[a], az, ax, base, az, bx, h[b], bz, bx, h[b], bz, ax, base, az, bx, base, bz);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
-  return new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: "#7a6450", roughness: 1, side: THREE.DoubleSide }));
-}
-
-function floatTexture(n: number, data: Float32Array) {
-  const t = new THREE.DataTexture(data, n, n, THREE.RedFormat, THREE.FloatType);
-  t.needsUpdate = true;
-  return t;
-}
-
-type IntNode = THREE.Node<"int">;
-type DepthAt = (x: IntNode, y: IntNode) => THREE.Node<"float">;
-const sunDir = uniform(SUN_DIR);
-
-// The water surface is displaced in the vertex shader from the terrain texture and the depth,
-// which is a GPU buffer on the WebGPU path and a texture the worker streams in on the fallback.
-// Fog comes from scene.fog.
-function waterMesh(n: number, terrainTex: THREE.DataTexture, depthAt: DepthAt) {
-  const last = int(n - 1);
-  const clampI = clamp as unknown as (v: IntNode, lo: IntNode, hi: IntNode) => IntNode; // the typings only allow floats
-  const clampXY = (x: IntNode, y: IntNode) => [clampI(x, int(0), last), clampI(y, int(0), last)] as const;
-  const surface = (x: IntNode, y: IntNode) => {
-    const [cx, cy] = clampXY(x, y);
-    return textureLoad(terrainTex, ivec2(cx, cy)).r.add(depthAt(cx, cy));
-  };
-  const i = int(vertexIndex);
-  const x = i.mod(int(n)), y = i.div(int(n));
-  const d = depthAt(x, y);
-  const material = new THREE.MeshBasicNodeMaterial({ transparent: true });
-  material.positionNode = vec3(positionLocal.x, select(d.greaterThan(0.06), surface(x, y), surface(x, y).sub(0.3)), positionLocal.z);
-  const vDepth = varying(d);
-  const vNormal = varying(
-    normalize(vec3(surface(x.sub(1), y).sub(surface(x.add(1), y)), float(2 * CELL), surface(x, y.sub(1)).sub(surface(x, y.add(1))))),
-  );
-  material.colorNode = Fn(() => {
-    // Thin rain films stay invisible; water fades in as it gathers into channels.
-    const film = smoothstep(0.06, 0.35, vDepth);
-    If(film.lessThanEqual(0), () => { Discard(); });
-    const nrm = normalize(vNormal);
-    const view = normalize(cameraPosition.sub(positionWorld));
-    const shallow = clamp(vDepth.div(2.5), 0, 1);
-    const base = mix(vec3(0.45, 0.78, 0.8), vec3(0.1, 0.36, 0.55), shallow);
-    const diffuse = float(0.55).add(max(dot(nrm, sunDir), 0).mul(0.45));
-    const spec = pow(max(dot(nrm, normalize(sunDir.add(view))), 0), 80);
-    const fresnel = pow(float(1).sub(max(dot(nrm, view), 0)), 4);
-    const color = base.mul(diffuse).add(vec3(1, 0.96, 0.88).mul(spec.mul(0.6))).add(vec3(0.85, 0.93, 0.96).mul(fresnel.mul(0.15)));
-    return vec4(color, mix(0.55, 0.92, shallow).mul(film));
-  })();
-  return new THREE.Mesh(gridGeometry(n), material);
-}
+const { renderer, scene, camera, controls, setRain, render } = await createStage(canvas, GPU);
 
 // --- World state: the GPU path's own world, or a copy of the worker's ---
 
 const half = (N - 1) / 2;
-let terrain: Float32Array | null = null; // for picking and recolouring
-let terrainGeo: THREE.BufferGeometry | null = null;
-let terrainTex: THREE.DataTexture | null = null;
-let skirt: THREE.Mesh | null = null;
+let terrain: Float32Array | null = null; // for picking
+let land: Land | null = null;
 let phases: Phase[] = [];
 let stats: Stats | null = null;
 let game: GameState | null = null;
@@ -206,32 +44,8 @@ function heightAt(x: number, y: number) {
 
 /** Shows terrain cells that changed in rect (terrain already holds the new heights). */
 function applyPatch(rect: Rect) {
-  if (!terrain || !terrainGeo || !terrainTex) return;
-  const pos = terrainGeo.attributes.position as THREE.BufferAttribute;
-  const col = terrainGeo.attributes.color as THREE.BufferAttribute;
-  for (let y = rect.y0; y < rect.y0 + rect.h; y++)
-    for (let x = rect.x0; x < rect.x0 + rect.w; x++) pos.setY(y * N + x, terrain[y * N + x]);
-  // Slope colours depend on neighbours, so recolour one cell beyond the edit.
-  const y0 = Math.max(0, rect.y0 - 1), y1 = Math.min(N - 1, rect.y0 + rect.h);
-  const x0 = Math.max(0, rect.x0 - 1), x1 = Math.min(N - 1, rect.x0 + rect.w);
-  const c = new THREE.Color();
-  for (let y = y0; y <= y1; y++) {
-    for (let x = x0; x <= x1; x++) {
-      cellColor(N, terrain, x, y, c);
-      col.setXYZ(y * N + x, c.r, c.g, c.b);
-    }
-  }
-  // Upload only the rows that changed.
-  pos.addUpdateRange(y0 * N * 3, (y1 - y0 + 1) * N * 3);
-  col.addUpdateRange(y0 * N * 3, (y1 - y0 + 1) * N * 3);
-  pos.needsUpdate = col.needsUpdate = true;
-  terrainTex.needsUpdate = true;
-  if (rect.x0 === 0 || rect.y0 === 0 || rect.x0 + rect.w === N || rect.y0 + rect.h === N) {
-    scene.remove(skirt!);
-    skirt!.geometry.dispose();
-    skirt = skirtMesh(N, terrain);
-    scene.add(skirt);
-  }
+  if (!terrain || !land) return;
+  land.patch(rect);
   for (const f of farmViews) f.group.position.y = terrain[f.y * N + f.x];
 }
 
@@ -368,11 +182,8 @@ function setTool(t: Tool) {
 
 function showWorld(n: number, h: Float32Array, p: Phase[], depthAt: DepthAt) {
   terrain = h;
-  const mesh = terrainMesh(n, terrain);
-  terrainGeo = mesh.geometry;
-  skirt = skirtMesh(n, terrain);
-  terrainTex = floatTexture(n, terrain); // shares the array, so edits reach the water shader
-  scene.add(mesh, skirt, waterMesh(n, terrainTex, depthAt));
+  land = createLand(scene, n, CELL, terrain);
+  scene.add(createWater(n, CELL, land.texture, depthAt));
   phases = p;
   drawForecast();
 }
@@ -572,13 +383,11 @@ renderer.setAnimationLoop(() => {
     const time = game.ended ? game.time : Math.min(RUN_SECONDS, game.time + Math.min(0.2, (t0 - gameReceived) / 1000));
     updateForecast(time);
     const rain = WEATHER[game.ended ? "calm" : phases[phaseAt(phases, time)].kind].rain / WEATHER.storm.rain;
-    const ease = 1 - Math.exp(-dt * 1.5);
-    SKY.lerp(targetColor.copy(CLEAR_SKY).lerp(STORM_SKY, Math.sqrt(rain)), ease);
-    sun.intensity += (SUN_INTENSITY * (1 - 0.55 * Math.sqrt(rain)) - sun.intensity) * ease;
+    setRain(rain, dt);
   }
   updateFarmViews(dt);
 
-  renderer.render(scene, camera);
+  render();
   timing.frameMs = performance.now() - t0;
   frames++;
   const now = performance.now();
