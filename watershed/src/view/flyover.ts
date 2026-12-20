@@ -1,6 +1,6 @@
 import { simulation } from "./startup.ts";
 import { basin, key, study } from "./place.ts";
-import { bearing, elevation, pitch, wind } from "./light.ts";
+import { bearing, pitch, wind } from "./light.ts";
 import { eyeAt, projection } from "./approach.ts";
 import { clouds, opening } from "./cloudbank.ts";
 
@@ -27,15 +27,40 @@ function release() {
   preview = undefined;
 }
 
-function skip() {
+let interrupt: (() => void) | undefined;
+function skip(event?: Event) {
+  if (interrupt) {
+    // A tap on opaque cloud is never a dig. Once the ground is clear
+    // the same gesture can orbit, sculpt, select a home or start spring.
+    if (event?.type === "pointerdown" && event.target instanceof Element &&
+        event.target.closest("#valley") && preview?.obscured()) {
+      event.stopImmediatePropagation();
+      dismissed = true;
+      return;
+    }
+    interrupt();
+  } else {
+    dismissed = true;
+  }
+}
+
+function settle() {
+  interrupt = undefined;
   dismissed = true;
+  release();
+  removeEventListener("pointerdown", skip, true);
+  removeEventListener("wheel", skip, true);
+  removeEventListener("keydown", skip, true);
+  performance.mark("watershed-landed");
+  document.documentElement.dataset.landed = "true";
+  window.dispatchEvent(new Event("watershed-landed"));
 }
 
 export function firstPaint() {
   if (dismissed) document.getElementById("dawn")?.remove();
   if (dismissed || preview) return;
   const valley = { key, basin, bearing, pitch };
-  preview = opening(valley, wind, !reduce.matches, elevation);
+  preview = opening(valley, wind, !reduce.matches);
   if (reduce.matches) return skip();
   addEventListener("pointerdown", skip, true);
   addEventListener("wheel", skip, { capture: true, passive: true });
@@ -50,11 +75,11 @@ export function firstPaint() {
     if (!motion || motionHeight !== innerHeight) {
       motionHeight = innerHeight;
       motion?.cancel();
-      const keys = Array.from({ length: 49 }, (_, i) => {
-        const offset = (i / 48) ** 2;
-        return { offset, transform: projection(offset * 12000, motionHeight) };
+      const keys = Array.from({ length: 73 }, (_, i) => {
+        const offset = (i / 72) ** 3;
+        return { offset, transform: projection(offset * 60000, motionHeight) };
       });
-      motion = relief.animate(keys, { duration: 12000, fill: "forwards" });
+      motion = relief.animate(keys, { duration: 60000, fill: "forwards" });
       motion.startTime = start;
     }
     return fit;
@@ -79,6 +104,7 @@ export function firstPaint() {
       ground.style.opacity = "1";
       ready(resize);
     }
+    preview?.clearTitle();
     performance.mark("watershed-river");
   }
 
@@ -129,13 +155,36 @@ export function firstPaint() {
   });
 }
 
-export function descent(remaining: (tilt: number) => number,
+// Share only the high ground with the early pass. Never hold up the
+// playable frame for a bitmap, and retire it if the projection changes.
+export function showSummits(bitmap: ImageBitmap) {
+  if (!preview || dismissed || revealing) return bitmap.close();
+  const layer = preview.summits(bitmap);
+  const remove = () => layer.remove();
+  addEventListener("resize", remove, { once: true });
+  const dispose = stop;
+  stop = () => { removeEventListener("resize", remove); dispose(); };
+  performance.mark("watershed-summits");
+}
+
+// Integrate a smooth ramp into cruise and a longer glide to rest. A
+// symmetric quintic spent half the turn accelerating, then had to brake
+// just as the near slopes and the horizon moved fastest.
+function glide(t: number) {
+  const enter = .22, brake = .49;
+  const ramp = (x: number, span: number) => span * (x - Math.sin(Math.PI * x) / Math.PI) / 2;
+  const travel = 1 - (enter + brake) / 2;
+  if (t < enter) return ramp(t / enter, enter) / travel;
+  if (t > 1 - brake) return 1 - ramp((1 - t) / brake, brake) / travel;
+  return (t - enter / 2) / travel;
+}
+
+export function descent(remaining: (tilt: number) => number, takeOrbit: () => void,
     land: (progress: number, eye: ReturnType<typeof eyeAt>) => void) {
   const start = preview?.start ?? timestamp();
   let previous: number | undefined;
   let elapsed = 0, arc = 0, duration = 0;
   let step = 1000 / 60;
-  let settling = false;
   return () => {
     const now = timestamp();
     if (previous === undefined && preview && !dismissed) {
@@ -146,9 +195,14 @@ export function descent(remaining: (tilt: number) => number,
       const eye = eyeAt(elapsed);
       const tilt = Math.atan2(eye.y - 12, Math.hypot(eye.x, eye.z));
       // Budget by remaining rotation, including off-axis portraits.
-      duration = Math.max(640, 1140 * remaining(tilt));
+      duration = 1580 * remaining(tilt);
+      interrupt = () => {
+        takeOrbit();
+        settle();
+      };
       revealing = true;
       preview.reveal();
+      window.dispatchEvent(new Event("watershed-settling"));
       performance.mark("watershed-flight");
       return land(0, eye);
     }
@@ -160,26 +214,10 @@ export function descent(remaining: (tilt: number) => number,
     elapsed += step;
     previous = now;
     if (dismissed || reduce.matches || arc >= duration) {
-      dismissed = true;
-      release();
-      removeEventListener("pointerdown", skip, true);
-      removeEventListener("wheel", skip, true);
-      removeEventListener("keydown", skip, true);
       land(1, eyeAt(elapsed));
-      performance.mark("watershed-landed");
-      document.documentElement.dataset.landed = "true";
-      window.dispatchEvent(new Event("watershed-landed"));
+      settle();
       return;
     }
-    // A normal landing gives the HUD time to fade in. Skips and reduced
-    // motion go straight to watershed-landed, which alone unlocks input.
-    if (!settling && arc >= duration - 450) {
-      settling = true;
-      window.dispatchEvent(new Event("watershed-settling"));
-    }
-    const t = arc / duration;
-    // Keep the river registered during the dissolve, then carry that
-    // velocity into the turn. Both ends have zero angular acceleration.
-    land(t ** 3 * (10 - 15 * t + 6 * t * t), eyeAt(elapsed));
+    land(glide(arc / duration), eyeAt(elapsed));
   };
 }

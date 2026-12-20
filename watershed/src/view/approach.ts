@@ -1,13 +1,13 @@
 export type Valley = { key: number; basin: boolean; bearing: number; pitch: number };
 export type Frame = { width: number; height: number; inset: number };
 
-// One lens from first paint to the orbit. Approach a holding altitude
-// asymptotically so a delayed renderer can't take us past the homes.
-const pitch = 1.22, distance = 400;
-export const overscan = 1.09;
+// The first drop and the slower approach share one continuous path.
+// Keep covering ground on a slow connection as the cloud deck clears.
+const pitch = 1.01, distance = 422;
+export const overscan = 1.22;
 function path(ms: number) {
-  const fall = 1 - Math.exp(-ms / 1470);
-  return { tilt: pitch - .36 * fall, radius: distance - 153 * fall };
+  const drop = ms / (ms + 820), travel = ms / (ms + 5050);
+  return { tilt: pitch - .21 * drop - .09 * travel, radius: distance - 78 * drop - 101 * travel };
 }
 
 export function eyeAt(ms: number) {

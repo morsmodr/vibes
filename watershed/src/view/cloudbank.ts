@@ -77,7 +77,7 @@ function noise(mass: Float32Array, w: number, h: number, coarse: number, random:
   }
 }
 
-export function opening({ basin, key, bearing }: Valley, wind: number, animate: boolean, elevation: number) {
+export function opening({ basin, key, bearing }: Valley, wind: number, animate: boolean) {
   const sky = document.createElement("div");
   sky.setAttribute("aria-hidden", "true");
   sky.style.cssText = "position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:20";
@@ -110,6 +110,15 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
     relief.prepend(dry);
     return dry;
   }
+  function summits(bitmap: ImageBitmap) {
+    // Only the uplands are complete before the river arrives. Keep the
+    // warmer, water-aware centre of the preview visible through its valleys.
+    const layer = showGround(bitmap);
+    layer.style.maskImage = "linear-gradient(black 12%, transparent 49%)";
+    relief.append(layer);
+    layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 400, easing: "ease-in-out" });
+    return layer;
+  }
   const mist = document.createElement("div");
   mist.style.cssText = "position:absolute;inset:0;background:linear-gradient(155deg,#ffdf9736,transparent 42%,#172e4e51)";
   const title = document.createElement("div");
@@ -125,17 +134,6 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
     ?? Number(document.timeline.currentTime ?? performance.now());
   if (dawn) {
     backdrop.append(dawn);
-    if (dawn.hasAttribute("data-forecast")) {
-      // Reveal the sun at the resolved practice bearing through the high haze.
-      const x = .5 + Math.max(-.37, Math.min(.37, (bearing + .064) * innerHeight / innerWidth));
-      const sun = `${100 * x}% ${100 * (.23 - elevation)}%`;
-      const light = document.createElement("div");
-      light.style.cssText = `position:absolute;inset:0;background:
-        radial-gradient(ellipse 26vh 1.4vh at ${sun},#fffcecca,transparent),
-        radial-gradient(circle at ${sun},#fff 1.2vh,#ffe69fbd 2.5vh,transparent 24vh)`;
-      backdrop.append(light);
-      if (animate) light.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
-    }
     if (animate) {
       const flight = dawn.getAnimations()[0];
       if (flight) flight.startTime = start;
@@ -171,29 +169,44 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
       // The eye descends through horizontal sheets. They all pass the
       // same point below centre, with projected size inversely proportional
       // to the distance left. Never kick the clouds on game readiness.
-      const duration = 3170;
+      // The low deck stretches out along the ridgeline. Let it slip by
+      // once, slowly, even if the renderer takes several seconds to arrive.
+      const duration = i ? 3170 + (2 - i) * 840 : 24000;
       layer.style.transformOrigin = "50% 83%";
+      if (!i) layer.style.maskImage = "linear-gradient(105deg,black 27%,#0004 49%,black 71%)";
       const flight = layer.animate(Array.from({ length: 49 }, (_, j) => {
-        const t = j / 48;
+        const offset = (j / 48) ** (i ? 1 : 2);
+        const t = i ? offset : .14 + .86 * (offset * 7 / (1 + offset * 6));
         const scale = 1.035 / (1 - .76 * t);
         const enter = Math.min(1, t / .41);
-        const pass = Math.min(1, (1 - t) / .4);
+        const pass = Math.min(1, (1 - t) / (i ? .4 : .31));
         return {
-          offset: t, opacity: alpha(enter) * alpha(pass),
+          offset, opacity: alpha(enter) * alpha(pass),
           transform: `translateX(${wind * (scale - 1) * 2}%) scale(${scale})`,
         };
-      }), { duration, iterations: Infinity, delay: -duration * (.085 + i / 3) });
+      }), { duration, fill: "both", delay: i ? -duration * (.045 + i / 3) : 0 });
       flight.startTime = start;
     }
     mist.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 315 });
     performance.mark("watershed-clouds");
   }
+  let fading = false;
+  function clearTitle() {
+    if (fading) return;
+    fading = true;
+    title.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, fill: "forwards" });
+  }
   function reveal() {
-    // A last wisp crosses the live mountains while the camera tips forward.
-    title.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, fill: "forwards" });
+    clearTitle();
+    // Clear the skyline first. Keep the last low wisp over the river.
+    backdrop.style.maskImage = "linear-gradient(transparent, transparent 29%, black 69%, black)";
+    backdrop.style.maskSize = "100% 350%";
+    backdrop.animate([{ maskPosition: "0 100%" }, { maskPosition: "0 0%" }],
+      { duration: 370, fill: "both", easing: "ease-out" });
     backdrop.animate([{ opacity: 1 }, { opacity: 0 }],
       { duration: 265, easing: "cubic-bezier(.28,.18,.6,.84)", fill: "forwards" });
     mist.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 630, easing: "cubic-bezier(.32,.02,.57,1)", fill: "forwards" });
   }
-  return { start, sky, ground, relief, showGround, layers, reveal };
+  return { start, sky, ground, relief, showGround, summits, layers, clearTitle, reveal,
+    obscured: () => parseFloat(getComputedStyle(backdrop).opacity) > .2 };
 }

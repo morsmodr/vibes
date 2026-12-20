@@ -1,6 +1,7 @@
 import { bearing, pitch, warmth } from "./light.ts";
 import { landing } from "./landing.ts";
-import { descent, firstPaint } from "./flyover.ts";
+import { eyeAt, overscan } from "./approach.ts";
+import { descent, firstPaint, showSummits } from "./flyover.ts";
 import { basin, study } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
 
@@ -71,9 +72,17 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     const remaining = (tilt: number) => {
       const dx = end.eye.x - end.target.x, dz = end.eye.z - end.target.z;
       const pitch = Math.atan2(end.eye.y - end.target.y, Math.hypot(dx, dz));
-      return Math.hypot(tilt - pitch, .58 * (Math.atan2(dx, dz) - .064));
+      return Math.hypot(tilt - pitch, .55 * (Math.atan2(dx, dz) - .064));
     };
-    fly = descent(remaining, (t, eye) => {
+    const takeOrbit = () => {
+      // Move only the pivot along the current sightline. The regular
+      // ground-following orbit can resume without lifting the eye.
+      const delta = camera.position.y - controls.target.y;
+      if (delta > 0) controls.target.lerp(camera.position, (29 - controls.target.y) / delta);
+      fly = refit = undefined;
+      controls.update();
+    };
+    fly = descent(remaining, takeOrbit, (t, eye) => {
       controls.target.set(end.target.x * t, 12 + 17 * t, end.target.z * t);
       const dx = end.eye.x - end.target.x, dz = end.eye.z - end.target.z;
       const yaw = Math.atan2(dx, dz);
@@ -83,7 +92,9 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       const above = eye.y - 12;
       const far = Math.hypot(eye.x, eye.z), near = Math.hypot(dx, dz);
       const tilt = THREE.MathUtils.lerp(Math.atan2(above, far), Math.atan2(end.eye.y - 29, near), t);
-      const distance = THREE.MathUtils.lerp(Math.hypot(above, far), Math.hypot(end.eye.y - 29, near), t);
+      // Equal changes in log distance give equal apparent magnification.
+      const from = Math.hypot(above, far), to = Math.hypot(end.eye.y - 29, near);
+      const distance = from * (to / from) ** t;
       const radius = Math.cos(tilt) * distance;
       camera.position.set(controls.target.x + Math.sin(angle) * radius,
         controls.target.y + Math.sin(tilt) * distance, controls.target.z + Math.cos(angle) * radius);
@@ -143,10 +154,25 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   // Compile the real terrain, range and sky materials during warm-up.
   // A delayed bundle can miss this window, in which case compile once below.
   let groundPass: Promise<void> | undefined;
-  scene.userData.primeGround = () => {
+  scene.userData.primeGround = (dry: () => boolean) => {
     if (startup !== "idle") return;
+    performance.mark("watershed-ground-compiling");
     groundPass = renderer.compileAsync(scene, camera)
-      .then(() => { performance.mark("watershed-ground-shaders"); })
+      .then(() => {
+        performance.mark("watershed-ground-shaders");
+        if (!dry() || startup !== "idle" || !("isWebGPUBackend" in renderer.backend) || still.matches || !globalThis.createImageBitmap) return;
+        // Render the real ranges through the same lens as the dry grid.
+        // Nothing here changes the fitted orbit or waits for the readback.
+        const survey = camera.clone();
+        const eye = eyeAt(0);
+        survey.position.set(eye.x, eye.y, eye.z);
+        survey.lookAt(0, 12, 0);
+        survey.projectionMatrix.elements[0] /= overscan;
+        survey.projectionMatrix.elements[5] /= overscan;
+        survey.projectionMatrixInverse.copy(survey.projectionMatrix).invert();
+        renderer.render(scene, survey);
+        void createImageBitmap(canvas).then(showSummits).catch(() => {});
+      })
       .catch(() => { /* The full scene pass below also covers the ground. */ });
   };
   async function prepare() {
@@ -156,8 +182,13 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     canvas.style.visibility = "hidden";
     try {
       if (groundPass) await groundPass;
+      performance.mark("watershed-compiling");
       await renderer.compileAsync(scene, camera);
+      performance.mark("watershed-compiled");
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      performance.mark("watershed-submitting");
       renderer.render(scene, camera);
+      performance.mark("watershed-submitted");
       const context = renderer.getContext() as GPUCanvasContext | WebGL2RenderingContext;
       if ("getConfiguration" in context) {
         await context.getConfiguration()?.device.queue.onSubmittedWorkDone();
@@ -219,6 +250,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       if (startup === "idle" && fly) return void prepare();
       fly?.();
       renderer.render(scene, camera);
+      return true;
     },
   };
 }

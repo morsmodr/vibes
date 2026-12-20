@@ -75,7 +75,12 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
       // Recover small breaks in the slope without enlarging the height mesh.
       float relief = soil.b - .5*(textureOffset(terrain,fine,ivec2(0,-1)).b
                                + textureOffset(terrain,fine,ivec2(0, 1)).b);
-      float shine = smoothstep(.13,.97,soil.b + .44*relief + gullies*.46 + fleck*.11);
+      // The plain is much quieter than the headwall. Break up the
+      // lighting of long rows of cells with patches of sand and meadow.
+      float patchLight = bank(p*.063 + .019*fleck);
+      float steep = smoothstep(.027,.19,height + patchLight*.077);
+      float face = mix(.54 + patchLight*.45,soil.b + .44*relief,steep);
+      float shine = smoothstep(.13,.97,face + gullies*.46 + fleck*.11);
       // Keep the alpine shoulders bright and shelter the river bends.
       float sunbreak = 1. - smoothstep(.08,.51,length(p*vec2(1.4,.8))+.18*fleck);
       vec3 ground = stone * (vec3(.3,.44,.62) + shine*vec3(1.1,.84,.52) + fleck*.29 + detail*.158);
@@ -94,7 +99,13 @@ export function approach(canvas: HTMLCanvasElement | OffscreenCanvas, frame: Fra
       float veil = smoothstep(-.04,.33,bank(shadow) - height*.18);
       ground *= mix(vec3(1.03,.98,.95),vec3(.58,.72,.86),veil);
       vec3 haze = ${basin ? "vec3(.65,.49,.43)" : "vec3(.57,.69,.79)"};
-      color = vec4(mix(ground,haze,.07+.16*veil+.7*smoothstep(.0,.32,margin)),1.);
+      // Let frayed cloud wrap the ends of the catchment when slow links
+      // expose this view for longer. Hide the stretched perimeter.
+      float surround = smoothstep(.0,.25,margin + .12*patchLight + .04*fleck);
+      float density = smoothstep(-.25,.34,patchLight + fleck*.32 + .12*veil);
+      vec3 vapour = mix(haze*vec3(.58,.68,.79),vec3(1.,.9,.76),density);
+      ground = mix(ground,haze,.07+.16*veil);
+      color = vec4(mix(ground,vapour,surround*(.54+.44*density)),1.);
     }`);
   gl.linkProgram(program);
 

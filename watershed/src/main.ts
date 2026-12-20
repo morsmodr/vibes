@@ -128,10 +128,10 @@ function pick(): { x: number; y: number } | null {
 }
 
 const root = document.querySelector<HTMLDivElement>("#hud")!;
-let landed = false;
+let interactive = false;
 let hintedSandbags = false;
 let starting = false;
-const canEdit = () => landed && !starting && !homeMap.open && game?.mode === "planning";
+const canEdit = () => interactive && !starting && !homeMap.open && game?.mode === "planning";
 function cancelTool() {
   pointer.down = false;
   pointer.inside = false;
@@ -356,7 +356,7 @@ function inspectHomes(id?: number) {
   homeMap.show(game, traces, markers.roof, id);
 }
 function homeAt(x: number, y: number, touch: boolean) {
-  if (!landed || homeMap.open) return;
+  if (!interactive || homeMap.open) return;
   return markers?.homeAt(x, y, touch, focus.current, game?.ended ? rescued : undefined);
 }
 const edgeLights = createEdgeLights(valley, camera, TAP_SLOP, {
@@ -396,7 +396,7 @@ addEventListener("resize", frameView); // after the stage's own listener, which 
 frameView();
 const bank = document.getElementById("bank")!;
 new ResizeObserver(frameView).observe(bank);
-// The camera can invite the HUD in early. Only landing unlocks input.
+// The controls arrive with the first interactive frame.
 function revealHud() {
   if (game) root.classList.add("arriving");
 }
@@ -422,7 +422,7 @@ const timing = { frameMs: 0 }; // exposed for headless measurement
   timing,
   get stats() { return stats; },
   get fps() { return fps; },
-  get game() { return landed ? game : null; },
+  get game() { return interactive ? game : null; },
   get result() { return result; },
   get record() { return record; },
   get phases() { return phases; },
@@ -456,13 +456,7 @@ renderer.setAnimationLoop(() => {
     act({ type: brush, ...hit, radius, amount: BRUSH_RATE * dt });
   }
 
-  if (!landed && game && document.documentElement.dataset.landed === "true") {
-    landed = true;
-    revealHud();
-    root.inert = false;
-    performance.mark("watershed-input");
-  }
-  if (game && landed) {
+  if (game && interactive) {
     // Once the camera looks down, shaded ground replaces the sky behind the HUD.
     root.classList.toggle("near", controls.getDistance() < 145 || controls.getPolarAngle() < 1.1);
     // Extrapolate between the worker's updates so the playhead glides.
@@ -473,8 +467,12 @@ renderer.setAnimationLoop(() => {
     hud.update(time, game);
     const rain = game.ended ? 0 : rainAt(phases, time) / MAX_RAIN;
     setRain(rain, dt);
+  } else if (game) {
+    // Prime the wet banks and carry ripples and moving shadows through
+    // the flight. The worker and the planning tools still wait for input.
+    setRain(0, dt);
   }
-  // Seat the houses for the first live frame. Input and HUD wait for landing.
+  // Seat the houses for the first live frame.
   if (game) markers?.update(game, dt, rescued);
   // Wait for the recap to finish rising before checking the space above it.
   if (revealRescues && markers && !homeMap.open && !bank.getAnimations().length) {
@@ -486,7 +484,13 @@ renderer.setAnimationLoop(() => {
   }
 
   if (homeMap.open) renderer.render(scene, homeMap.camera);
-  else if (game) render();
+  else if (game && render() && !interactive) {
+    // The first live frame is playable. The camera can finish on its own.
+    interactive = true;
+    revealHud();
+    root.inert = false;
+    performance.mark("watershed-input");
+  }
   // Project with the final camera for this frame, including the orbit and zoom.
   guides.paint(edits);
   price.update(homeMap.open ? homeMap : guides, brush, edits, pointer.down);

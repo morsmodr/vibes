@@ -17,7 +17,13 @@
           linear-gradient(145deg, var(--air), var(--earth) 75%, #303945);
         transform-origin: 50% 83%;
       }
-      #dawn.basin { --air: #bd8566; --earth: #643f3b }
+      #dawn.basin {
+        background:
+          radial-gradient(ellipse 31vh 5vh at var(--sun), #fff1cb52, transparent),
+          radial-gradient(circle at var(--sun), #fff4cedb, #ffda9866 5vh, transparent 32vh),
+          linear-gradient(172deg, #686979, #ffbd7985 21%, transparent 55%),
+          linear-gradient(145deg, #bd8566, #643f3b 75%, #303945);
+      }
       @media (prefers-reduced-motion: no-preference) {
         #dawn { animation: high-cloud 5s linear forwards }
         @keyframes high-cloud { to { transform: scale(2.65) } }
@@ -37,8 +43,8 @@
         const tagged = seed >= 2 ** 32 && seed < 2 ** 33;
         const basin = type === "basin" || (type !== "alpine" && tagged);
         if (basin) sky.className = "basin";
-        // Mirror light.ts on resolved seeds. A basin shortcut chooses its
-        // forecast later, so keep the sun behind the first bank for it.
+        // Mirror light.ts on resolved seeds. Diffuse the basin sun
+        // behind the same cloud field from the first frame.
         let s = (seed ^ 0x82af99) || 1;
         const sample = () => {
           s ^= s << 13; s ^= s >>> 17; s ^= s << 5;
@@ -47,8 +53,7 @@
         sample(); sample();
         const x = .5 + Math.max(-.37, Math.min(.37, (.25 * sample() - .102) * innerHeight / innerWidth));
         const y = .23 - (basin ? .035 : .041) - .041 * sample();
-        if (basin && !tagged) sky.dataset.forecast = "";
-        sky.style.setProperty("--sun", basin && !tagged ? "50% -7%" : x * 100 + "% " + y * 100 + "%");
+        sky.style.setProperty("--sun", x * 100 + "% " + y * 100 + "%");
 
         // Successively halve the spacing between knots of the cloud field.
         const wide = innerWidth > innerHeight;

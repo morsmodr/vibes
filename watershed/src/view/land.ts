@@ -159,7 +159,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     prepared = true;
     if (changed) refreshGround();
     performance.mark("watershed-mesh");
-    if (!waterDepth) scene.userData.primeGround?.();
+    if (!waterDepth) scene.userData.primeGround?.(() => !waterDepth);
   }
   function refreshGround() {
     changed = true;
