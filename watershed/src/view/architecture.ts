@@ -97,7 +97,10 @@ function model(accent: number, stone: number) {
     box(x, y - h / 2 - .035, z + .055, w + .15, .055, .105, cream);
     if (shutters) for (const s of sides) box(x + s * (w / 2 + .12), y, z + .03, .14, h + .06, .06, accent, Timber);
   }
-  function door(x: number, z: number, paint = accent) {
+  const threshold = { x: 0, z: 0 };
+  function door(x: number, z: number, paint = accent, porch = .31) {
+    threshold.x = x;
+    threshold.z = z + porch;
     box(x, .49, z + .025, .49, .82, .08, dark);
     box(x, .49, z + .072, .37, .72, .035, paint, Timber);
     box(x + .115, .49, z + .105, .04, .045, .045, 0xe6b062);
@@ -142,7 +145,10 @@ function model(accent: number, stone: number) {
     turn(0);
   }
 
-  function geometry() {
+  function geometry(fenceStart: number) {
+    // Put the fence before the house and the path after it. Each end
+    // can then be clipped independently with the same indexed draw.
+    indices.unshift(...indices.splice(fenceStart));
     const shape = new THREE.BufferGeometry();
     shape.setIndex(indices);
     shape.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -153,7 +159,7 @@ function model(accent: number, stone: number) {
     shape.computeVertexNormals();
     return shape;
   }
-  return { turn, box, face, base, window, door, chimney, roof, geometry };
+  return { turn, box, face, base, window, door, chimney, roof, geometry, threshold, indexCount: () => indices.length };
 }
 
 type House = ReturnType<typeof model>;
@@ -291,7 +297,7 @@ function casita({ base, box, face, turn, window, door, roof, chimney }: House, s
   const clay = second ? 0xd76e3e : 0xc45431;
   base(2.54, 1.68, 1.37, wall);
   roof(1.41, 1.03, 1.37, .46, 1.27, wall, clay, Tile);
-  door(0, .84);
+  door(0, .84, undefined, .57);
   for (const s of sides) {
     window(s * .74, .59, .84, .34, .37);
     turn(s);
@@ -324,7 +330,7 @@ function ranch({ base, box, turn, window, door, roof, chimney }: House, second: 
   const iron = second ? 0x955546 : 0x6b858b;
   base(2.58, 1.65, 1.34, siding, Timber);
   roof(1.42, 1.01, 1.34, .48, 1.29, siding, iron, Plaster);
-  door(0, .825);
+  door(0, .825, undefined, .505);
   for (const s of sides) {
     window(s * .76, .66, .825, .4, .52);
     turn(s);
@@ -348,6 +354,134 @@ function ranch({ base, box, turn, window, door, roof, chimney }: House, second: 
   chimney(second ? .99 : -.99, -.37, 2.08, 0x995a43);
 }
 
+// Short lengths of split wood, stacked on a dry plinth beneath the eaves.
+// The cut faces point outwards, so the pile reads even in deep shade.
+function firewood({ box, face }: House, x: number, z: number, rows: number) {
+  box(x, -.7, z, .69, 1.61, .36, beam, Timber);
+  for (let row = 0; row < rows; row++) {
+    const count = 5 - row;
+    for (let i = 0; i < count; i++) {
+      const cx = x + (i - (count - 1) / 2) * .128, y = .17 + row * .108;
+      const front = z + .16 + .022 * Math.sin(i * 4 + row);
+      const end = (j: number, depth: number): Point => [cx + .071 * Math.cos(j * Math.PI / 3),
+        y + .07 * Math.sin(j * Math.PI / 3), depth];
+      const cut = (i + row) % 2 ? 0xe4ae73 : 0xc68b58;
+      face(cut, Plain, end(0, front), end(1, front), end(2, front), end(3, front));
+      face(cut, Plain, end(3, front), end(4, front), end(5, front), end(0, front));
+      for (let j = 0; j < 6; j++) face(dark, Timber,
+        end(j, z - .16), end(j + 1, z - .16), end(j + 1, front), end(j, front));
+    }
+  }
+}
+
+// Wheel-thrown clay, with a rolled lip and a rosette of folded leaves.
+function planter({ face }: House, x: number, y: number, z: number, size: number, clay: number) {
+  const point = (angle: number, r: number, h: number): Point =>
+    [x + size * r * Math.cos(angle), y + size * h, z - size * r * Math.sin(angle)];
+  const profile = [[.1, 0], [.165, .18], [.14, .24], [.17, .255], [.17, .29], [.125, .29]];
+  for (let i = 0; i < 10; i++) {
+    const a = i * Math.PI / 5, b = (i + 1) * Math.PI / 5;
+    for (let j = 1; j < profile.length; j++) {
+      const [r, h] = profile[j - 1], [s, k] = profile[j];
+      face(j === 3 ? 0xe8aa73 : clay, Plaster, point(a, r, h), point(b, r, h), point(b, s, k), point(a, s, k));
+    }
+    face(dark, Plain, point(a, .125, .29), point(b, .125, .29), [x, y + size * .28, z]);
+    const angle = i * 2.4, tip = point(angle, .3 - .026 * i, .4 + .032 * i);
+    const heart = point(angle, .03, .26), fold = point(angle, .113, .365);
+    for (const s of sides) {
+      const edge = point(angle + s * .56, .1, .39);
+      const green = s < 0 ? 0x567962 : 0x89a073;
+      face(green, Plain, heart, edge, tip, fold);
+      face(green, Plain, fold, tip, edge, heart);
+    }
+  }
+}
+
+type Ground = (x: number, z: number) => number;
+
+// Build outwards from the doorstep. Keep low paving under the sandbags
+// and leave the opposite side open to the river and the player's tools.
+function yard(house: House, ground: Ground, basin: boolean, fence: boolean, side: number, random: () => number) {
+  const { face, box, turn, threshold, indexCount } = house;
+  const anchors: { x: number; z: number; y: number; start: number }[] = [];
+  function anchor(x: number, z: number, start: number, y = ground(x, z)) {
+    anchors.push({ x, z, y, start });
+    return y;
+  }
+
+  const colours = basin ? [0xbf9469, 0xb68260, 0xceaa82] : [0x9d9988, 0xa9a699, 0x888b83];
+  const count = (basin ? 3 : 4) + Math.round(random());
+  let x = threshold.x, z = threshold.z;
+  for (let i = 0; i < count; i++) {
+    const start = indexCount();
+    const d = .13 + random() * .052, w = .27 + random() * .05 - .019 * i;
+    z += d;
+    x += side * (.02 + .017 * i) + (random() - .5) * .06;
+    const center = ground(x, z);
+    if (Math.abs(center) > 1.05 || (i && Math.abs(center - ground(x, z - .36)) > .26)) break;
+    anchor(x, z, start, center);
+    const tint = colours[Math.floor(random() * colours.length)];
+    const corners = [[-1, .5], [-.67, 1], [.78, .9], [1, -.42], [.6, -1], [-.91, -.92]];
+    const top: Point[] = corners.map(([dx, dz]) => {
+      const px = x + w * dx * (.78 + random() * .27), pz = z + d * dz * (.75 + random() * .3);
+      return [px, anchor(px, pz, start) + .038, pz];
+    });
+    for (let j = 0; j < top.length; j++) {
+      const a = top[j], b = top[(j + 1) % top.length];
+      face(tint, Plaster, a, b, [x, center + .055, z]);
+      face(0x8b7258, Plaster, a, [a[0], a[1] - .115, a[2]], [b[0], b[1] - .115, b[2]], b);
+    }
+    z += d + .04 + .018 * i;
+  }
+
+  // A short two-rail pasture fence or a single heavy hitching rail.
+  // Keep it outside the sandbag circle, and skip steep sites.
+  const fenceStart = indexCount();
+  const supports: { x: number; y: number; z: number }[] = [];
+  if (fence) {
+    const run = basin ? 1 : 2, z = 2.62, width = 1.38 / run;
+    function line(sign: number) {
+      const posts = Array.from({ length: run + 1 }, (_, i) => {
+        const x = sign * (.8 + i * width);
+        return { x, y: ground(x, z) };
+      });
+      const slope = Math.max(...posts.slice(1).map((p, i) => Math.abs(p.y - posts[i].y) / width));
+      return { posts, slope };
+    }
+    const preferred = line(side), alternate = line(-side);
+    const { posts, slope } = preferred.slope < alternate.slope + .04 ? preferred : alternate;
+    if (slope < .53 && posts.every(p => Math.abs(p.y) < 1)) {
+      const timber = basin ? 0x895932 : 0xa47a52;
+      for (const p of posts) supports.push({ ...p, z });
+      // A longer middle post bridges a dip without kinking both rails.
+      if (run === 2) {
+        const mid = (posts[0].y + posts[2].y) / 2;
+        posts[1].y += THREE.MathUtils.clamp(mid - posts[1].y, -.05, .125);
+      }
+      turn(1);
+      for (const [i, p] of posts.entries()) {
+        box(-z, p.y + .12, p.x, .115, .68 + random() * .05, .115, timber, Timber);
+        if (!i) continue;
+        const q = posts[i - 1];
+        for (const h of basin ? [.36] : [.15, .34]) {
+          box(-z, (p.y + q.y) / 2 + h, (q.x + p.x) / 2, .086, basin ? .1 : .067,
+            width, timber, Timber, (q.y - p.y) / (p.x - q.x));
+        }
+      }
+      turn(0);
+    }
+  }
+  const fenceCount = indexCount() - fenceStart;
+  const shape = house.geometry(fenceStart);
+  const disturbed = (p: { x: number; y: number; z: number }) => Math.abs(ground(p.x, p.z) - p.y) > .065;
+  function reseat() {
+    const first = supports.some(disturbed) ? fenceCount : 0;
+    const end = fenceCount + (anchors.find(disturbed)?.start ?? fenceStart);
+    shape.setDrawRange(first, end - first);
+  }
+  return { shape, reseat };
+}
+
 export function village(seed: number, basin: boolean) {
   const designs = basin ? [adobe, casita, ranch] : [chalet, farmhouse, herdersHut];
   const paints = basin ? [0x328887, 0x407384, 0x4c9386] : [0x3b6a56, 0x994336, 0x47747a];
@@ -360,15 +494,24 @@ export function village(seed: number, basin: boolean) {
   }
   const offset = Math.floor(random() * 3);
   const order = random() < .5 ? [0, 1, 2, 1, 0] : [0, 1, 2, 0, 1];
-  return (id: number) => {
+  return (id: number, ground: Ground) => {
     const repeat = id >= 3;
     const index = order[id];
     const design = designs[index];
     const paint = paints[(offset + index + Number(repeat)) % 3];
     const house = model(paint, basin ? 0xbc815c : 0x938576);
     design(house, repeat);
-    const shape = house.geometry();
-    shape.name = design.name;
-    return shape;
+    const details = seededRandom(Math.imul(seed, 0x85ebca6b) ^ (id + 1) * 73991);
+    const side = details() < .5 ? -1 : 1;
+    if (design === chalet) firewood(house, .71 * side, 1.12, 2);
+    if (design === herdersHut) firewood(house, .49, 1.22, 3);
+    if (design === casita) planter(house, .77 * side, .14, 1.16, repeat ? .96 : 1.1, repeat ? 0x538e82 : 0xbc5733);
+    if (design === adobe) {
+      house.box(.78 * side, -.69, 1.21, .52, 1.66, .45, 0xbd875e, Plaster);
+      planter(house, .78 * side, .14, 1.21, repeat ? 1 : 1.16, repeat ? 0xc77644 : 0xaf5232);
+    }
+    const site = yard(house, ground, basin, design === farmhouse || design === ranch, side, details);
+    site.shape.name = design.name;
+    return site;
   };
 }

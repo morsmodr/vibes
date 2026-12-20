@@ -249,13 +249,26 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
       }
       pos.needsUpdate = spill.needsUpdate = true;
     }
-    const house = new THREE.Mesh(cottage(h.id), material);
+    const yaw = .87 * Math.sin(h.x + .3 * h.y);
+    const cos = Math.cos(yaw) / cell, sin = Math.sin(yaw) / cell;
+    const floor = heightAt(h.x, h.y);
+    // A bilinear sample can put a thin paving stone inside a bank. Use
+    // the same diagonal as gridGeometry and interpolate on its triangle.
+    const site = cottage(h.id, (x, z) => {
+      const u = h.x + cos * x + sin * z, v = h.y + cos * z - sin * x;
+      const i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
+      const right = heightAt(i + 1, j), back = heightAt(i, j + 1);
+      if (a + b <= 1) return heightAt(i, j) * (1 - a - b) + right * a + back * b - floor;
+      return heightAt(i + 1, j + 1) * (a + b - 1) + right * (1 - b) + back * (1 - a) - floor;
+    });
+    const house = new THREE.Mesh(site.shape, material);
     const wall = new THREE.Mesh(bags, material);
     wall.visible = false;
     wall.receiveShadow = true;
-    house.rotation.y = 0.87 * Math.sin(h.x + 0.3 * h.y);
+    house.rotation.y = yaw;
     house.castShadow = house.receiveShadow = true;
     function seat() {
+      site.reseat();
       group.position.set((h.x - half) * cell, heightAt(h.x, h.y), (h.y - half) * cell);
     }
     seat();
