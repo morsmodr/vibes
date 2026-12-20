@@ -1,3 +1,4 @@
+import { soilPalette } from "./materials.ts";
 import { riverCell, surveyed } from "./framing.ts";
 import { contacts } from "./contact.ts";
 import { relief } from "./relief.ts";
@@ -56,24 +57,8 @@ function gridTexture(n: number, data: Float32Array) {
   return t;
 }
 
-const meadow = new THREE.Color(basin ? "#b0a18a" : "#9ab16f");
-const reeds = new THREE.Color(basin ? "#a88b76" : "#63975f");
-const forest = new THREE.Color(basin ? "#85514a" : "#245846");
-const stone = new THREE.Color(basin ? "#865352" : "#677777");
-const scree = new THREE.Color(basin ? "#bb7c63" : "#918d82");
-const snow = new THREE.Color(basin ? "#d9a471" : "#e1e7e1");
+const soil = soilPalette(basin);
 const { smoothstep } = THREE.MathUtils;
-
-/** A continuous mix from valley grasses to steep, exposed rock. */
-function soil(c: THREE.Color, height: number, slope: number, hollow: number) {
-  c.copy(meadow).lerp(reeds, smoothstep(height, 2, 13));
-  c.lerp(forest, smoothstep(height + slope * 4, 9, 23));
-  c.lerp(stone, smoothstep(slope, 0.59, 1.4));
-  c.lerp(scree, smoothstep(height, 25, 47) * 0.7);
-  c.lerp(snow, smoothstep(height - slope * (basin ? 2.6 : 5.2), 29, 48));
-  // Sheltered gullies hold more moisture. High shoulders dry first.
-  return c.multiplyScalar(1 - 0.26 * THREE.MathUtils.clamp(hollow, -0.6, 1));
-}
 
 // The worker streams a single grid for the lifetime of the stage. Keep its
 // CPU view for camera placement and drying soil, without GPU readback.

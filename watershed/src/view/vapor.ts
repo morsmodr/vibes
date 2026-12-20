@@ -3,7 +3,7 @@ import { seededRandom } from "../random.ts";
 
 // Bake the relief of each cloud bank, then integrate the light reaching
 // its upper and lower layers. Only the finished images travel to the page.
-export function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch, bearing }: Valley) {
+export async function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch, bearing }: Valley) {
   const aspect = Math.min(1.9, Math.max(.51, frame.width / frame.height));
   const pixels = Math.min(1_240_000, Math.max(720_000, frame.width * frame.height));
   const h = Math.round(Math.min(1440, Math.sqrt(pixels / aspect)));
@@ -12,6 +12,7 @@ export function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch
   canvas.height = h;
   const gl = canvas.getContext("webgl2", { antialias: false, alpha: true });
   if (!gl) return;
+  const parallel = gl.getExtension("KHR_parallel_shader_compile");
   const program = gl.createProgram()!;
   for (const [type, source] of [
     [gl.VERTEX_SHADER, `
@@ -121,6 +122,7 @@ export function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch
     gl.deleteShader(shader);
   }
   gl.linkProgram(program);
+  gl.flush();
   const random = seededRandom(key ^ 0x18ca9d);
   // Adjacent slices of the same noise volume in R and G. The shader
   // interpolates vertically after the hardware filters in the other axes.
@@ -144,6 +146,8 @@ export function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.bindFramebuffer(gl.FRAMEBUFFER, target);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, relief, 0);
+  // LINK_STATUS can force a synchronous compiler wait in the GPU process.
+  await linked(gl, program, parallel);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS) ||
       gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return;
   gl.useProgram(program);
@@ -173,4 +177,12 @@ export function vapor(canvas: OffscreenCanvas, frame: Frame, { key, basin, pitch
   gl.deleteTexture(field);
   gl.deleteProgram(program);
   return banks;
+}
+
+export async function linked(gl: WebGL2RenderingContext, program: WebGLProgram,
+    extension: KHR_parallel_shader_compile | null) {
+  if (!extension) return;
+  while (!gl.isContextLost() && !gl.getProgramParameter(program, extension.COMPLETION_STATUS_KHR)) {
+    await new Promise(resolve => setTimeout(resolve, 4));
+  }
 }

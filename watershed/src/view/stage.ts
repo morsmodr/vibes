@@ -92,6 +92,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       // ground-following orbit can resume without lifting the eye.
       const delta = camera.position.y - controls.target.y;
       if (delta > 0) controls.target.lerp(camera.position, (29 - controls.target.y) / delta);
+      sun.intensity = weatherLight;
+      sun.shadow.intensity = 1;
       fly = refit = undefined;
       controls.update();
     };
@@ -114,6 +116,10 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       camera.lookAt(controls.target);
       camera.updateMatrixWorld();
       const { x: cx, y: cy, z: cz } = controls.target;
+      // Keep full geometry from first input. As the survey dissolves,
+      // resolve the sunlit faces first and the shadows on the ground last.
+      sun.shadow.intensity = .69 + .31 * THREE.MathUtils.smoothstep(t, .06, .83);
+      sun.intensity = weatherLight * (.78 + .22 * THREE.MathUtils.smoothstep(t, .02, .65));
       matchEye({ x: camera.position.x - cx, y: camera.position.y, z: camera.position.z - cz, cx, cy, cz });
       if (t === 1) fly = undefined;
     });
@@ -130,6 +136,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   sun.position.copy(SUN_DIR).multiplyScalar(SIZE);
   sun.castShadow = true;
   const sunIntensity = sun.intensity;
+  let weatherLight = sunIntensity;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -SIZE * 0.6, right: SIZE * 0.6, top: SIZE * 0.6, bottom: -SIZE * 0.6, far: SIZE * 3 });
   sun.shadow.bias = -0.0005;
@@ -253,7 +260,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       lingeringCloud = Math.max(cover, THREE.MathUtils.lerp(lingeringCloud, cover, 1 - Math.exp(-dt * 0.55)));
       clearing.value = Math.max(0, lingeringCloud - storm.value) * 2;
       sky.copy(CLEAR_SKY).lerp(STORM_SKY, storm.value);
-      sun.intensity = sunIntensity * (1 - 0.63 * storm.value + 0.23 * clearing.value);
+      weatherLight = sunIntensity * (1 - 0.63 * storm.value + 0.23 * clearing.value);
+      sun.intensity = weatherLight;
     },
     render() {
       scene.userData.firstWater?.();

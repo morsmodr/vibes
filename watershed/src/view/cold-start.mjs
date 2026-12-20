@@ -1,0 +1,124 @@
+// Run after npm run build. CHROME_PATH can select an installed Chromium.
+// Each JSON line is one fresh browser process or a nearest-rank summary.
+import { chromium } from "playwright-core";
+import { preview } from "vite";
+
+const count = Number(process.argv[2] ?? 20);
+if (!Number.isInteger(count) || count < 1) throw Error("Use a positive number of rounds");
+const server = await preview({ logLevel: "error", preview: { host: "127.0.0.1", port: 0 } });
+const cases = ["webgpu", "webgl2", "webgpu-record", "webgl2-record"];
+const results = [];
+
+// Mean absolute channel change, in byte values, for consecutive captured
+// frames. Includes camera travel. Retain the interval so missing frames
+// cannot masquerade as a shader discontinuity. Decode only after landing.
+async function compare(frames) {
+  const canvas = new OffscreenCanvas(80, 50);
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  let previous, peak = 0, interval = 0;
+  for (const { data, time } of frames) {
+    const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+    ctx.drawImage(image, 0, 0, 80, 50);
+    image.close();
+    const pixels = ctx.getImageData(0, 5, 80, 40).data;
+    if (previous) {
+      let sum = 0;
+      for (let j = 0; j < pixels.length; j++) sum += Math.abs(pixels[j] - previous.pixels[j]);
+      const mean = sum / (80 * 40 * 3);
+      if (mean > peak) { peak = mean; interval = time - previous.time; }
+    }
+    previous = { pixels, time };
+  }
+  return frames.length > 1 ? { peakChange: +peak.toFixed(2), changeInterval: Math.round(interval) } : {};
+}
+
+async function trial(mode) {
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME_PATH,
+    args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-webgpu"],
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const session = await page.context().newCDPSession(page);
+    await session.send("Network.enable");
+    await session.send("Network.setCacheDisabled", { cacheDisabled: true });
+    const trace = [], frames = [];
+    session.on("Tracing.dataCollected", ({ value }) => {
+      for (const e of value) {
+        if (["watershed-dawn", "Display::FrameDisplayed", "CommandBuffer::Flush"].includes(e.name))
+          trace.push({ name: e.name, t: e.ts / 1000, duration: (e.dur ?? 0) / 1000 });
+      }
+    });
+    await session.send("Tracing.start", {
+      categories: "viz,gpu,benchmark,blink.user_timing,disabled-by-default-gpu.service",
+      transferMode: "ReportEvents",
+    });
+    const recording = mode.endsWith("-record");
+    if (recording) {
+      session.on("Page.screencastFrame", e => {
+        frames.push({ time: e.metadata.timestamp * 1000, data: e.data });
+        void session.send("Page.screencastFrameAck", { sessionId: e.sessionId }).catch(() => {});
+      });
+      await session.send("Page.startScreencast", { format: "jpeg", quality: 88, maxWidth: 896 });
+    }
+    const cpu = mode.startsWith("webgl2") ? "&cpu" : "";
+    await page.goto(server.resolvedUrls.local[0] + "?seed=777&landscape=basin" + cpu, { timeout: 90000 });
+    await page.waitForFunction(() => document.documentElement.dataset.landed, null, { timeout: 90000 });
+    const { start, marks, renderer } = await page.evaluate(() => ({
+      start: performance.timeOrigin, renderer: window.watershed.renderer,
+      marks: Object.fromEntries(performance.getEntriesByType("mark")
+        .filter(e => e.name.startsWith("watershed-")).map(e => [e.name.slice(10), e.startTime])),
+    }));
+    if (renderer !== mode.split("-")[0]) throw Error("Unexpected backend " + renderer);
+    const complete = new Promise(resolve => session.once("Tracing.tracingComplete", resolve));
+    await session.send("Tracing.end");
+    await complete;
+    if (recording) await session.send("Page.stopScreencast");
+    const origin = trace.find(e => e.name === "watershed-dawn").t - marks.dawn;
+    const visible = trace.filter(e => e.t >= origin + marks.sky && e.t <= origin + marks.landed);
+    const displayed = visible.filter(e => e.name === "Display::FrameDisplayed").map(e => e.t - origin).sort((a,b) => a-b);
+    if (displayed.length < 2 || !marks.input) throw Error("Missing presentation or input marks");
+    const gaps = displayed.slice(1).map((t,i) => t - displayed[i]);
+    const flush = visible.filter(e => e.name === "CommandBuffer::Flush");
+    if (!flush.length) throw Error("Missing GPU trace");
+    const capture = frames.filter(f => f.time >= start + marks.sky && f.time <= start + marks.landed);
+    const reveal = capture.filter(f => Math.abs(f.time - start - marks.flight - 200) < 450);
+
+    return {
+      mode, input: Math.round(marks.input), landed: Math.round(marks.landed),
+      displayGap: Math.round(Math.max(...gaps)),
+      over50: gaps.filter(g => g > 50).length, over100: gaps.filter(g => g > 100).length,
+      flush: +Math.max(...flush.map(e => e.duration)).toFixed(2),
+      earlyFlush: +Math.max(0, ...flush.filter(e => e.t < origin + marks.compiling).map(e => e.duration)).toFixed(2),
+      ...(recording && {
+        captureGap: capture.length > 1 ? Math.round(Math.max(...capture.slice(1).map((f,i) => f.time - capture[i].time))) : null,
+        revealSamples: reveal.length,
+        ...await page.evaluate(compare, reveal),
+      }),
+    };
+  } finally { await browser.close(); }
+}
+
+try {
+  // Rotate the order so no mode always runs first on a busy host.
+  for (let round = 0; round < count; round++) {
+    for (let j = 0; j < cases.length; j++) {
+      const row = await trial(cases[(round + j) % cases.length]);
+      results.push(row);
+      console.log(JSON.stringify(row));
+    }
+  }
+  for (const mode of cases) {
+    const rows = results.filter(row => row.mode === mode);
+    const summary = { mode, count };
+    for (const key of new Set(rows.flatMap(row => Object.keys(row)))) {
+      if (key === "mode") continue;
+      const sorted = rows.map(r => r[key]).filter(Number.isFinite).sort((a,b) => a-b);
+      const n = sorted.length;
+      if (n) summary[key] = { n, median: (sorted[Math.floor((n-1)/2)] + sorted[Math.floor(n/2)]) / 2,
+        p95: sorted[Math.ceil(.95 * n)-1], worst: sorted[n-1] };
+    }
+    console.log(JSON.stringify(summary));
+  }
+} finally { await server.close(); }

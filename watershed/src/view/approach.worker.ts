@@ -3,7 +3,7 @@ import { valleyFocus } from "../terrain.ts";
 import { riverCell } from "./framing.ts";
 import { fitHomes } from "./landing.ts";
 import { course, type eyeAt } from "./approach.ts";
-import { vapor } from "./vapor.ts";
+import { vapor, linked } from "./vapor.ts";
 import { clouds } from "./cloudbank.ts";
 import type { Frame, Surface, Valley } from "./approach.ts";
 import { approach, prepareApproach } from "./preview.ts";
@@ -24,10 +24,14 @@ function survey({ heights, homes, frame }: Surface & { frame: Frame }, depth: Fl
   return course(eye, target);
 }
 
-self.onmessage = ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) => {
+self.onmessage = async ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) => {
+  // Surface and resize messages may arrive during either async link.
+  // Keep their order, even when both grids arrive before the first draw.
+  const pending: MessageEvent[] = [];
+  self.onmessage = e => { pending.push(e); };
   let banks: ImageBitmap[] | undefined;
   try {
-    banks = vapor(canvas, frame, valley);
+    banks = await vapor(canvas, frame, valley);
   } catch {
     // Some browsers cannot transfer bitmaps from a connected canvas.
   }
@@ -36,8 +40,12 @@ self.onmessage = ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) =>
     const field = clouds(valley);
     self.postMessage(field, [field.data.buffer]);
   }
+  // Split the cloud draws and survey link into separate batches.
+  canvas.getContext("webgl2")?.flush();
+  await new Promise(resolve => setTimeout(resolve, 0));
   const prepared = prepareApproach(canvas);
-  if (!prepared) return;
+  if (!prepared) { self.onmessage = null; return; }
+  await linked(prepared.gl, prepared.program, prepared.gl.getExtension("KHR_parallel_shader_compile"));
   let wet: (Surface & { depth: Float32Array }) | undefined;
   let focus: { x: number; y: number } | undefined;
   let previous = 0;
@@ -51,7 +59,7 @@ self.onmessage = ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) =>
     requestAnimationFrame(travel);
   }
   let flight: ReturnType<typeof approach>;
-  self.onmessage = ({ data }: MessageEvent<(Surface & { frame: Frame }) | Frame | { eye: ReturnType<typeof eyeAt> }>) => {
+  const receive = ({ data }: MessageEvent<(Surface & { frame: Frame }) | Frame | { eye: ReturnType<typeof eyeAt> }>) => {
     if ("eye" in data) {
       following = true;
       if (wet) flight?.draw(data.eye);
@@ -90,4 +98,7 @@ self.onmessage = ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) =>
     }
     self.postMessage(true);
   };
+  self.onmessage = receive;
+  for (const event of pending) receive(event);
+  pending.length = 0;
 };

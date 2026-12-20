@@ -1,3 +1,4 @@
+import { lightPalette, optics } from "./materials.ts";
 // The water surface, displaced in the vertex shader from the ground texture and the depth.
 // The surface slope tilts the reflection. Signed pipe flow carries its detail.
 
@@ -19,6 +20,8 @@ export function currentTexture(n: number) {
   map.needsUpdate = true;
   return { data, map };
 }
+
+const palette = lightPalette(basin);
 
 export function createWater(n: number, cell: number, terrainTex: THREE.DataTexture, depthAt: DepthAt,
   current: THREE.DataTexture) {
@@ -155,21 +158,21 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const cosine = dot(normal, view).clamp(0, 1);
     const fresnel = pow(cosine.oneMinus(), 5).mul(0.98).add(0.02);
     const visible = smoothstep(-0.06, 0.12, reflection.y.sub(bank.mul(reflection.xz.length())));
-    const cliff = basin ? vec3(0.26, 0.084, 0.037) : vec3(0.022, 0.056, 0.047);
+    const cliff = vec3(...palette.cliff);
     const cliffLight = cliff.mul(daylight.add(0.45)).mul(storm.mul(-0.66).add(1));
     const cover = treeCover(reflection, distance, wave.a)
       .mul(wave.r.mul(0.38).add(0.86).clamp()).mul(rapid.mul(-0.66).add(1));
-    const foliage = basin ? vec3(0.026, 0.037, 0.014) : vec3(0.006, 0.026, 0.019);
+    const foliage = vec3(...palette.foliage);
     const reflected = mix(mix(cliffLight, skyColor(reflection), visible),
       foliage.mul(daylight.add(0.4)), cover);
 
     // Transmission through the water column. The real gravel below the
     // transparent mesh supplies the bed colour where the path is short.
     // Refract the view direction into the water column (1 / 1.33²).
-    const path = vDepth.div(cosine.mul(cosine).mul(0.563).add(0.437).sqrt());
-    const deep = smoothstep(0.14, 1.58, path.add(wave.r.mul(0.55)));
-    const shoal = basin ? vec3(0.184, 0.235, 0.123) : vec3(0.046, 0.327, 0.252);
-    const pool = basin ? vec3(0.008, 0.067, 0.064) : vec3(0.003, 0.054, 0.079);
+    const path = vDepth.div(cosine.mul(cosine).mul(optics.indexSquared).add(1 - optics.indexSquared).sqrt());
+    const deep = smoothstep(optics.shallow, optics.deep, path.add(wave.r.mul(0.55)));
+    const shoal = vec3(...palette.shoal);
+    const pool = vec3(...palette.pool);
     // Light concentrates on the bed below converging ripples. Break it
     // up in the shallows and lose it in deep, aerated or shaded water.
     const focus = wave.a.mul(0.81).add(crest).add(wave.r);
@@ -178,7 +181,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const caustic = threads.mul(shallow).mul(sunlit).mul(energy).mul(0.62);
     const body = mix(shoal, pool, deep)
       .mul(daylight.mul(0.79).add(0.66).add(caustic)).mul(storm.mul(-0.12).add(1));
-    const scatter = path.mul(basin ? -1.52 : -1.26).exp().oneMinus();
+    const scatter = path.mul(-palette.extinction).exp().oneMinus();
     const glint = dot(reflection, lowSun).clamp();
     const sunlight = sunlit.mul(visible).mul(cover.oneMinus());
     // Long, unresolved facets carry a softer glint below the disc.

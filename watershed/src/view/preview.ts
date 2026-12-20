@@ -1,3 +1,4 @@
+import { lightPalette, optics, soilPalette } from "./materials.ts";
 import { silhouettes } from "./woodland.ts";
 import { horizon } from "./horizon.ts";
 import { seededRandom } from "../random.ts";
@@ -81,7 +82,9 @@ export function prepareApproach(canvas: Canvas) {
     uniform sampler2D terrain, ranges;
     uniform vec3 eye, sun;
     uniform float age, elevation, detailAge;
-    uniform sampler2D banks;
+    uniform sampler2D banks, soilTable;
+    uniform vec3 shadeLight, directLight, deepWater, shallows, cliff, foliage;
+    uniform float extinction;
     in float finish;
     uniform bool basin;
     in vec3 world;
@@ -97,7 +100,7 @@ export function prepareApproach(canvas: Canvas) {
       vec3 lowSun = normalize(vec3(sun.x,elevation,-1.));
       float toward = max(0.,dot(ray,lowSun));
       float glow = pow(toward,16.);
-      float edgeLight = smoothstep(.052,.24,bank(ray.xz*.28+vec2(age*.0017,.0)));
+
       vec3 horizon = basin ? vec3(.993,.845,.626) : vec3(.688,.795,.906);
       horizon += vec3(.21,.095,.004)*glow;
       if (distance(world,eye)>3000.) {
@@ -107,7 +110,7 @@ export function prepareApproach(canvas: Canvas) {
         vec3 sky = mix(horizon,zenith,smoothstep(-.035,.38,ray.y));
         sky = mix(sky,vec3(.98,.871,.76),smoothstep(.015,.34,cloudLight)*smoothstep(.001,.16,ray.y)*.57);
         sky += vec3(.35,.228,.086)*pow(toward,112.) + vec3(.42,.56,.31)*pow(toward,4800.);
-        sky *= 1.-.24*smoothstep(.09,.24,ray.y)*edgeLight;
+        sky *= 1.-.24*smoothstep(.09,.24,ray.y)*smoothstep(.052,.24,cloudLight);
         if (basin) sky *= 1.-vec3(.18,.15,.10)*smoothstep(.044,.23,ray.y)*(.47+cloudLight);
         color=vec4(sky,1.);
         return;
@@ -117,7 +120,7 @@ export function prepareApproach(canvas: Canvas) {
       if (finish != 0.) {
         bool roof = finish < -1.;
         vec3 timber = finish < 0. ? (roof ? vec3(.61,.256,.103) : vec3(.71,.56,.35)) * abs(finish)
-                                  : vec3(.15,.245,.167)*finish;
+                                  : sqrt(foliage)*finish*1.32;
         float fog = smoothstep(130.,480.,length(world-eye));
         vec3 tint = basin ? vec3(.55,.36,.245) : vec3(.286,.43,.52);
         color = vec4(mix(timber,tint,.09+.72*fog),finish<0. ? smoothstep(.18,1.68,detailAge) : grow);
@@ -142,8 +145,10 @@ export function prepareApproach(canvas: Canvas) {
       vec3 grass = basin ? vec3(.54,.392,.285) : vec3(.289,.421,.211);
       vec3 rock = basin ? vec3(.48,.26,.17) : vec3(.24,.33,.34);
       vec3 peaks = basin ? vec3(.84,.51,.28) : vec3(.52,.58,.62);
-      vec3 stone = mix(grass, rock, smoothstep(.08,.39,height));
-      stone = mix(stone, peaks, smoothstep(.55,.87,height));
+      // A linear-light sample of the playable altitude and grade ramp.
+      vec3 faceNormal = cross(dFdx(world),dFdy(world));
+      float slope = length(faceNormal.xz)/max(.0001,abs(faceNormal.y));
+      vec3 stone = texture(soilTable,vec2(height,slope*.5)).rgb;
       // Recover small breaks in the slope without enlarging the height mesh.
       float relief = soil.b - .5*(textureOffset(terrain,fine,ivec2(0,-1)).b
                                + textureOffset(terrain,fine,ivec2(0, 1)).b);
@@ -155,19 +160,17 @@ export function prepareApproach(canvas: Canvas) {
       float shine = smoothstep(.13,.97,face + gullies*.46 + fleck*.11);
       // Keep the alpine shoulders bright and shelter the river bends.
       float sunbreak = 1. - smoothstep(.08,.51,length(p*vec2(1.4,.8))+.18*fleck);
-      vec3 ground = stone * (vec3(.3,.44,.62) + shine*vec3(1.1,.84,.52) + fleck*.29 + detail*.158);
-      ground += shine*sunbreak*vec3(.19,.132,.046);
-      // Cool the folds, leaving a warm ridge above each sunlit reach.
-      ground *= mix(vec3(.73,.85,.97),vec3(1.16,1.09,.95),shine);
-      ground += vec3(.085,.061,.027)*steep*shine*shine;
-      vec3 water = basin ? vec3(.227,.398,.412) : vec3(.108,.286,.302);
-      // Weathered ledges follow the rock, with broken lit faces.
-      float bed = world.y*.134 + world.x*.009 + .21*patchLight + .132*fleck;
+      vec3 lightField = mix(shadeLight,directLight,shine);
+      vec3 ground = sqrt(max(vec3(0.),stone*lightField))*(.78+.35*shine+.36*fleck+.25*detail);
+      ground += shine*sunbreak*vec3(.16,.113,.04);
+      // Bedding breaks along gullies and erodes into scree. Avoid
+      // contour bands that repeat at equal intervals up every mesa.
       float exposure = smoothstep(7.,26.,world.y)*(1.-smoothstep(45.,115.,world.y));
-      float ledge = smoothstep(.21,.43,fract(bed)) * (1.-smoothstep(.42,.66,fract(bed)));
+      float bed = world.y*.036 + dot(p,vec2(.34,-.17)) + .31*patchLight + .23*fleck;
+      float ledge = smoothstep(.04,.3,grain(vec2(bed*.08,p.y*.025)+fleck*.003)+.26*detail);
       if (basin) {
-        ground *= vec3(1.09,.91,.87);
-        ground += vec3(.31,.119,.042) * exposure * (.4+shine) * (.34 + ledge + 1.3*detail);
+        ground *= vec3(1.05,.94,.91);
+        ground += vec3(.21,.105,.045)*exposure*(.35+shine)*(.31+ledge+detail);
       }
       float shore = max(soil.g,edge.a*1.35) + .044*detail;
       float bankLine = edge.b * (1.-smoothstep(.08,.55,shore));
@@ -175,25 +178,28 @@ export function prepareApproach(canvas: Canvas) {
       ground = mix(ground,vec3(.55,.49,.39)*(.62+.48*shine+detail*.18),bankLine*.69);
       float channel = smoothstep(.05,.34,shore)*(1.-smoothstep(0.,.09,margin));
       ground += vec3(.13,.09,.05)*smoothstep(.25,.59,shore)*shine;
-      float riffle = smoothstep(.1,.47,detail + fleck) * smoothstep(.16,.5,shore);
-      vec3 stream = water + shine*.105 + fleck*.075 + detail*.046 + riffle*shine*.065;
-      vec3 sight=normalize(eye-world);
-      float flash=pow(max(dot(sight,normalize(vec3(-sun.x,sun.y,-sun.z))),0.),24.);
-      float glint=grain(vec2(p.x*4.,p.y*13.-.14*age));
-      stream += vec3(.84,.68,.43)*flash*smoothstep(.15,.46,glint+fleck*.5)*(.09+.32*shine);
+      // Use the live refracted path length and absorption curve. At
+      // survey distance the reflected sky is one broad moving facet.
       vec2 ripples = vec2(p.x*3.+fleck*.04,p.y*11.-age*.12);
       float wave = grain(ripples) + .32*grain(ripples*2.1+age*.17);
-      float reflection = smoothstep(.14,.87,1.-sight.y+wave*.22);
-      vec3 reflected = mix(vec3(.19,.32,.39),horizon,.35+wave*.19);
-      stream = mix(stream,reflected,.32*reflection);
-      stream += vec3(.063,.094,.085)*(.61+.32*wave)*edge.b;
-      // Reserve white streaks for sunlit riffles, leaving quiet pools.
+      vec3 reflectedRay = reflect(ray,normalize(vec3(.09*wave,1.,.068*detail)));
+      float cosine = clamp(-ray.y+.07*wave,0.,1.);
+      float path = edge.a / (.6*sqrt(mix(1.,cosine*cosine,${optics.indexSquared})));
+      float deep = smoothstep(${optics.shallow},${optics.deep},path+wave*.16);
+      vec3 body = mix(shallows,deepWater,deep)*(.66+.79*shine);
+      // Even a sheltered reach reflects the cool sky above the warm horizon.
+      vec3 skyWater = mix(horizon*horizon,vec3(.22,.38,.52),smoothstep(.0,.39,reflectedRay.y));
+      vec3 reflected = mix(cliff,skyWater,smoothstep(.02,.36,reflectedRay.y));
+      float fresnel = .02+.98*pow(1.-cosine,5.);
+      float spec = max(dot(reflectedRay,lowSun),0.);
+      float spark = pow(spec,182.)*1.9+pow(spec,14.)*(.1+.86*smoothstep(.19,.38,wave));
+      vec3 gravel = mix(ground*ground,deepWater,.64);
+      vec3 transmitted = mix(gravel,body,1.-exp(-path*extinction));
+      vec3 stream = sqrt(max(vec3(.0),mix(transmitted,reflected,.035+.965*fresnel)
+        + vec3(1.79,1.06,.365)*spark*(.24+.76*shine)));
       float rapid = smoothstep(.016,.107,abs(relief)+.07*fleck);
-      float shineLine = smoothstep(.17,.42,wave)*smoothstep(.07,.27,patchLight+.55*fleck);
-      stream += vec3(.86,.79,.59)*shineLine*(.18+flash*.68+rapid*.35);
-      stream = mix(stream,vec3(.32,.527,.517),.23+.24*(1.-edge.a));
-      stream *= 1.-.22*edge.a;
-      ground = mix(ground,stream,channel*.94);
+      stream += vec3(.62,.73,.79)*rapid*smoothstep(.15,.45,wave+fleck*.42)*.68;
+      ground = mix(ground,stream,channel);
 
       // The lower haze stays in the folds of the relief. Nearer clouds
       // are independent composited layers above this one draw.
@@ -214,9 +220,11 @@ export function prepareApproach(canvas: Canvas) {
       farStone *= 1.-.23*veil;
       float surround = smoothstep(.015,.19,margin+.043*patchLight);
       ground = mix(ground,farStone,surround);
-      float air = smoothstep(210.,640.,distance(world,eye));
+      float fogDistance = length(world-eye)*(1.-.39*smoothstep(36.,145.,world.y))
+        *(.55+.45*smoothstep(-.95,-.14,ray.y));
+      float air = pow(smoothstep(${optics.hazeNear.toFixed(1)},${optics.hazeFar.toFixed(1)},fogDistance),${optics.hazePower});
       float mist = (.12+.23*veil+.16*patchLight)*surround;
-      float fog = .027 + .08*veil + .32*air + mist;
+      float fog = .025 + .06*veil + .68*air + mist;
       float distanceFog = smoothstep(.8,1.51,margin);
       haze = mix(haze,horizon,distanceFog);
       float opening = smoothstep(.16,.43,-ray.y);
@@ -235,21 +243,24 @@ export function prepareApproach(canvas: Canvas) {
       float cap = smoothstep(52.,98.,world.y+11.*patchLight);
       if (basin) {
         ground *= 1.-.22*exposure;
-        ground += vec3(.27,.096,.031)*exposure*(.18+ledge+.59*fleck);
+        ground += vec3(.22,.084,.022)*exposure*(.15+ledge+.83*fleck);
       } else {
         ground += vec3(.31,.32,.32)*cap*(.45+lit+fleck*.5);
       }
       ground *= 1.-edge.r*grow*.52;
       float cold = smoothstep(.21,.51,-ray.y)*(1.-pool)*(1.-channel);
       ground = mix(ground,vec3(.12,.174,.21)+.045*fleck,cold*(basin?.68:.35));
-      ground += vec3(.32,.195,.065)*glow*shaft*smoothstep(.52,1.09,1.+ray.y);
+      // Carry the sun down the pass instead of brightening every summit.
+      float breakInCloud = pow(toward,64.)*smoothstep(.59,.94,1.+ray.y);
+      ground += vec3(.33,.195,.062)*breakInCloud*(.44+shaft);
+      ground += vec3(.49,.31,.126)*glow*shaft*smoothstep(.52,1.09,1.+ray.y);
       ground += pool * vec3(.128,.107,.054)*(.55+shaft);
       ground += vec3(.28,.169,.052)*glow*(.14+shaft)*smoothstep(.64,.95,1.+ray.y);
       if (basin) ground += vec3(.26,.12,.036)*pool*(1.-cold)*(.48+.38*detail);
-      float drifting = bank(p*.063 + vec2(.0018,-.00032)*age);
+      float drifting = grain(p*.063 + vec2(.0018,-.00032)*age);
       fog += .11*smoothstep(.055,.315,drifting)*(1.-smoothstep(4.,39.,world.y));
       fog = min(fog,.88);
-      if (basin) fog *= .77;
+      if (basin) fog *= .63;
       else haze = mix(haze,vec3(.236,.386,.575),.48*surround*(1.-distanceFog));
       vec3 litGround = mix(ground,haze,mix(fog,1.,distanceFog));
       float sand = edge.b*(1.-smoothstep(.12,.48,shore));
@@ -328,6 +339,31 @@ export function approach(canvas: Canvas, frame: Frame, valley: Valley, { heights
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, n, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.uniform1i(uniform("banks"), 2);
+  const palette = lightPalette(basin);
+  gl.uniform3fv(uniform("shadeLight"), palette.shade);
+  gl.uniform3fv(uniform("directLight"), palette.sun);
+  gl.uniform3fv(uniform("deepWater"), palette.pool);
+  gl.uniform3fv(uniform("shallows"), palette.shoal);
+  gl.uniform3fv(uniform("cliff"), palette.cliff);
+  gl.uniform3fv(uniform("foliage"), palette.foliage);
+  gl.uniform1f(uniform("extinction"), palette.extinction);
+  const soil = soilPalette(basin);
+  const table = new Uint8ClampedArray(64*32*4);
+  const tint = { r: 0, g: 0, b: 0 };
+  for (let j = 0; j < 32; j++) for (let i = 0; i < 64; i++) {
+    soil(tint, (i+.5)*60/64, (j+.5)*2/32, 0);
+    const k = (j*64+i)*4;
+    table[k] = tint.r*255;
+    table[k+1] = tint.g*255;
+    table[k+2] = tint.b*255;
+  }
+  gl.activeTexture(gl.TEXTURE3);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 64, 32, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(table.buffer));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.uniform1i(uniform("soilTable"), 3);
   gl.activeTexture(gl.TEXTURE0);
   const sites = gl.createVertexArray();
   const populated = uniform("drawingSites"), elapsed = uniform("detailAge");
