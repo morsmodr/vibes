@@ -7,12 +7,13 @@ import { RULE_STEPS } from "./tuning.ts";
 import type { Rect } from "./terrain.ts";
 import type { Phase } from "./weather.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
-import { act, advanceYear, createYear, type YearRecord, type YearRun } from "./year.ts";
+import { act, advanceYear, createYear, quote, type YearRecord, type YearRun } from "./year.ts";
 import type { Action, YearState } from "./contract.ts";
 
 export type ToWorker =
   | { type: "init"; seed: number }
   | { type: "buffer"; buffer: ArrayBuffer }
+  | { type: "quote"; id: number; strokes: Action[] }
   | { type: "action"; action: Action };
 
 export interface Stats {
@@ -28,6 +29,7 @@ export type FromWorker =
   | { type: "patch"; rect: Rect; data: Float32Array }
   | { type: "water"; buffer: ArrayBuffer }
   | { type: "game"; game: YearState; record?: YearRecord }
+  | { type: "quoted"; id: number; cost: number | string; left: number }
   | { type: "runoff"; traces: Traces }
   | { type: "notice"; text: string }
   | { type: "stats"; stats: Stats };
@@ -143,6 +145,20 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
   } else if (msg.type === "buffer") {
     spare = new Float32Array(msg.buffer);
     flush();
+  } else if (msg.type === "quote" && world) {
+    const { limit, used } = world.game.earth;
+    const left = limit - used;
+    let cost = 0;
+    for (const action of msg.strokes) {
+      const part = quote(world, action);
+      if ("problem" in part || cost + part.cost > left) {
+        const reason = "problem" in part ? part.problem : "Not enough earth left";
+        post({ type: "quoted", id: msg.id, cost: reason, left });
+        return;
+      }
+      cost += part.cost;
+    }
+    post({ type: "quoted", id: msg.id, cost, left });
   } else if (msg.type === "action" && world) {
     const result = act(world, msg.action);
     if ("problem" in result) {

@@ -187,6 +187,8 @@ export function createHomeMap(root: HTMLElement, view: THREE.PerspectiveCamera, 
   return {
     get open() { return dialog.open; },
     get brush() { return dialog.open && !tools.hidden ? tool : null; },
+    get suggestion() { return dialog.open && !tools.hidden && game.earth.limit - game.earth.used >= 1 ? guides[tool] : undefined; },
+    paths,
     camera, area, update,
     notice(text: string) {
       notice.textContent = text;

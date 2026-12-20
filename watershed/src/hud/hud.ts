@@ -111,14 +111,17 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
     hint.hidden = true;
     hovering = undefined;
   }
-  function explain(el: HTMLElement, temporary = false) {
-    dismiss();
-    hint.textContent = el.dataset.tip!;
+  function positionHint(el: HTMLElement, temporary: boolean) {
     hint.hidden = false;
     const box = el.getBoundingClientRect();
     const centre = box.left + box.width / 2;
     hint.style.left = Math.max(12, Math.min(innerWidth - hint.offsetWidth - 12, centre - hint.offsetWidth / 2)) + "px";
     if (temporary) hideTimer = window.setTimeout(dismiss, 2800);
+  }
+  function explain(el: HTMLElement, temporary = false) {
+    dismiss();
+    hint.textContent = el.dataset.tip!;
+    positionHint(el, temporary);
   }
   for (const el of root.querySelectorAll<HTMLElement>("[data-tip]")) {
     el.setAttribute("aria-description", el.dataset.tip!);
@@ -186,6 +189,24 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
     bankHeight: () => $("bank").offsetHeight,
     setTool(tool: Tool) {
       for (const b of toolButtons) b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
+    },
+    guideHint(season: string | undefined, stroke: string, note: string) {
+      dismiss();
+      hint.replaceChildren();
+      if (season) {
+        const water = document.createElement("span");
+        water.className = "flow-key";
+        water.textContent = season + " flow";
+        hint.append(water);
+      }
+      if (note) hint.append(note);
+      if (stroke) {
+        const line = document.createElement("span");
+        line.className = "stroke-key";
+        line.textContent = stroke;
+        hint.append(line);
+      }
+      if (hint.childNodes.length) positionHint(toolButtons[1], true);
     },
     setYear(p: Phase[]) {
       phases = p;

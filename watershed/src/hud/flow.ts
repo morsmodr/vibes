@@ -46,7 +46,9 @@ export function drawing(camera: THREE.PerspectiveCamera, ground: Ground) {
       for (let i = pts.length - 1; i >= 1; i--) {
         const here = pts[i], prev = pts[i - 1];
         gap += here.distanceTo(prev);
-        if (gap < (small ? 19 : 40) || i <= 1) continue;
+        // Preserve a direction cue on short paths in a low camera angle.
+        const short = i === 2 && !arrows && gap >= 10;
+        if (i <= 1 || (!short && gap < (small ? 19 : 40))) continue;
         const dir = pts[Math.min(i + 1, pts.length - 1)].clone().sub(pts[Math.max(i - 2, 0)]);
         arrows += `<path transform="translate(${xy(prev)}) rotate(${dir.angle() * 180 / Math.PI})" d="M-4 -4L1 0L-4 4"/>`;
         gap = 0;

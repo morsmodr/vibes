@@ -6,14 +6,17 @@ import * as THREE from "three/webgpu";
 import { ivec2, textureLoad } from "three/tsl";
 import type { FromWorker, Stats, ToWorker } from "./sim.worker.ts";
 import { MAX_HEIGHT, type Rect } from "./terrain.ts";
-import { phaseAt, SEASON_SECONDS, WEATHER, type Phase } from "./weather.ts";
+import { rainAt, SEASON_SECONDS, type Phase } from "./weather.ts";
+import { MAX_RAIN } from "./hud/year.ts";
 import { FARM_RADIUS, MAX_FARMS } from "./farms.ts";
 import { challengeAt, recordResult } from "./daily.ts";
 import { createStage, SIZE } from "./view/stage.ts";
 import { createLand, floatTexture, type Land } from "./view/land.ts";
 import { createWater, type DepthAt } from "./view/water.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";
-import { DETAIL_RADIUS } from "./hud/earthwork.ts";
+import { DETAIL_RADIUS, type Ground } from "./hud/earthwork.ts";
+import { createHomeGuides } from "./hud/guides.ts";
+import { BRUSH_RATE, createPrice } from "./hud/price.ts";
 import type { Traces } from "./hud/runoff.ts";
 import { createHomeFocus } from "./hud/focus.ts";
 import { createEdgeLights } from "./hud/edges.ts";
@@ -71,7 +74,6 @@ function applyPatch(rect: Rect) {
 
 let tool: Tool = "dig";
 const BRUSH_RADIUS = 6;
-const BRUSH_RATE = 14; // height units per second at the brush centre
 const TAP_SLOP = 10; // pixels a tap may wander before becoming a drag
 // Allow the second finger of a pinch to arrive even on a slow renderer.
 // A deliberate drag starts earlier than a stationary press.
@@ -174,7 +176,7 @@ controls.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
 function setTool(t: Tool) {
   cancelTool();
   tool = t;
-  hud.setTool(t);
+  guides.choose(t);
 }
 
 // --- Wiring: both paths feed the same views ---
@@ -239,12 +241,14 @@ function workerSim() {
       else hud.notice(msg.text);
     } else if (msg.type === "runoff") {
       traces = msg.traces;
+    } else if (msg.type === "quoted") {
+      price.quoted(msg);
     } else if (msg.type === "stats") {
       stats = msg.stats;
     }
   };
   send({ type: "init", seed: SEED });
-  return (action: Action) => send({ type: "action", action });
+  return send;
 }
 
 // --- The screen ---
@@ -285,11 +289,13 @@ const edgeLights = createEdgeLights(valley, camera, TAP_SLOP, {
     focus.aim(id, markers.roof(id), source);
   },
 });
-const homeMap = createHomeMap(root, camera, {
+const ground: Ground = {
   n: N,
   height: heightAt,
   depth: (x, y) => depthData![y * N + x],
-}, cancelTool);
+};
+const homeMap = createHomeMap(root, camera, ground, cancelTool);
+const guides = createHomeGuides(root, camera, ground, hud);
 bindBrush(valley);
 bindBrush(homeMap.area);
 setTool(tool);
@@ -305,7 +311,9 @@ new ResizeObserver(frameView).observe(document.getElementById("bank")!);
 
 // --- Frame loop ---
 
-const act = workerSim();
+const send = workerSim();
+const price = createPrice(send);
+const act = (action: Action) => send({ type: "action", action });
 
 let frames = 0, fps = 0, fpsStart = performance.now(), last = performance.now();
 const timing = { frameMs: 0 }; // exposed for headless measurement
@@ -330,8 +338,10 @@ renderer.setAnimationLoop(() => {
   last = t0;
   if (!homeMap.open) focus.update(dt);
 
-  const brush = homeMap.brush ?? tool;
-  const radius = homeMap.open ? DETAIL_RADIUS : BRUSH_RADIUS;
+  const selected = canEdit() && !focus.moving ? focus.current : undefined;
+  const valleyTool = guides.select(selected, game, traces, tool);
+  const brush = homeMap.brush ?? valleyTool;
+  const radius = homeMap.open || guides.detail ? DETAIL_RADIUS : BRUSH_RADIUS;
   // Reserve a tap on any roof. A deliberate drag still paints in planning.
   const overRoof = pointer.inside && !pointer.down && homeAt(pointer.x, pointer.y, false) !== undefined;
   const cursor = overRoof ? "pointer" : "";
@@ -355,7 +365,7 @@ renderer.setAnimationLoop(() => {
       ? Math.min((game.season + 1) * SEASON_SECONDS, game.time + elapsed * STEPS_PER_SECOND / STEPS_PER_RUN_SECOND)
       : game.time;
     hud.update(time, game);
-    const rain = WEATHER[game.ended ? "calm" : phases[phaseAt(phases, time)].kind].rain / WEATHER.storm.rain;
+    const rain = game.ended ? 0 : rainAt(phases, time) / MAX_RAIN;
     setRain(rain, dt);
   }
   // Seat the houses for the first live frame. Input and HUD wait for landing.
@@ -364,6 +374,8 @@ renderer.setAnimationLoop(() => {
   if (homeMap.open) renderer.render(scene, homeMap.camera);
   else if (game) render();
   // Project with the final camera for this frame, including the orbit and zoom.
+  guides.paint(edits);
+  price.update(homeMap.open ? homeMap : guides, brush, edits, pointer.down);
   if (game?.mode === "playing" && markers) edgeLights.update(game, markers);
   timing.frameMs = performance.now() - t0;
   frames++;

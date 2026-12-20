@@ -80,6 +80,13 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   color: var(--paper); background: rgb(13 32 29 / .94); border-radius: 8px;
   font-size: 15px; line-height: 1.4; box-shadow: 0 4px 16px #0002;
 }
+#hint:has(span):not([hidden]) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 13px;
+  font-size: 14px; max-width: calc(100vw - 24px);
+}
+#hint span { display: flex; align-items: center; gap: 6px; }
+.flow-key::before, .stroke-key::before { content: ""; width: 18px; border-top: 3px solid #6de6f5; }
+.stroke-key::before { border-top: 3px dashed #ff8cbe; }
 
 /* Feather the ink behind the controls, leaving the landscape in focus. */
 .bank {
@@ -302,10 +309,11 @@ button.home-pin:hover span { outline: 2px solid var(--paper); }
   font-weight: 600; font-size: 15px; text-shadow: 0 1px 6px var(--mist);
 }
 #all-homes svg { transform: rotate(180deg); width: 19px; }
-#paths {
+#paths, #home-guides {
   position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
   fill: none; stroke-linecap: round; stroke-linejoin: round;
 }
+#home-guides { position: fixed; clip-path: inset(0 0 calc(var(--bank) + env(safe-area-inset-bottom)) 0); }
 .inflow, .suggestion { filter: drop-shadow(0 1px 3px #001b1cca); }
 .inflow > path:first-child { stroke: #114857a8; stroke-width: 10px; }
 .inflow > path:nth-child(2) { stroke: #6de6f5; stroke-width: 5px; }
@@ -316,6 +324,11 @@ button.home-pin:hover span { outline: 2px solid var(--paper); }
 .suggestion path:first-child { stroke: #52163680; stroke-width: 8px; }
 .suggestion path:nth-child(2) { stroke: #ff8cbe; stroke-width: 3.5px; stroke-dasharray: 6 8; }
 .suggestion circle { fill: var(--flag); stroke: var(--paper); stroke-width: 2px; }
+.stroke-price {
+  position: fixed; transform: translateX(-50%); pointer-events: none;
+  padding: 5px 9px; border-radius: 7px; background: rgb(10 29 26 / .81);
+  font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--paper);
+}
 #home-tools:not([hidden]) {
   display: flex; align-items: center; justify-content: center; gap: 10px; position: relative;
   padding: 32px var(--pad) max(18px, env(safe-area-inset-bottom));

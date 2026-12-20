@@ -72,6 +72,7 @@ export function createHomeFocus(camera: PerspectiveCamera, controls: OrbitContro
   return {
     aim, cancel,
     get current() { return visits.at(-1)?.id; },
+    get moving() { return !!turn; },
     update(dt: number) {
       if (turn?.(dt)) cancel();
       // Pulling back restores the original orbit centre, even after multiple visits.
