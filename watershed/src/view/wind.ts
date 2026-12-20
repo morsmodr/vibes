@@ -1,5 +1,5 @@
-import type * as THREE from "three/webgpu";
-import { vec2 } from "three/tsl";
+import * as THREE from "three/webgpu";
+import { uniform, vec2 } from "three/tsl";
 import { wind } from "./light.ts";
 
 // A seeded prevailing wind with a slowly veering crosswind. One second
@@ -24,4 +24,20 @@ export function smokeDrift(birth: THREE.Node<"float">, now: THREE.Node<"float">,
 export function airVelocity(time: number, storm: number, out: THREE.Vector2) {
   const gust = 1 + stormGust * storm;
   return out.set(east * gust, (south - rate * sway * Math.cos(time * rate)) * gust);
+}
+
+// Stands and fields sample the same gust at a given point in the valley.
+// Keep the wave bearings fixed: multiplying position by the changing storm
+// strength would make distant crowns jump as the weather changes.
+export function plantBreeze(point: THREE.Node<"vec2">, time: THREE.Node<"float"> & { value: number },
+    storm: { value: number }, delay?: THREE.Node<"float">) {
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const air = new THREE.Vector2();
+  const velocity = uniform(air).onFrameUpdate(() =>
+    still.matches ? air.set(0, 0) : airVelocity(time.value, storm.value, air));
+  const along = point.dot(vec2(east, south));
+  const swell = along.mul(.32).sub(time.mul(1.42));
+  const ripple = along.mul(.71).add(point.y.mul(.42)).sub(time.mul(3.13));
+  const flutter = delay ? ripple.add(delay) : ripple;
+  return velocity.mul(swell.sin().mul(.34).add(flutter.sin().mul(.18)).add(.48));
 }
