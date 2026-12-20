@@ -2,15 +2,11 @@
 // field stays damp only with water nearby, so the player brings water to farms or farms to water.
 
 import type { Water } from "./game.ts";
+import { FIELD } from "./tuning.ts";
 
 export const MAX_FARMS = 5;
 export const FARM_RADIUS = 5; // world units (cells at 256²); the field the farm flattens and floods
-const WET_RADIUS = 10; // world units: water within this distance keeps the soil damp
-const WET_DEPTH = 0.3; // about where water becomes visible
-const FLOOD_DEPTH = 0.6; // mean depth over the field
-const GROW = 0.08; // health per second while damp
-const WITHER = 0.012; // per second while dry, times the weather's dryness
-const DROWN = 0.08; // per second while flooded: a short storm is survivable, a long one is not
+const { WET_RADIUS, WET_DEPTH, FLOOD_DEPTH, GROW, WITHER, DROWN } = FIELD;
 
 export type FarmState = "dry" | "damp" | "flooded" | "dead";
 

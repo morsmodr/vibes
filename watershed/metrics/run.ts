@@ -3,7 +3,7 @@
 //
 //   Performance  frame interval p95 while playing; sim time per step
 //   Accuracy     water neither created nor lost; same seed gives the same result; dam-break front speed
-//   Experience   untended farms neither all live nor all die, so the player's choices matter;
+//   Experience   untended fields neither all live nor all die, so the player's choices matter;
 //                no fixed bot strategy wins the year on every seed
 //
 //   npm run metrics            all seven (about 3 minutes)
@@ -16,7 +16,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WaterSim } from "../src/sim.ts";
 import { generateTerrain } from "../src/terrain.ts";
-import { advance, createWorld, DT, placeFarm } from "../src/game.ts";
+import { DT } from "../src/game.ts";
+import { act, advanceYear, createYear } from "../src/year.ts";
+import { landscapeSeed } from "../src/view/landscape.ts";
 import { compareScores } from "../src/daily.ts";
 import { playBot, STRATEGIES } from "./bots.ts";
 
@@ -114,10 +116,11 @@ function accuracyMetrics() {
   // Determinism: the same seed and inputs give bit-identical water. Replays and forecast training need it.
   {
     const hash = () => {
-      const w = createWorld(n, 42);
-      for (let k = 0; k < 300; k++) advance(w, 4);
+      const y = createYear(42);
+      act(y, { type: "start" });
+      advanceYear(y, 1200);
       let h = 2166136261;
-      const bytes = new Uint8Array(w.sim.depth.buffer);
+      const bytes = new Uint8Array(y.sim.depth.buffer);
       for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 16777619);
       return h >>> 0;
     };
@@ -127,11 +130,11 @@ function accuracyMetrics() {
 
 // --- Experience ---
 
-/** One untended run: farms at set distances from water, nobody touches anything. */
+/** One untended year: fields at set distances from water, then nobody touches anything. */
 function untendedRun(seed: number) {
   const n = 256;
-  const world = createWorld(n, seed);
-  const { sim } = world;
+  const year = createYear(seed);
+  const { sim } = year;
   const distWater = (x: number, y: number) => {
     let best = 99;
     for (let yy = Math.max(0, y - 24); yy <= Math.min(n - 1, y + 24); yy++)
@@ -144,15 +147,19 @@ function untendedRun(seed: number) {
   for (const want of [4, 6, 8, 14, 22]) {
     for (let tries = 0; tries < 20000; tries++) {
       const x = Math.floor(10 + rand() * (n - 20)), y = Math.floor(n * 0.4 + rand() * n * 0.55);
-      if (Math.abs(distWater(x, y) - want) <= 1 && "rect" in placeFarm(world, x, y)) break;
+      if (Math.abs(distWater(x, y) - want) <= 1 && "rect" in act(year, { type: "plant", x, y })) break;
     }
   }
-  while (!world.game.ended) advance(world, 4);
-  return { placed: world.game.farms.length, alive: world.game.farms.filter((f) => f.state !== "dead").length, harvest: world.game.harvest };
+  while (year.game.mode !== "over") {
+    if (year.game.mode === "planning") act(year, { type: "start" });
+    advanceYear(year, 480);
+  }
+  const g = year.game;
+  return { placed: g.farms.length, alive: g.farms.filter((f) => f.state !== "dead").length, harvest: g.harvest, homesLost: g.homes.filter((h) => h.loss).length };
 }
 
 async function untendedMetrics() {
-  // One child process per seed, in parallel; each is a full 5-minute run (about 45 s in Node).
+  // One child process per seed, in parallel; each plays a whole year (about 10 s in Node).
   const self = fileURLToPath(import.meta.url);
   const runs = await Promise.all(
     SEEDS.map(
@@ -167,7 +174,7 @@ async function untendedMetrics() {
   );
   const placed = runs.reduce((a, r) => a + r.placed, 0), alive = runs.reduce((a, r) => a + r.alive, 0);
   // Neither safe nor hopeless without the player: a proxy for "choices change the outcome".
-  record({ key: "untended_survival_pct", group: "experience", label: "Untended farms alive at the end of the year (8 seeds)", value: (alive / placed) * 100, unit: "%", target: [20, 60], better: "closer" });
+  record({ key: "untended_fields_pct", group: "experience", label: "Untended fields alive at the end of the year (8 seeds)", value: (alive / placed) * 100, unit: "%", target: [20, 60], better: "closer" });
 }
 
 /** Every bot strategy through one year on one seed. */
@@ -175,7 +182,8 @@ function botRun(seed: number) {
   return Object.fromEntries(Object.keys(STRATEGIES).map((name) => [name, playBot(seed, name)]));
 }
 
-const BOT_SEEDS = [1, 2, 3, 5, 42, 777, 20261220];
+// Today's valleys and practice are the alpine landscape; three practice keys are the sandstone basin.
+const BOT_SEEDS = [1, 2, 3, 5, 42, 777, 20261220, ...[42, 777, 5].map((s) => landscapeSeed(s, "basin"))];
 
 async function scorecardMetrics() {
   // One child process per seed; each plays every strategy through a whole year (about a minute).
@@ -198,9 +206,9 @@ async function scorecardMetrics() {
     const best = names.reduce((a, b) => (compareScores(run[b], run[a]) < 0 ? b : a));
     const winners = names.filter((n) => compareScores(run[n], run[best]) === 0);
     for (const n of winners) wins[n]++;
-    return `  ${String(BOT_SEEDS[k]).padEnd(9)}` + names.map((n) => `${run[n].homesSaved} ${run[n].harvest.toFixed(0).padStart(4)} ${run[n].earthUsed.toFixed(0).padStart(4)}${winners.includes(n) ? "*" : " "}`.padEnd(18)).join("");
+    return `  ${String(BOT_SEEDS[k]).padEnd(11)}` + names.map((n) => `${run[n].homesSaved} ${run[n].harvest.toFixed(0).padStart(4)} ${run[n].earthUsed.toFixed(0).padStart(4)}${winners.includes(n) ? "*" : " "}`.padEnd(18)).join("");
   });
-  scorecard = [`Bot scorecard: homes saved, harvest, earth moved; * wins the seed`, ...names.map((n, k) => `  ${String.fromCharCode(65 + k)}  ${n} (${wins[n]} of ${runs.length})`), `  ${"seed".padEnd(9)}${names.map((_, k) => String.fromCharCode(65 + k).padEnd(18)).join("")}`, ...lines].join("\n");
+  scorecard = [`Bot scorecard: homes saved, harvest, earth moved; * wins the seed`, ...names.map((n, k) => `  ${String.fromCharCode(65 + k)}  ${n} (${wins[n]} of ${runs.length})`), `  ${"seed".padEnd(11)}${names.map((_, k) => String.fromCharCode(65 + k).padEnd(18)).join("")}`, ...lines].join("\n");
   const top = Math.max(...Object.values(wins));
   // Challenging: no single layout wins on every seed.
   record({ key: "bot_top_wins_pct", group: "experience", label: `Seeds won by the best bot strategy (${names.length} strategies, ${runs.length} seeds)`, value: (top / runs.length) * 100, unit: "%", target: [0, 99], better: "lower" });

@@ -32,3 +32,13 @@ export const HOME = {
 
 /** Fields keep this far from a home's centre, so levelling one never moves a home's ground. */
 export const FIELD_HOME_DISTANCE = 12;
+
+/** Fields (src/farms.ts). Rates are per run second; distances in cells at 256². */
+export const FIELD = {
+  WET_RADIUS: 10, // water within this distance keeps the soil damp
+  WET_DEPTH: 0.3, // about where water becomes visible
+  FLOOD_DEPTH: 0.6, // mean depth over the field that drowns it
+  GROW: 0.08, // health per second while damp
+  WITHER: 0.025, // per second while dry, times the weather's dryness
+  DROWN: 0.08, // per second while flooded: a short storm is survivable, a long one is not
+};
