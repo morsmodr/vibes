@@ -1,11 +1,11 @@
 // The water surface, displaced in the vertex shader from the ground texture and the depth.
-// The depth is a GPU buffer on the WebGPU path and a texture the worker streams in on the
-// fallback, so the caller says how to read it. Fog comes from scene.fog.
+// Only depths cross the worker boundary. Use the local fall of the free
+// surface to estimate current without reading back the simulation fluxes.
 
 import * as THREE from "three/webgpu";
-import { clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, max, mix, normalize, positionLocal, positionWorld, pow, select, smoothstep, textureLoad, varying, vec3, vec4, vertexIndex } from "three/tsl";
+import { clamp, cameraPosition, Discard, dot, Fn, If, int, ivec2, max, mix, normalize, positionLocal, positionWorld, pow, reflect, select, sin, smoothstep, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
 import { gridGeometry } from "./land.ts";
-import { sunDir } from "./stage.ts";
+import { clock, daylight, lowSun, skyColor, storm, sunshine } from "./atmosphere.ts";
 
 type IntNode = THREE.Node<"int">;
 /** Water depth at a cell, as a shader node. */
@@ -22,25 +22,52 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   const i = int(vertexIndex);
   const x = i.mod(int(n)), y = i.div(int(n));
   const d = depthAt(x, y);
+  const center = surface(x, y);
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true });
-  material.positionNode = vec3(positionLocal.x, select(d.greaterThan(0.06), surface(x, y), surface(x, y).sub(0.3)), positionLocal.z);
+  material.positionNode = vec3(positionLocal.x, select(d.greaterThan(0.06), center, center.sub(0.3)), positionLocal.z);
   const vDepth = varying(d);
-  const vNormal = varying(
-    normalize(vec3(surface(x.sub(1), y).sub(surface(x.add(1), y)), float(2 * cell), surface(x, y.sub(1)).sub(surface(x, y.add(1))))),
-  );
+  function neighbor(u: IntNode, v: IntNode) {
+    const [cx, cy] = clampXY(u, v);
+    // Dry banks must not tilt the reflection or drive flow across the channel.
+    return mix(center, surface(cx, cy), smoothstep(0.015, 0.16, depthAt(cx, cy)));
+  }
+  const fall = varying(vec2(
+    neighbor(x.sub(1), y).sub(neighbor(x.add(1), y)),
+    neighbor(x, y.sub(1)).sub(neighbor(x, y.add(1))),
+  ).div(2 * cell));
+
   material.colorNode = Fn(() => {
     // Thin rain films stay invisible; water fades in as it gathers into channels.
     const film = smoothstep(0.06, 0.35, vDepth);
     If(film.lessThanEqual(0), () => { Discard(); });
-    const nrm = normalize(vNormal);
     const view = normalize(cameraPosition.sub(positionWorld));
-    const shallow = clamp(vDepth.div(2.5), 0, 1);
-    const base = mix(vec3(0.45, 0.78, 0.8), vec3(0.1, 0.36, 0.55), shallow);
-    const diffuse = float(0.55).add(max(dot(nrm, sunDir), 0).mul(0.45));
-    const spec = pow(max(dot(nrm, normalize(sunDir.add(view))), 0), 80);
-    const fresnel = pow(float(1).sub(max(dot(nrm, view), 0)), 4);
-    const color = base.mul(diffuse).add(vec3(1, 0.96, 0.88).mul(spec.mul(0.6))).add(vec3(0.85, 0.93, 0.96).mul(fresnel.mul(0.15)));
-    return vec4(color, mix(0.55, 0.92, shallow).mul(film));
+    const flow = fall.div(fall.length().add(0.018));
+    // Crossfade two short displacements so the pattern can follow bends
+    // indefinitely without stretching or jumping back to its origin.
+    const phase = clock.mul(0.7).fract();
+    function ripples(t: THREE.Node<"float">) {
+      const q = positionWorld.xz.sub(flow.mul(t.mul(2.9)));
+      const p = q.mul(0.49).add(sin(q.yx.mul(0.68)).mul(0.32));
+      return sin(p.y.mul(8).add(sin(p.x.mul(4))).add(p.x.mul(1.5)))
+        .add(sin(p.x.mul(6).sub(p.y.mul(4))).mul(0.6))
+        .add(sin(p.y.mul(13).add(p.x.mul(2.6))).mul(0.35));
+    }
+    const wave = mix(ripples(phase), ripples(phase.add(0.5).fract()), phase.mul(2).sub(1).abs());
+    const tilt = wave.mul(storm.mul(0.04).add(0.065));
+    const normal = normalize(vec3(fall.x.add(tilt.mul(0.5)), 1, fall.y.add(tilt)));
+    const reflection = reflect(view.negate(), normal);
+    const fresnel = pow(dot(normal, view).clamp(0, 1).oneMinus(), 3);
+    const deep = smoothstep(0.16, 1.8, vDepth);
+    const body = mix(vec3(0.19, 0.54, 0.5), vec3(0.028, 0.23, 0.29), deep)
+      .mul(storm.mul(-0.46).add(1));
+    const water = mix(body, skyColor(reflection), fresnel.mul(0.6).add(0.16));
+    const toward = max(dot(flow, view.xz), 0);
+    const path = pow(max(dot(reflection, lowSun), 0), 7);
+    const crests = smoothstep(0.68, 1.44, wave);
+    const sparkle = crests.mul(toward.mul(1.6).add(0.5)).add(0.19);
+    const light = path.mul(sparkle).mul(sunshine).mul(daylight.mul(0.51).add(0.72));
+    const color = water.add(vec3(1.42, 0.91, 0.33).mul(light)).add(crests.mul(flow.length()).mul(0.12));
+    return vec4(color, mix(0.8, 0.97, deep).mul(film));
   })();
   return new THREE.Mesh(gridGeometry(n, cell), material);
 }

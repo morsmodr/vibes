@@ -48,18 +48,22 @@ function gap(p: THREE.Node<"vec3">) {
 export const daylight = gap(positionWorld);
 export const groundLight = mix(vec3(0.44, 0.6, 0.71), vec3(1.2, 1.13, 0.96), daylight.mul(sunshine));
 
-export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
-  const pale = uniform(sky);
-  const amber = vec3(1.28, 0.94, 0.48);
-  const direction = normalize(positionLocal);
-  const gapCentre = vec2(0.18, 0.48);
+const pale = uniform(new THREE.Color());
+const amber = vec3(1.28, 0.94, 0.48);
+const gapCentre = vec2(0.18, 0.48);
+
+export function skyColor(direction: THREE.Node<"vec3">) {
   const cover = cloud(direction.xy.sub(lowSun.xy).mul(1.45, 2.4).add(gapCentre)).sub(storm.mul(0.17));
   const opening = smoothstep(0.31, 0.65, cover).oneMinus();
   const radius = length(direction.sub(lowSun));
   const halo = sunshine.mul(radius.mul(-5).exp().mul(opening.mul(0.32).add(0.79)));
-  scene.backgroundNode = mix(pale.mul(opening.mul(0.32).add(0.84)), amber, halo)
+  return mix(pale.mul(opening.mul(0.32).add(0.84)), amber, halo)
     .add(radius.mul(-45).exp().mul(0.68).mul(sunshine));
+}
 
+export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
+  pale.value = sky;
+  scene.backgroundNode = skyColor(normalize(positionLocal));
   const delta = positionWorld.sub(cameraPosition);
   const ray = normalize(delta);
   const distance = length(delta);

@@ -75,6 +75,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     controls,
     /** Eases the sky and the sun toward the weather. rain is 0 when dry and 1 in a storm. */
     setRain(rain: number, dt: number) {
+      scene.userData.soak?.(dt);
       const cover = Math.sqrt(THREE.MathUtils.clamp(rain, 0, 1));
       if (!still.matches && dt < 1) clock.value += dt;
       storm.value += (cover - storm.value) * (1 - Math.exp(-dt * 1.8));

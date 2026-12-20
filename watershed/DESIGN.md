@@ -166,6 +166,8 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 
 - **Weather.** Rain thickens the shared cloud field, cools the direct light and shortens visibility. Let two decay times drive the clearing instead of scheduling a flash. Checked a storm, one second into clearing and settled daylight at fixed steps. Matched the viewer to the 640 px bank breakpoint. Best 1.58 / 1.47 ms, 60 fps capped.
 
+- **Water.** Reflect the same sky as the background. Advect two overlapping ripple phases along an estimate from the free surface, excluding dry neighbours. The worker sends depth, so this shows local downhill motion without exact pipe velocities. A four-second exponential in floats avoids frame-dependent drying. Checked a synthetic wet patch just after draining and after 16 seconds. Softened the first mirror-like soil. Best 1.81 / 1.92 ms on a busy machine. The first WebGL2 check dipped to 57 fps, subsequent capped checks were around 60.
+
 ### Stream 3: interface
 
 - **The screen follows `design/target-frame.html`.** `src/hud/hud.ts` builds it, `src/hud/year.ts` draws the year curve from the rates in `src/weather.ts`, and `src/view/markers.ts` draws fields, their flags and the ring under the pointer.

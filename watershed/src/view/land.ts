@@ -105,11 +105,18 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const wetness = sample(wet, vec2(uv().x, float(1).sub(uv().y)).mul((n - 1) / n).add(0.5 / n)).r;
   const material = new THREE.MeshStandardNodeMaterial({ vertexColors: true });
   material.colorNode = groundLight.mul(mix(float(1), float(0.54), wetness));
-  material.roughnessNode = mix(float(0.95), float(0.38), wetness);
+  material.roughnessNode = mix(float(0.95), float(0.48), wetness);
   const mesh = new THREE.Mesh(geometry, material);
-  mesh.onBeforeRender = () => {
+  const saturation = new Float32Array(n * n);
+  scene.userData.soak = (dt: number) => {
     if (!waterDepth) return;
-    for (let i = 0; i < moisture.length; i++) moisture[i] = Math.min(255, waterDepth[i] * 1400);
+    // Keep the decay in floats. Rounding a byte every frame makes the
+    // drying time depend on frame rate and can leave a permanent stain.
+    const retention = Math.exp(-dt / 4);
+    for (let i = 0; i < moisture.length; i++) {
+      saturation[i] = Math.max(saturation[i] * retention, Math.min(1, waterDepth[i] * 5));
+      moisture[i] = saturation[i] * 255;
+    }
     wet.needsUpdate = true;
   };
   mesh.receiveShadow = true;
