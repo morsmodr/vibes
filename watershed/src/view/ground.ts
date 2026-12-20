@@ -5,6 +5,44 @@ import { attribute, cameraPosition, cross, dFdx, dFdy, dot, float, length, mix, 
 import { field, groundLight, storm } from "./atmosphere.ts";
 import { fractures } from "./stone.ts";
 
+const sectionHeight = 64;
+
+// Sandstone in section. Linear colour above each contact, with the
+// outward slope of the lip and the recess below it packed into alpha.
+function sandstoneSection() {
+  // Height in world units followed by the linear RGB of the layer above.
+  const beds = [
+    [0, 0.33, 0.14, 0.091], [9.4, 0.48, 0.195, 0.103],
+    [13.8, 0.34, 0.12, 0.079], [16.4, 0.58, 0.342, 0.224],
+    [17.8, 0.42, 0.16, 0.085], [22.9, 0.25, 0.092, 0.072],
+    [24.5, 0.4, 0.15, 0.093], [26, 0.574, 0.312, 0.21],
+    [28.3, 0.47, 0.19, 0.106], [33.5, 0.34, 0.107, 0.081],
+    [35.2, 0.72, 0.46, 0.33], [38.4, 0.38, 0.127, 0.085],
+    [41.3, 0.53, 0.21, 0.117], [45.6, 0.64, 0.42, 0.308],
+    [51, 0.45, 0.208, 0.135],
+  ];
+  const size = 1024, pixels = new Uint8Array(size * 4);
+  for (let i = 0, j = 1; i < size; i++) {
+    const h = (i + 0.5) * sectionHeight / size;
+    while (j + 1 < beds.length && h > (beds[j][0] + beds[j + 1][0]) / 2) j++;
+    const offset = h - beds[j][0];
+    const transition = THREE.MathUtils.smoothstep(offset, -0.22, 0.32);
+    const rim = Math.exp(-((offset - 0.22) ** 2) / 0.09);
+    const notch = Math.exp(-((offset + 0.41) ** 2) / 0.17);
+    for (let k = 1; k <= 3; k++) {
+      const tone = THREE.MathUtils.lerp(beds[j - 1][k], beds[j][k], transition);
+      pixels[i * 4 + k - 1] = 255 * tone * (1 + 0.29 * rim - 0.38 * notch);
+    }
+    pixels[i * 4 + 3] = 128 + 108 * rim - 91 * notch;
+  }
+  const map = new THREE.DataTexture(pixels, size, 1);
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.generateMipmaps = true;
+  map.needsUpdate = true;
+  return map;
+}
+
 // Shading only. The surface used for picking and flow stays at the simulated height.
 export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">) {
   const p = positionWorld, n = normalWorldGeometry;
@@ -167,22 +205,35 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
       fold.mul(0.014).add(grain.mul(0.009))));
     const sandstone = smoothstep(0.37, 0.61, band.r.add(band.a.sub(0.5).mul(0.29)));
     const edge = band.b.sub(0.5).mul(3).clamp(-1, 1);
-    // One gently dipping bed crosses the valley. Break it where
-    // the larger hollows meet the existing streaks on the wall.
-    const bed = p.y.add(p.x.mul(0.051)).sub(p.z.mul(0.024)).sub(profile.mul(1.25))
-      .add(wash.mul(1.1)).add(noise.mul(0.52)).add(grain.mul(0.21));
-    const lip = smoothstep(0.35, 1.76, bed.sub(26).abs()).oneMinus();
-    const strength = dry.mul(smoothstep(32, 48, p.y).oneMinus());
+    const strength = dry.mul(smoothstep(37, 54, p.y).oneMinus());
     const exposed = scarp.mul(recess.mul(-0.74).add(1));
     const split = smoothstep(0.23, 0.87, recess.sub(profile.mul(0.42)).add(spur));
-    const stratum = mix(sandstone, sandstone.mul(0.53).add(lip.mul(2.4).mul(split.oneMinus())), strength);
+    const stratum = sandstone.mul(strength.mul(-0.47).add(1));
     const palette = mix(vec3(0.84, 0.75, 0.7), vec3(1.4, 1.59, 1.76), stratum);
     land = land.mul(mix(vec3(1), palette, exposed))
       .mul(edge.mul(0.46).mul(exposed).add(1))
       .mul(recess.mul(scarp).mul(-0.31).add(1));
     const faceWash = mix(vec3(1.1, 1.04, 0.97), vec3(0.56, 0.47, 0.54), split);
     land = land.mul(mix(vec3(1), faceWash, strength.mul(scarp)));
-    detail = detail.add(vec3(0, edge.mul(exposed).mul(0.98), 0));
+    let slope = edge.mul(exposed).mul(0.98);
+    if (!beyond) {
+      // Vertical joints break both the colour and the normal. The same
+      // dip carries surviving fragments around bends and across the river.
+      const fracture = wash.mul(0.69).add(spur.mul(0.85)).add(slab.a.sub(0.5).mul(0.49)).add(noise.mul(0.31));
+      const joint = smoothstep(0.017, 0.14, fracture.abs()).oneMinus();
+      const cut = split.mul(0.74).add(joint.mul(0.75)).sub(exposure.mul(0.21)).clamp();
+      const bed = p.y.add(p.x.mul(0.051)).sub(p.z.mul(0.024)).sub(profile.mul(1.25))
+        .add(wash.mul(1.1)).add(spur.mul(0.8)).add(noise.mul(0.93)).add(grain.mul(0.34)).sub(cut.mul(0.37));
+      const section = texture(sandstoneSection(), vec2(bed.div(sectionHeight), 0.5));
+      const amount = strength.mul(smoothstep(0.026, 0.28, n.y.oneMinus())).mul(smoothstep(6, 13, p.y))
+        .mul(cut.mul(-0.93).add(1));
+      const weather = relief.mul(exposure.mul(0.26).add(1)).mul(storm.mul(-0.36).add(1));
+      const cap = smoothstep(31, 42, bed).mul(strength).mul(cut.oneMinus());
+      land = mix(land, section.rgb.mul(weather), amount.mul(0.86))
+        .mul(mix(vec3(1), vec3(1.21, 1.42, 1.61), cap));
+      slope = mix(slope, section.a.sub(128 / 255).mul(3.4), amount);
+    }
+    detail = detail.add(vec3(0, slope, 0));
   } else {
     const gully = smoothstep(0.09, 0.88, shelter.add(noise)).mul(dry).mul(smoothstep(3, 13, p.y));
     land = land.mul(recess.mul(scarp).mul(-0.28).add(1))
