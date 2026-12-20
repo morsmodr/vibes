@@ -1,5 +1,12 @@
 import type { WebGPURenderer } from "three/webgpu";
 
+// A backing-store resize can interrupt an otherwise smooth drag. Keep
+// the current buffer through the stroke and its last worker response.
+let holdUntil = 0;
+export function holdBrushResolution(now: number) {
+  holdUntil = now + 300;
+}
+
 // Respond to sustained frame pressure, not a single shader compile,
 // resize, GC pause, or tab switch. The canvas size is independent of
 // the HUD, ray casting, simulation resolution and the shadow cache.
@@ -21,6 +28,10 @@ export function frameBudget(renderer: WebGPURenderer) {
     apply();
   }
   function sample(now: number) {
+    if (now < holdUntil) {
+      start = frames = 0;
+      return;
+    }
     if (!start || now - start > 1200) {
       start = now;
       frames = 0;

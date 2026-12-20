@@ -44,7 +44,7 @@ export function createLand(...args: Parameters<typeof original>) {
     }
     const stones: THREE.InstancedMesh[] = [];
     if (occlusion) site = bakeHabitat(heights, waterDepth, trees, stones);
-    if (detailed) patches = populate(scene, n, cell, heights, waterDepth, grid.geometry, site?.field, land.sampleHeight);
+    if (detailed) patches = populate(scene, n, cell, heights, waterDepth, grid.geometry, site, land.sampleHeight);
     stones.push(...patches.filter((b) => b.mesh.castShadow).map((b) => b.mesh));
     site?.contacts();
     const clear = scene.userData.clearSites;
@@ -86,7 +86,7 @@ function populate(
   h: Float32Array,
   depth: Float32Array,
   g: THREE.BufferGeometry,
-  field?: Uint8Array,
+  site?: ReturnType<typeof bakeHabitat>,
   sampleHeight?: (x: number, y: number) => number | undefined,
 ) {
   const compact = mode === "balanced";
@@ -238,8 +238,8 @@ function populate(
         rubble(x, z, scale * 0.72, 8, turn);
       }
       if (grade > 0.89 || y > 25 || y < 2) continue;
-      const canopy = field ? field[4 * i + 2] / 255 : 0,
-        moisture = field ? field[4 * i + 3] / 255 : 0;
+      const canopy = site ? site.field[4 * i + 2] / 255 : 0,
+        moisture = site ? site.moisture[i] / 255 : 0;
       const cover =
         moisture * 0.81 -
         canopy * 2.8 +

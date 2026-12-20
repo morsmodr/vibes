@@ -1,12 +1,15 @@
 import { mode } from "./studyMode.ts";
-import { rockMaps } from "./topsoil.ts";
+import { plantBreeze } from "./wind.ts";
+import { habitat, rockMaps } from "./topsoil.ts";
 import * as THREE from "three/webgpu";
 import {
   attribute,
-  dot,
+  dot, float,
   mix,
   normalize,
   normalWorldGeometry,
+  positionLocal,
+  varying,
   positionWorld,
   texture,
   transformNormalToView,
@@ -14,7 +17,7 @@ import {
   vec3,
 } from "three/tsl";
 import { seededRandom } from "../random.ts";
-import { groundLight, storm } from "./atmosphere.ts";
+import { clock, daylight, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { basin } from "./place.ts";
 import { fractures } from "./stone.ts";
 import { rockSurface } from "./strata.ts";
@@ -139,7 +142,13 @@ export function grassTuft() {
 
 export function grassMaterial() {
   const mat = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide });
-  const tint = attribute("color", "vec3").mul(groundLight).mul(storm.mul(-0.33).add(1));
+  const blade = attribute("color", "vec3");
+  const tip = blade.r.sub(.29).max(0);
+  const exposure = texture(habitat, positionLocal.xz.div(256).add(.5)).level(float(0)).a;
+  const bend = plantBreeze(positionLocal.xz, clock, storm).mul(exposure.mul(.074).add(.018)).mul(tip.mul(tip));
+  mat.positionNode = positionLocal.add(vec3(bend.x, 0, bend.y));
+  const sheen = varying(bend.length()).mul(daylight).mul(sunshine);
+  const tint = blade.mul(groundLight).mul(storm.mul(-0.33).add(1)).mul(sheen.mul(3.6).add(1));
   mat.colorNode = tint;
   mat.emissiveNode = tint.mul(vec3(0.038, 0.044, 0.011));
   return mat;

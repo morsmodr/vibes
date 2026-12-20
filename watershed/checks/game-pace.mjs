@@ -1,4 +1,4 @@
-// node --experimental-strip-types checks/game-pace.mjs http://127.0.0.1:<port>/ [gpu|gl] [seasons] [seed]
+// node --experimental-strip-types checks/game-pace.mjs http://127.0.0.1:<port>/ [gpu|gl] [seasons] [seed|daily]
 import { chromium } from "playwright-core";
 import { CHROME, GPU_ARGS } from "../metrics/chrome.ts";
 import assert from "node:assert/strict";
@@ -9,7 +9,9 @@ const browser = await chromium.launch({
   args: [...GPU_ARGS, "--enable-unsafe-webgpu"],
 });
 try {
-  for (const place of backend === "gl" ? ["alpine", "basin"] : ["basin", "alpine"]) {
+  const daily = seed === "daily";
+  const places = daily ? ["daily"] : backend === "gl" ? ["alpine", "basin"] : ["basin", "alpine"];
+  for (const place of places) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -17,7 +19,8 @@ try {
       if (m.type() === "error") errors.push(m.text());
     });
     const url = new URL(address);
-    url.search = "?integrated&seed=" + seed + "&landscape=" + place + (backend === "gl" ? "&cpu" : "");
+    if (!daily) url.search = "?seed=" + seed + "&landscape=" + place;
+    if (backend === "gl") url.searchParams.set("cpu", "");
     await page.addInitScript(() => {
       const frames = [];
       window.framesLog = frames;
@@ -49,6 +52,11 @@ try {
       { timeout: 60000 },
     );
     const mode = await page.evaluate(() => watershed.renderer);
+    assert.equal(await page.evaluate(() => watershed.integrated), true);
+    assert.equal(await page.evaluate(() => watershed.game.homes.length), 5);
+    const actualSeed = await page.evaluate(() => watershed.seed);
+    const dayKey = "watershed:daily:v1:" + String(actualSeed).replace(/^(....)(..)(..)$/, "$1-$2-$3");
+    if (daily) await page.evaluate(key => localStorage.setItem(key, "legacy"), dayKey);
     assert.equal(mode, backend === "gl" ? "webgl2" : "webgpu");
     async function report(phase) {
       const a = await page.evaluate(() => framesLog.splice(0));
@@ -74,7 +82,7 @@ try {
         JSON.stringify({
           place,
           mode,
-          seed,
+          seed: daily ? actualSeed : seed,
           phase,
           ms: Math.round(ms),
           frames: a.length,
@@ -90,6 +98,8 @@ try {
       );
     }
     await report("arrival");
+    const gauge = page.locator(".earth");
+    assert.equal(await gauge.getAttribute("aria-label"), "Earth left 100%");
     await page.waitForTimeout(600);
     await page.evaluate(() => {
       framesLog.length = 0;
@@ -104,6 +114,7 @@ try {
     await page.waitForTimeout(200);
     await report("brush");
     assert.ok(await page.evaluate(() => watershed.edits > 0));
+    assert.notEqual(await gauge.getAttribute("aria-label"), "Earth left 100%");
     for (let s = 0; s < +seasons; s++) {
       const name = ["spring", "summer", "autumn"][s];
       await page
@@ -116,8 +127,24 @@ try {
       });
       await page.waitForFunction(() => watershed.game.mode !== "playing", null, { timeout: 50000 });
       await report(name);
+      assert.equal(await page.evaluate(() => watershed.record.physics), "weathered-reach-1");
       assert.equal(await page.evaluate(() => watershed.timing.step), (s + 1) * SEASON_STEPS);
       await page.waitForTimeout(600);
+    }
+    if (+seasons === 3) {
+      if (daily) {
+        await page.waitForFunction(() => watershed.result?.leftAlone != null, null, { timeout: 60000 });
+        const saved = await page.evaluate(key => ({
+          old: localStorage.getItem(key),
+          current: JSON.parse(localStorage.getItem(watershed.record.physics + ":" + key)),
+          result: watershed.result,
+        }), dayKey);
+        assert.equal(saved.old, "legacy");
+        assert.deepEqual(saved.current.first, saved.result);
+        assert.deepEqual(saved.current.best, saved.result);
+      } else {
+        assert.equal(await page.evaluate(() => Object.keys(localStorage).some(k => k.includes("watershed:daily:"))), false);
+      }
     }
     assert.deepEqual(errors, []);
     await page.close();

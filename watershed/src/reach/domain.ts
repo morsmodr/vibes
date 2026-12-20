@@ -1,4 +1,4 @@
-// Opt-in receiving valley. Each of the playable grid's four edges is an
+// Receiving valley. Each of the playable grid's four edges is an
 // interior row of faces in the extended solve. The same flux leaves one
 // cell and enters the next, including when a downstream pool backs up.
 import { WaterSim } from "../sim.ts";

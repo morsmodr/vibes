@@ -100,7 +100,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const aim = (x: number, y: number) => scene.userData.frameValley?.((x - half) * cell, (y - half) * cell,
     (wx: number, wz: number) => heights[index(wz) * n + index(wx)]);
   if (initial) aim(initial.x, initial.y);
-  let slopeMesh: { patch(rect: Rect): void } | undefined;
+  let slopeMesh: { patch(rect: Rect, preserve?: boolean): void } | undefined;
   let stones: ReturnType<typeof talus> | undefined;
   let floodplain: ReturnType<typeof nearestWater> | undefined;
   let trees: ReturnType<typeof groves> | undefined;
@@ -155,16 +155,22 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     footprints.update(stand.mesh, stand.brush, debris);
     // Homes and fields enter as groups after the first depth upload.
     // Clear their immediate surroundings once, after placement.
-    let seen = 0;
+    let seen = 0, initialSites = true;
     scene.userData.clearSites = () => {
       if (seen === scene.children.length) return;
       while (seen < scene.children.length) {
         const site = scene.children[seen++];
         if (!(site instanceof THREE.Group)) continue;
-        stand.patch({ x0: index(site.position.x) - 5, y0: index(site.position.z) - 5, w: 10, h: 10 });
+        const rect = { x0: index(site.position.x) - 5, y0: index(site.position.z) - 5, w: 10, h: 10 };
+        stand.patch(rect);
+        // Resolve the same small patches as the brush during initial site
+        // placement. Preserve sub-cell relief and never send a game action.
+        if (survey && initialSites && rect.x0 >= 0 && rect.y0 >= 0 &&
+            rect.x0 + rect.w <= n && rect.y0 + rect.h <= n) refreshPatch(rect, true);
         scene.userData.invalidateShadows?.();
       }
       footprints.update(stand.mesh, stand.brush, debris);
+      initialSites = false;
     };
     const focus = initial ?? surveyed.get(heights) ?? valleyFocus(heights, n);
     const target = riverCell(n, focus.x, waterDepth);
@@ -219,7 +225,6 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const i = y * n + x, h = heights[i];
-        if (waterDepth && waterDepth[i] >= 0.075) soakedVersion = -1;
         // Keep bank details at low elevations. Blend the high ridges
         // toward their broader grade to soften isolated bright facets.
         const { dx, dz, hollow } = grade(heights, n, cell, x, y);
@@ -237,6 +242,27 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       attribute.addUpdateRange(y0 * n * 3, (y1 - y0) * n * 3);
       attribute.needsUpdate = true;
     }
+  }
+  // During planning only the bank line can change. Rebuild its one-cell
+  // halo from all adjacent wet sources, including ones outside the stroke.
+  function bankLine(x0: number, y0: number, x1: number, y1: number) {
+    if (!waterDepth) return;
+    for (let y = y0; y < y1; y++)
+      for (let x = x0; x < x1; x++) {
+        const i = y * n + x;
+        moisture[2 * i + 1] = Math.min(255, waterDepth[i] * 1900);
+      }
+    for (let y = Math.max(1, y0 - 1); y < Math.min(n - 1, y1 + 1); y++)
+      for (let x = Math.max(1, x0 - 1); x < Math.min(n - 1, x1 + 1); x++) {
+        const i = y * n + x;
+        if (waterDepth[i] < 0.075) continue;
+        const top = heights[i] + waterDepth[i] + 0.48;
+        for (const offset of neighbors) {
+          const j = i + offset, index = 2 * j + 1;
+          moisture[index] = Math.max(moisture[index], Math.min(255, (top - heights[j]) * 430));
+        }
+      }
+    wet.needsUpdate = true;
   }
   // sample the same CPU depth as the surface, but interpolate the soil response
   const moisture = new Uint8Array(2 * n * n);
@@ -285,20 +311,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       saturation[i] = Math.max(saturation[i] * retention, target);
       if (saturation[i] - target > 1 / 255) drying = true;
       moisture[2 * i] = saturation[i] * 255;
-      moisture[2 * i + 1] = Math.min(255, waterDepth[i] * 1900);
     }
-    // Spread a narrow sediment line up the gently sloping bank. A cliff
-    // touching the same river stays rock, not an apron of sand.
-    for (let i = n; i < saturation.length - n; i++) {
-      if (waterDepth[i] < 0.075 || i % n === 0 || i % n === n - 1) continue;
-      const top = heights[i] + waterDepth[i] + 0.48;
-      for (const offset of neighbors) {
-        const j = i + offset;
-        const index = 2 * j + 1;
-        moisture[index] = Math.max(moisture[index], Math.min(255, (top - heights[j]) * 430));
-      }
-    }
-    wet.needsUpdate = true;
+    bankLine(0, 0, n, n);
   };
   mesh.receiveShadow = true;
   mesh.castShadow = true;
@@ -306,15 +320,21 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const texture = gridTexture(n, heights); // shares the array, so edits reach the water shader
   scene.add(mesh, ranges.mesh);
 
+  function refreshPatch(rect: Rect, preserve = false) {
+    update(rect);
+    bankLine(Math.max(0, rect.x0 - 1), Math.max(0, rect.y0 - 1),
+      Math.min(n, rect.x0 + rect.w + 1), Math.min(n, rect.y0 + rect.h + 1));
+    refreshLight(rect);
+    slopeMesh?.patch(rect, preserve);
+  }
+
   return {
     prepareGround, refreshGround, sampleHeight,
     /** Ground heights as a texture, for shaders. */
     texture,
     /** Shows the cells of rect after their heights changed. */
     patch(rect: Rect) {
-      update(rect);
-      refreshLight(rect);
-      slopeMesh?.patch(rect);
+      refreshPatch(rect);
       stones?.patch(rect);
       trees?.patch(rect);
       if (trees && stones) footprints.update(trees.mesh, trees.brush, stones.mesh);

@@ -119,6 +119,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .earth { grid-area: earth; display: flex; align-items: center; gap: 9px; min-height: 44px; font-size: 14px; white-space: nowrap; }
 .earth::before { content: ""; height: 23px; border-left: 1px solid #ffffff45; margin-right: 14px; }
 .earth b { font-weight: 600; font-size: 16px; font-variant-numeric: tabular-nums; }
+.earth-value { display: flex; align-items: start; height: 1.5em; line-height: 1.5; overflow: hidden; }
+.earth-value span { width: 1ch; white-space: pre; text-align: center; will-change: transform; }
 .go, .quiet { min-height: 44px; font-size: 16px; font-weight: 600; }
 .go { background: var(--paper); color: var(--peat); padding: 0 19px; border-radius: 10px; box-shadow: 0 3px 14px #0002; }
 .go:hover { background: white; }

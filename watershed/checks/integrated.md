@@ -1,11 +1,16 @@
-# Weathered D in practice games
+# Weathered D and downstream flow
 
-Use `npm run dev -- --host 127.0.0.1` and open
-`/?integrated&landscape=basin&seed=42` or substitute `alpine`. Remove
-`integrated` for the previous practice game. Add `&cpu` to force WebGL2.
-The daily game ignores the experiment. Keep its records and scores separate.
-The practice record carries `physics: "weathered-reach-1"` and needs
-`replayReach`. A generic year replay uses the previous physical boundary.
+The ordinary game URL runs the UTC challenge. Use
+`/?landscape=basin&seed=42` or substitute `alpine` for practice.
+Both use the surveyed terrain and coupled river. Add `&cpu` to force
+WebGL2. Old links containing `integrated` still work. Only the
+`look.html` study keeps separate visual controls.
+
+The record carries `physics: "weathered-reach-1"` and uses `replayReach`.
+Use `replayYear` for legacy records without this tag. New daily results
+prefix the storage key with the physics version so earlier scores stay
+intact and never compete with different boundary conditions. Practice
+still skips the daily store, including practice on a date seed.
 
 ## Shared surface
 
@@ -60,6 +65,7 @@ Use the actual preview URL in another shell. Run one browser test at
 a time with no recording or other benchmarks active.
 
 ```sh
+node --experimental-strip-types checks/game-pace.mjs http://127.0.0.1:4173/ gpu 3 daily
 node --experimental-strip-types checks/game-pace.mjs http://127.0.0.1:4173/ gpu 3
 node --experimental-strip-types checks/game-pace.mjs http://127.0.0.1:4173/ gl 1
 ```
@@ -104,3 +110,34 @@ observations, not controlled estimates of each optimization's effect.
 - First use of the brush was expensive. Compile its degenerate line in
   the initial pass, update the display bed from each stroke, and avoid
   transferring a new full river frame while the solver is paused.
+
+## Default game and first edit
+
+Measure the first press separately from a held brush. The first update
+of the Earth left percentage coincided with a long compositor stall on
+Chrome on the M4. In a seed 42 Alpine trace, applying the first patch
+took about 8 ms, followed by a 123 ms main-frame task. Skipping the
+terrain patch, omitting shadow invalidation or simply fixing the label
+width all left a pause above 100 ms. Holding the percentage constant
+removed that pause. Keep the three digit columns rasterized and position
+them by transform. The button exposes the exact value as its accessible
+name. Check 100%, a two-digit value, <1% and zero.
+
+House placement prepares local interpolation without moving the surveyed
+bed. The brush refreshes the adjacent bank line, intersecting yards and
+the affected sun and wind exposure. River snapshots can be coalesced
+during catch-up. The untouched valley yields briefly to late live steps.
+All season boundaries and runoff samples remain mandatory. Run the daily
+browser check through autumn to verify the versioned first and best
+records, legacy storage isolation and the untouched comparison.
+
+Compare frame intervals with the age of the last received water step.
+Other rendering jobs on a shared machine can push the solver behind
+even when the display averages 60 fps. Keep the trial order, system
+load and actual render widths with the measurements.
+
+Keep adaptive scale fixed from the first valid dig or fill sample until
+300 ms after the last one. Mid-drag resolution changes coincided with
+occasional long stalls even after the counter fix. Check the submitted
+width through a moving stroke and verify that scaling resumes afterward.
+The HUD stays at page resolution throughout.

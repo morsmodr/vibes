@@ -1,7 +1,8 @@
+import { habitat } from "./topsoil.ts";
 import { detailed, mode } from "./studyMode.ts";
 import { woodland, treeLimit } from "./woodland.ts";
 import * as THREE from "three/webgpu";
-import { attribute, positionLocal, texture, vec3 } from "three/tsl";
+import { attribute, positionLocal, texture, varying, vec3, float } from "three/tsl";
 import type { Rect } from "../terrain.ts";
 import { seededRandom } from "../random.ts";
 import { plantBreeze } from "./wind.ts";
@@ -139,7 +140,10 @@ export function groves(n: number, cell: number, heights: Float32Array, depth: Fl
   // Three applies the instance transform before positionNode. Wind is in
   // valley coordinates and stays put when clearing compacts the instances.
   const flex = attribute("flex", "vec2");
-  const bend = plantBreeze(positionLocal.xz, clock, storm, flex.y).mul(flex.x);
+  const exposure = texture(habitat, positionLocal.xz.div(n).add(.5)).level(float(0)).a;
+  const air = plantBreeze(positionLocal.xz, clock, storm, flex.y);
+  const bend = air.mul(flex.x).mul(exposure.mul(2.65).add(.86));
+  const movement = varying(bend.length().mul(5).min(1));
   material.positionNode = positionLocal.add(vec3(bend.x, 0, bend.y));
   const spray = texture(foliage());
   material.opacityNode = spray.a;
@@ -147,7 +151,9 @@ export function groves(n: number, cell: number, heights: Float32Array, depth: Fl
   // Warm light passing through the outer needles, strongest at the tips.
   material.emissiveNode = attribute("color", "vec3").r.pow(2)
     .mul(basin ? vec3(0.055, 0.052, 0.009) : vec3(0.035, 0.051, 0.022))
-    .mul(spray.r).mul(daylight.mul(sunshine).add(0.126));
+    .mul(spray.r).mul(daylight.mul(sunshine).mul(movement.mul(2.7).add(1.6)).add(.24))
+    .add(attribute("color", "vec3").mul(spray.r).mul(vec3(.025, .039, .023))
+      .mul(movement.mul(1.2).add(.48)).mul(storm.mul(-.65).add(1)));
   const mesh = new THREE.InstancedMesh(tree(), material, treeLimit(basin));
   mesh.name = "Standing trees";
   const indices: number[] = [];

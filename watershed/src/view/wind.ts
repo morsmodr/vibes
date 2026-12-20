@@ -46,10 +46,14 @@ export function plantBreeze(point: THREE.Node<"vec2">, time: THREE.Node<"float">
   const velocity = uniform(air).onFrameUpdate(() =>
     still.matches ? air.set(0, 0) : airVelocity(time.value, storm.value, air));
   const along = point.dot(vec2(east, south));
-  const swell = along.mul(.32).sub(time.mul(swellRate));
+  // Broad gusts travel across stands. Bow the front across the slope
+  // and vary the distance between pulses without rotating the valley.
+  const cross = point.y.mul(.105).add(point.x.mul(.042)).sin();
+  const swell = along.mul(.32).add(cross).sub(time.mul(swellRate));
   const ripple = along.mul(.71).add(point.y.mul(.42)).sub(time.mul(flutterRate));
   const flutter = delay ? ripple.add(delay) : ripple;
-  return velocity.mul(swell.sin().mul(swellStrength).add(flutter.sin().mul(flutterStrength)).add(.48));
+  const front = along.mul(.135).sub(time.mul(.93)).add(cross.mul(.72)).sin().mul(.35).add(.78);
+  return velocity.mul(swell.sin().mul(swellStrength).add(flutter.sin().mul(flutterStrength)).add(.49)).mul(front);
 }
 
 // Short crests travel downwind. Keep their bearing fixed as gusts veer

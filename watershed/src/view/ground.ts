@@ -6,7 +6,8 @@ import { rockSurface, debris } from "./strata.ts";
 import { basin, key, integrated } from "./place.ts";
 import * as THREE from "three/webgpu";
 import { attribute, cameraPosition, cross, dFdx, dFdy, dot, float, Fn, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, uv, varying, vec2, vec3 } from "three/tsl";
-import { field, groundLight, storm } from "./atmosphere.ts";
+import { plantBreeze } from "./wind.ts";
+import { clock, daylight, field, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { yardMap } from "./yard.ts";
 import { fractures } from "./stone.ts";
 
@@ -346,6 +347,12 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   if (occlusion && !beyond) {
     const site = texture(habitat,p.xz.div(256).add(.5));
     const cover = site.b.mul(dry).mul(quiet.add(.32).clamp());
+    // Below blade resolution, carry the same gust through open meadows
+    // and the low scrub beside the river. Keep bare rock and water still.
+    const wave = varying(plantBreeze(p.xz, clock, storm).length()).mul(site.a);
+    const foliage = basin ? quiet.mul(contact ?? float(0)).mul(1.65) : meadow.mul(bare.oneMinus());
+    const sheen = wave.mul(foliage).mul(cover.oneMinus()).mul(daylight.mul(sunshine).add(.22));
+    land = land.mul(sheen.mul(vec3(.42,.38,.14)).add(1));
     land = mix(land,vec3(.125,.071,.031).mul(variation),cover.mul(.58));
     const edge = integrated ? smoothstep(0.445, 0.5, border.x.max(border.y)).oneMinus() : float(1);
     land = land.mul(site.g.mul(edge).mul(-.66).add(1)).mul(site.r.mul(edge).mul(-.37).add(1));

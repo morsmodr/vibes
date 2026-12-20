@@ -6,7 +6,6 @@ import { loadKernel } from "./reach/kernel.ts";
 import { couple, type PlayableWater } from "./reach/year.ts";
 import type { Survey } from "./reach/survey.ts";
 import { reachFrame, packReach } from "./reach/frame.ts";
-import { packCurrent, waterFrame } from "./view/current.ts";
 import { recordRunoff, type Traces } from "./hud/runoff.ts";
 import type { Proposal } from "./planting.ts";
 import { RULE_STEPS } from "./tuning.ts";
@@ -17,7 +16,7 @@ import { act, advanceYear, createYear, quote, type YearRecord, type YearRun } fr
 import type { Action, YearState } from "./contract.ts";
 
 export type ToWorker =
-  | { type: "init"; seed: number; integrated?: boolean }
+  | { type: "init"; seed: number }
   | { type: "buffer"; buffer: ArrayBuffer }
   | { type: "quote"; id: number; strokes: Action[] }
   | { type: "action"; action: Action };
@@ -33,7 +32,7 @@ export interface Stats {
 
 export type FromWorker =
   | { type: "ground"; heights: Float32Array }
-  | { type: "terrain"; n: number; terrain: Float32Array; phases: Phase[]; mesh?: Survey; outer?: Float32Array }
+  | { type: "terrain"; n: number; terrain: Float32Array; phases: Phase[]; mesh: Survey; outer: Float32Array }
   | { type: "patch"; rect: Rect; data: Float32Array }
   | { type: "water"; buffer: ArrayBuffer; step: number; target: number; sent: number }
   | { type: "game"; game: YearState; record?: YearRecord }
@@ -48,8 +47,8 @@ const GAME_INTERVAL_MS = 100;
 
 const runoff = recordRunoff();
 let world: YearRun | null = null;
-let spare: ReturnType<typeof waterFrame> | null = null;
-let coupled: PlayableWater | undefined;
+let spare: ReturnType<typeof reachFrame> | null = null;
+let coupled: PlayableWater;
 let stepsDone = 0;
 let startTime = 0;
 let windowSteps = 0;
@@ -72,15 +71,21 @@ function sendPatch(w: YearRun, rect: Rect) {
 }
 
 // A boundary may arrive while the renderer still owns the buffer.
-let dirty = false;
+let dirty = false, lastFrame = 0;
 function flush() {
   if (!dirty || !world || !spare) return;
+  // During catch-up several batches can finish inside one display frame.
+  // Spend that time solving instead of packing superseded river textures.
+  // Always publish a season boundary, even on a late buffer return.
+  const now = performance.now();
+  const deadline = startTime + stepsDone * 1000 / STEPS_PER_SECOND;
+  if (world.game.mode === "playing" && now - deadline > 1000 / 30 && now - lastFrame < 1000 / 60) return;
+  lastFrame = now;
   spare.depth.set(world.sim.depth);
-  if (coupled) packReach(coupled.reach.sim, spare.depth.buffer);
-  else packCurrent(world.sim, spare.current);
+  packReach(coupled.reach.sim, spare.depth.buffer);
   const { buffer } = spare.depth;
   const sent = performance.timeOrigin + performance.now();
-  const target = startTime ? performance.timeOrigin + startTime + stepsDone * 1000 / STEPS_PER_SECOND : sent;
+  const target = startTime ? performance.timeOrigin + deadline : sent;
   post({ type: "water", buffer, step: world.played, target, sent }, [buffer]);
   spare = null;
   dirty = false;
@@ -115,7 +120,7 @@ function tick() {
     const ms = performance.now() - t0;
     const advanced = world.played - before;
     // Carry outstanding work across bounded batches in the coupled game.
-    stepsDone += coupled ? advanced : due;
+    stepsDone += advanced;
     windowSteps += advanced;
     windowMs += ms;
     tickAverages.push(ms / advanced);
@@ -148,7 +153,6 @@ function tick() {
     windowStart = now;
     tickAverages = [];
   }
-  if (!coupled) return void setTimeout(tick, 1000 / 60);
   // Aim for four steps per frame. Subtract the work we just did, and
   // give the event loop a turn between batches so actions stay responsive.
   const next = startTime + (stepsDone + RULE_STEPS) * 1000 / STEPS_PER_SECOND;
@@ -161,25 +165,25 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
   const msg = e.data;
   if (msg.type === "init") {
     const t0 = performance.now();
-    const loading = msg.integrated ? loadKernel() : undefined;
+    const loading = loadKernel();
     world = withTerrainSnapshot(heights => {
       post({ type: "ground", heights }, [heights.buffer]);
     }, () => createYear(msg.seed));
-    const kernel = loading && await loading;
-    const study = msg.integrated ? couple(world, undefined, kernel) : undefined;
+    const kernel = await loading;
+    const { sim, mesh } = couple(world, undefined, kernel);
+    if (!mesh) throw new Error("Missing playable survey");
     accelerated = !!kernel;
-    coupled = study?.sim;
-    const mesh = study?.mesh;
-    const outer = coupled?.reach.sim.terrain.slice();
+    coupled = sim;
+    const outer = coupled.reach.sim.terrain.slice();
     worldMs = performance.now() - t0;
     const { n, terrain } = world.sim;
-    spare = coupled ? reachFrame() : waterFrame(n * n);
-    post({ type: "terrain", n, terrain: terrain.slice(), phases: world.phases, mesh, outer }, mesh ? Object.values(mesh).map(a => a.buffer) : []);
+    spare = reachFrame();
+    post({ type: "terrain", n, terrain: terrain.slice(), phases: world.phases, mesh, outer }, Object.values(mesh).map(a => a.buffer));
     dirty = true;
     flush();
     publish();
   } else if (msg.type === "buffer" && world) {
-    spare = waterFrame(world.sim.depth.length, msg.buffer);
+    spare = reachFrame(msg.buffer);
     flush();
   } else if (msg.type === "quote" && world) {
     const { limit, used } = world.game.earth;

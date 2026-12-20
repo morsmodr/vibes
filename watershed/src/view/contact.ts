@@ -11,8 +11,13 @@ export function contacts(n: number, cell: number) {
   let count = 0;
 
   function stamp(mesh: THREE.InstancedMesh, reach: number, strength: number) {
-    const m = mesh.instanceMatrix.array;
-    for (let i = 0; i < mesh.count * 16; i += 16) {
+    const end = mesh.count * 16;
+    for (let i = 0; i < end; i += 2048)
+      stampRange(mesh.instanceMatrix.array, i, Math.min(i + 2048, end), reach, strength);
+  }
+
+  function stampRange(m: ArrayLike<number>, start: number, end: number, reach: number, strength: number) {
+    for (let i = start; i < end; i += 16) {
       const x = m[i + 12] * scale + (size - 1) * 0.5;
       const y = m[i + 14] * scale + (size - 1) * 0.5;
       const radius = Math.max(1.2, scale * reach * Math.hypot(m[i], m[i + 1], m[i + 2]));

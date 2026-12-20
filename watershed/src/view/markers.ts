@@ -269,7 +269,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     seat();
     group.add(house, sign, reflection, wall);
     scene.add(group);
-    return { group, chimney, sign, highWater, damage, light, lamp, dusk: site.dusk, warn, seat, wall, placed: 0 };
+    return { x: h.x, y: h.y, group, chimney, sign, highWater, damage, light, lamp, dusk: site.dusk, warn, seat, wall, placed: 0 };
   }
 
   // Use the same 3×3 footprint as the rules. The UI contract only
@@ -403,7 +403,13 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
             field.y + reach < rect.y0 || field.y - reach >= rect.y0 + rect.h) continue;
         field.seat();
       }
-      for (const house of homes) house.seat();
+      // Include the approach path, yard props and their interpolation cells.
+      const yard = Math.ceil(7 / cell) + 1;
+      for (const house of homes) {
+        if (house.x + yard < rect.x0 || house.x - yard >= rect.x0 + rect.w ||
+            house.y + yard < rect.y0 || house.y - yard >= rect.y0 + rect.h) continue;
+        house.seat();
+      }
     },
     /** Draws the ring on the ground around a cell, with its radius in cells. Pass null to hide it. */
     ring(at: { x: number; y: number } | null, radius = 0) {

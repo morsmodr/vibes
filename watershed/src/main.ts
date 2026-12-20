@@ -7,6 +7,7 @@ import { STEPS_PER_SECOND } from "./game.ts";
 import { STEPS_PER_RUN_SECOND, type YearRecord } from "./year.ts";
 import * as THREE from "three/webgpu";
 import { ivec2, textureLoad } from "three/tsl";
+import { holdBrushResolution } from "./view/resolution.ts";
 import { simulation } from "./view/startup.ts";
 import type { Stats, ToWorker } from "./sim.worker.ts";
 import type { Comparison, UntouchedLoss } from "./comparison.worker.ts";
@@ -18,8 +19,7 @@ import { MAX_FARMS } from "./farms.ts";
 import { challengeAt, recordResult, type Result } from "./daily.ts";
 import { createStage, SIZE } from "./view/stage.ts";
 import { createLand, floatTexture, type Land } from "./view/studyLand.ts";
-import { waterFrame } from "./view/current.ts";
-import { createWater, currentTexture, type DepthAt } from "./view/water.ts";
+import { createWater, currentTexture } from "./view/water.ts";
 import { createBirds } from "./view/birds.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";
 import { DETAIL_RADIUS, type Ground } from "./hud/earthwork.ts";
@@ -200,27 +200,6 @@ function setTool(t: Tool) {
   guides.choose(t);
 }
 
-// --- Wiring: both paths feed the same views ---
-
-function showWorld(n: number, h: Float32Array, p: Phase[], depthAt: DepthAt, current: THREE.DataTexture) {
-  if (!land || !terrain) {
-    terrain = h;
-    land = createLand(scene, n, CELL, terrain);
-  } else {
-    // Warm-up leaves the ground untouched. Always retain the final worker
-    // values for picking and edits if initialization ever changes them.
-    if (h.some((height, i) => height !== terrain![i])) {
-      terrain.set(h);
-      land.refreshGround();
-    }
-  }
-  groundHistory.push(h.slice());
-  if (!integrated) scene.add(createWater(n, CELL, land.texture, depthAt, current));
-  markers = createMarkers(scene, camera, n, CELL, heightAt, depthAt);
-  phases = p;
-  hud.setYear(p);
-}
-
 // The simulation result belongs to the replay. Only the finished score we
 // display, share and save includes the independently played valley.
 function finish(g: YearState) {
@@ -241,14 +220,22 @@ function finish(g: YearState) {
 }
 
 function saveResult() {
-  if (PRACTICE || !result) return;
+  if (PRACTICE || !result || !record || !("physics" in record)) return;
   // A tied score won't replace the day's first record. Wait for the comparison
   // before writing unless the player leaves or the worker failed.
-  try { recordResult(localStorage, result); } catch { /* session only */ }
+  try {
+    // Keep legacy firsts intact. A changed outlet can change a home's fate,
+    // so bests must compete only within the same physics version.
+    const prefix = record.physics + ":";
+    recordResult({
+      getItem: key => localStorage.getItem(prefix + key),
+      setItem: (key, value) => localStorage.setItem(prefix + key, value),
+    }, result);
+  } catch { /* session only */ }
 }
 
 function compareValley() {
-  if (baseline || comparison || (integrated && !groundHistory[0])) return;
+  if (baseline || comparison || !groundHistory[0]) return;
   try {
     const worker = new Worker(new URL("./comparison.worker.ts", import.meta.url), { type: "module" });
     baseline = worker;
@@ -261,7 +248,7 @@ function compareValley() {
     }
     worker.onmessage = (e: MessageEvent<Comparison>) => done(e.data);
     worker.onerror = () => done();
-    worker.postMessage(integrated ? { seed: SEED, bed: groundHistory[0] } : SEED);
+    worker.postMessage({ seed: SEED, bed: groundHistory[0] });
   } catch {
     baseline?.terminate();
     baseline = undefined;
@@ -269,7 +256,7 @@ function compareValley() {
 }
 
 function showGame(g: YearState) {
-  if (integrated && g.season === 1 && g.mode === "planning") compareValley();
+  if (g.season === 1 && g.mode === "planning") compareValley();
   if (game?.mode !== g.mode) {
     if (g.mode === "playing" && terrain) {
       timing.target = performance.timeOrigin + performance.now();
@@ -304,31 +291,30 @@ function workerSim() {
   const { worker, listen } = simulation();
   const send = (msg: ToWorker, transfer: Transferable[] = []) => worker.postMessage(msg, transfer);
   let original: Float32Array | undefined;
-  const current = currentTexture(integrated ? width : N);
-  const river = integrated ? reachFrame() : undefined;
+  let lastYield = 0;
+  const current = currentTexture(width);
+  const river = reachFrame();
   function grid(source: Float32Array) {
     return new THREE.DataTexture(source, width, width, THREE.RedFormat, THREE.FloatType);
   }
-  const depth = river && grid(river.river), bed = river && grid(river.bed);
+  const depth = grid(river.river), bed = grid(river.bed);
   let depthTex: THREE.DataTexture | null = null;
   listen(msg => {
     if (msg.type === "ground") {
-      if (integrated) { original = msg.heights; return; }
-      terrain = msg.heights;
-      land = createLand(scene, N, CELL, terrain);
-      land.prepareGround();
+      original = msg.heights;
     } else if (msg.type === "terrain") {
-      depthData = new Float32Array(msg.n * msg.n);
-      depthTex = floatTexture(msg.n, depthData);
-      if (river && depth && bed && msg.mesh) {
-        terrain = msg.terrain;
-        land = createLand(scene, N, CELL, terrain, msg.mesh, msg.outer, original);
-        original = undefined;
-        land.prepareGround();
-        scene.add(createWater(width, CELL, bed, (x, y) => textureLoad(depth, ivec2(x, y)).r, current.map, 0));
-      }
-      const tex = depthTex;
-      showWorld(msg.n, msg.terrain, msg.phases, (x, y) => textureLoad(tex, ivec2(x, y)).r, current.map);
+      const { n, mesh, outer } = msg;
+      depthData = new Float32Array(n * n);
+      const tex = depthTex = floatTexture(n, depthData);
+      terrain = msg.terrain;
+      groundHistory.push(terrain.slice());
+      land = createLand(scene, n, CELL, terrain, mesh, outer, original);
+      original = undefined;
+      land.prepareGround();
+      scene.add(createWater(width, CELL, bed, (x, y) => textureLoad(depth, ivec2(x, y)).r, current.map, 0));
+      markers = createMarkers(scene, camera, n, CELL, heightAt, (x, y) => textureLoad(tex, ivec2(x, y)).r);
+      phases = msg.phases;
+      hud.setYear(phases);
     } else if (msg.type === "patch") {
       const { rect, data } = msg;
       // A planning stroke changes ground, never depth or velocity.
@@ -336,15 +322,13 @@ function workerSim() {
       for (let r = 0; r < rect.h; r++) {
         const start = (rect.y0 + r) * N + rect.x0;
         const row = data.subarray(r * rect.w, (r + 1) * rect.w);
-        if (river) {
-          const target = at(rect.x0, rect.y0 + r);
-          for (let x = 0; x < rect.w; x++) {
-            river.bed[target + x] = row[x] + (depthData![start + x] - river.river[target + x]);
-          }
+        const target = at(rect.x0, rect.y0 + r);
+        for (let x = 0; x < rect.w; x++) {
+          river.bed[target + x] = row[x] + (depthData![start + x] - river.river[target + x]);
         }
         terrain!.set(row, start);
       }
-      if (bed) bed.needsUpdate = true;
+      bed.needsUpdate = true;
       applyPatch(rect);
     } else if (msg.type === "water") {
       if (depthData && depthTex) {
@@ -354,13 +338,14 @@ function workerSim() {
         timing.samples++;
         timing.computeLag = msg.sent - msg.target;
         timing.lagMs = now - msg.target;
-        const full = integrated ? reachFrame(msg.buffer) : undefined;
-        const frame = full ?? waterFrame(depthData.length, msg.buffer);
-        if (river && depth && bed && full) {
-          river.river.set(full.river);
-          river.bed.set(full.bed);
-          depth.needsUpdate = bed.needsUpdate = true;
+        if (baseline && timing.computeLag > 1000 / 30 && now - lastYield > 80) {
+          baseline.postMessage("yield");
+          lastYield = now;
         }
+        const frame = reachFrame(msg.buffer);
+        river.river.set(frame.river);
+        river.bed.set(frame.bed);
+        depth.needsUpdate = bed.needsUpdate = true;
         depthData.set(frame.depth);
         current.data.set(frame.current);
         current.map.needsUpdate = true;
@@ -466,7 +451,6 @@ const send = workerSim();
 const price = createPrice(send);
 const planting = createPlanting(root, camera, half, heightAt, send, canEdit, field => markers?.prepareField(field));
 const act = (action: Action) => send({ type: "action", action });
-compareValley();
 window.addEventListener("pagehide", e => {
   if (!baseline) return;
   baseline.terminate();
@@ -513,10 +497,11 @@ renderer.setAnimationLoop(() => {
   const hit = editing && !overRoof && (brush !== "plant" || (game?.farms.length ?? 0) < MAX_FARMS) ? pick() : null;
   // Include the real brush material in the initial scene compile.
   // The zero-radius line is degenerate and never covers a pixel.
-  if (integrated && !interactive) markers?.ring({ x: half, y: half }, 0);
+  if (!interactive) markers?.ring({ x: half, y: half }, 0);
   else markers?.ring(brush === "plant" ? null : hit, radius / CELL);
   const delay = pointer.dragged ? TOUCH_DRAG_MS : TOUCH_HOLD_MS;
   if (pointer.down && hit && brush !== "plant" && (!pointer.touch || t0 - pointer.since > delay)) {
+    holdBrushResolution(t0);
     act({ type: brush, ...hit, radius, amount: BRUSH_RATE * dt });
   }
 

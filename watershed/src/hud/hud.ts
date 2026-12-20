@@ -49,7 +49,9 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
         <div class="tools" role="group" aria-label="Tools">
           ${TOOLS.map(([tool, label], k) => `<button class="tool" data-tool="${tool}" aria-pressed="false" aria-label="${label}" aria-keyshortcuts="${k + 1}" data-tip="${label} · ${hints[tool]}">${icon(tool)}</button>`).join("")}
         </div>
-        <button class="earth" data-tip="Digging, filling and levelling fields use earth. This supply lasts all year.">Earth left <b id="left"></b></button>
+        <button class="earth" data-tip="Digging, filling and levelling fields use earth. This supply lasts all year.">Earth left
+          <b class="earth-value" aria-hidden="true"><span></span><span></span><span></span>%</b>
+        </button>
       </div>
       <div class="notice" id="notice" role="status"></div>
       <details id="losses" hidden><summary></summary><ol></ol></details>
@@ -96,6 +98,23 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
     if (shown.get(el) === text) return;
     shown.set(el, text);
     el.textContent = text;
+  }
+
+  // Keep all glyphs rasterized. The first edit changes 100% to 99%
+  // while the same frame also refreshes the terrain and its shadows.
+  const earth = root.querySelector<HTMLButtonElement>(".earth")!;
+  const digits = [...earth.querySelectorAll<HTMLElement>(".earth-value span")];
+  const glyphs = "0123456789< ";
+  for (const digit of digits) digit.textContent = [...glyphs].join("\n");
+  let previousAmount = "";
+  function showEarth(fraction: number) {
+    const amount = fraction > 0 && fraction < .01 ? "<1" : String(Math.floor(fraction * 100));
+    if (amount === previousAmount) return;
+    previousAmount = amount;
+    earth.setAttribute("aria-label", "Earth left " + amount + "%");
+    const text = amount.padStart(3);
+    for (let i = 0; i < digits.length; i++)
+      digits[i].style.transform = "translateY(-" + glyphs.indexOf(text[i]) * 1.5 + "em)";
   }
 
   let yearWidth = 0;
@@ -285,8 +304,7 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
           write(bags, `${game.sandbags} ${game.sandbags === 1 ? "sandbag" : "sandbags"}`);
           if (previous && game.sandbags < previous.sandbags) notice.classList.remove("show");
         }
-        const fraction = 1 - game.earth.used / game.earth.limit;
-        write($("left"), fraction > 0 && fraction < .01 ? "<1%" : Math.floor(fraction * 100) + "%");
+        showEarth(1 - game.earth.used / game.earth.limit);
         $("yield").hidden = game.harvest < 1;
         const left = MAX_FARMS - game.farms.length;
         const plant = toolButtons[2];

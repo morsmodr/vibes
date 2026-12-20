@@ -28,12 +28,17 @@ export function surveyedLand(source: THREE.BufferGeometry, mesh: Survey, n: numb
   const heights = grid.position.array,
     colors = grid.color.array,
     light = grid.penumbra.array;
-  function refresh(rect?: Rect) {
+  // Initialise through the same interpolation path as a stroke. Keep
+  // displacement updates separate from the wider downstream shadow.
+  function refresh(rect?: Rect, preserve = false) {
     const ranges = (grid.penumbra as THREE.BufferAttribute).updateRanges;
     const first = rect ? Math.max(0, rect.y0 - 4) : 0;
     const last = rect ? Math.min(n, rect.y0 + rect.h + 4) : n;
     const shadowEnd = Math.min(n, Math.max(last, ...ranges.map((r) => (r.start + r.count) / (4 * n) + 1)));
     const { rows } = mesh;
+    const left = rect ? rect.x0 - 4 : 0, right = rect ? rect.x0 + rect.w + 4 : n;
+    // ridgeLight propagates by at most one column per downstream row.
+    const spread = shadowEnd - first;
     for (const [lo, hi, lit] of [
       [first * n, last * n, shadowEnd * n],
       [rows[first], rows[last], rows[shadowEnd]],
@@ -41,6 +46,7 @@ export function surveyedLand(source: THREE.BufferGeometry, mesh: Survey, n: numb
       for (let k = lo; k < lit; k++) {
         const z = position[3 * k + 2] + (n - 1) / 2;
         const x = position[3 * k] + (n - 1) / 2;
+        if (x < left - spread || x > right + spread) continue;
         const u = Math.min(n - 2, Math.floor(x)),
           v = Math.min(n - 2, Math.floor(z));
         const a = x - u,
@@ -55,13 +61,13 @@ export function surveyedLand(source: THREE.BufferGeometry, mesh: Survey, n: numb
           penumbra[k * 4 + c] = Math.round(
             w * light[4 * j + c] + r * light[4 * (i + 1) + c] + t * light[4 * (i + n) + c],
           );
-        if (z >= last) continue;
+        if (z >= last || x < left || x > right) continue;
 
         for (let c = 0; c < 3; c++)
           color[k * 3 + c] =
             w * colors[3 * j + c] + r * colors[3 * (i + 1) + c] + t * colors[3 * (i + n) + c];
         const bed = w * heights[3 * j + 1] + r * heights[3 * (i + 1) + 1] + t * heights[3 * (i + n) + 1];
-        if (!rect) {
+        if (!rect || preserve) {
           relief[k] = position[k * 3 + 1] - bed;
           continue;
         }

@@ -11,14 +11,22 @@ export interface Comparison extends ReturnType<typeof leftAlone> {
   losses: UntouchedLoss[];
 }
 
-self.onmessage = async ({ data }: MessageEvent<number | {seed: number; bed: Float32Array}>) => {
-  const seed = typeof data === "number" ? data : data.seed;
+// Keep the optional result comparison from competing with a late live
+// river. Hints expire even if a tab is hidden or a season has finished.
+let yieldUntil = 0;
+self.onmessage = async ({ data }: MessageEvent<{ seed: number; bed: Float32Array } | "yield">) => {
+  if (data === "yield") {
+    yieldUntil = performance.now() + 120;
+    return;
+  }
+  const { seed, bed } = data;
   // Play leftAlone's three starts once, sampling at rule ticks while the
   // incoming pipes are still available. The final depths can't tell us this.
   const year = createYear(seed);
-  if (typeof data !== "number") couple(year, data.bed, await loadKernel());
+  couple(year, bed, await loadKernel());
   const { game } = year;
   const runoff = recordRunoff();
+  let nextYield = performance.now() + 40;
   while (game.mode !== "over") {
     if (game.mode === "planning") {
       act(year, { type: "start" });
@@ -26,6 +34,14 @@ self.onmessage = async ({ data }: MessageEvent<number | {seed: number; bed: Floa
     }
     advanceYear(year, RULE_STEPS);
     runoff.sample(year);
+    if (performance.now() >= nextYield) {
+      // Give queued pressure hints a chance to arrive. Only wall time
+      // changes here. Rules and traces still sample every rule tick.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      while (performance.now() < yieldUntil)
+        await new Promise(resolve => setTimeout(resolve, yieldUntil - performance.now()));
+      nextYield = performance.now() + 40;
+    }
   }
   const traces = runoff.traces();
   const losses = game.losses.filter(l => l.kind === "home").map(loss => {
