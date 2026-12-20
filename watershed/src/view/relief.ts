@@ -3,12 +3,104 @@ import { basin, key } from "./place.ts";
 import { subdivide } from "./subdivide.ts";
 import type { Rect } from "../terrain.ts";
 
+// Route a thin sheet of historical runoff over the original hillsides.
+// Share flow between downhill neighbours, so a shallow grade does not
+// force a single diagonal path. Only the dry rock material uses this.
+function* weathering(position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, n: number) {
+  const runoff = new Float32Array(n * n).fill(1);
+  const next = new Int32Array(n * n);
+  // Bucket the 0–58 unit landscape into eighths. Ignore smaller
+  // drops so all contributing cells are processed before their outlet.
+  const step = 0.125;
+  const bands = new Int32Array(64 / step).fill(-1);
+  for (let z = 1; z < n - 1; z++) {
+    for (let i = z * n + 1; i < (z + 1) * n - 1; i++) {
+      const band = Math.min(bands.length - 1, Math.max(0, Math.floor(position.getY(i) / step)));
+      next[i] = bands[band];
+      bands[band] = i;
+    }
+  }
+  const offsets = [-n, n, -1, 1, -n - 1, -n + 1, n - 1, n + 1];
+  const weights = new Float32Array(8);
+  for (let band = bands.length - 1; band >= 0; band--) {
+    if (band % 64 === 0) yield;
+    for (let i = bands[band]; i >= 0; i = next[i]) {
+      const height = position.getY(i);
+      let sum = 0;
+      for (let k = 0; k < 8; k++) {
+        const drop = Math.max(0, height - position.getY(i + offsets[k]) - step);
+        weights[k] = drop * drop * (k < 4 ? 1 : 0.5);
+        sum += weights[k];
+      }
+      if (!sum) continue;
+      const water = runoff[i] * 0.93 / sum;
+      for (let k = 0; k < 8; k++) runoff[i + offsets[k]] += weights[k] * water;
+    }
+  }
+  return runoff;
+}
+
+// Compare a local bench with the surrounding hillside. A summed area
+// table keeps both window sizes constant cost. This broad underlying
+// structure survives a brush stroke. Local runoff marks do not.
+function* shoulders(position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, n: number) {
+  const stride = n + 1;
+  const sum = new Float64Array(stride * stride);
+  for (let z = 0; z < n; z++) {
+    let row = 0;
+    for (let x = 0; x < n; x++) {
+      row += position.getY(z * n + x);
+      const i = (z + 1) * stride + x + 1;
+      sum[i] = sum[i - stride] + row;
+    }
+  }
+  function mean(x: number, z: number, r: number) {
+    const left = Math.max(0, x - r), right = Math.min(n, x + r + 1);
+    const top = Math.max(0, z - r), bottom = Math.min(n, z + r + 1);
+    const a = top * stride, b = bottom * stride;
+    return (sum[b + right] - sum[b + left] - sum[a + right] + sum[a + left]) / ((right - left) * (bottom - top));
+  }
+  yield;
+  const profile = new Float32Array(n * n);
+  for (let z = 0; z < n; z++) {
+    for (let x = 0; x < n; x++) {
+      const rise = mean(x, z, 3) - mean(x, z, 16);
+      profile[z * n + x] = rise / (Math.abs(rise) + (basin ? 2.8 : 1.9));
+    }
+  }
+  return new THREE.BufferAttribute(profile, 1);
+}
+
 // Only split the exposed slopes. The reservoir, riverbed and editable
 // flats keep the exact simulation triangles, as does the shared perimeter.
 export function* relief(source: THREE.BufferGeometry, n: number, depth: Float32Array, cell: number) {
   const base = source.getIndex()!.array;
   const position = source.getAttribute("position"), normal = source.getAttribute("normal");
   const count = n * n;
+  // A ridge sheds debris and a hollow collects it. Compare the surface
+  // with the grade on either side, leaving the shared border neutral.
+  const runoff = yield* weathering(position, n);
+  const exposure = new THREE.BufferAttribute(new Float32Array(count), 1);
+  source.setAttribute("exposure", exposure);
+  function updateExposure(x0: number, z0: number, x1: number, z1: number) {
+    const y0 = Math.max(3, z0 - 3), y1 = Math.min(n - 3, z1 + 3);
+    if (y0 >= y1) return;
+    for (let z = y0; z < y1; z++) {
+      for (let x = Math.max(3, x0 - 3); x < Math.min(n - 3, x1 + 3); x++) {
+        const i = z * n + x;
+        const near = position.getY(i - 1) + position.getY(i + 1)
+          + position.getY(i - n) + position.getY(i + n);
+        const far = position.getY(i - 3) + position.getY(i + 3)
+          + position.getY(i - n * 3) + position.getY(i + n * 3);
+        const rise = 4 * position.getY(i) - (near + far) * 0.5;
+        const wear = THREE.MathUtils.smoothstep(runoff[i], 3, 26);
+        exposure.setX(i, THREE.MathUtils.clamp(rise * normal.getY(i) * 0.34 - 0.59 * wear, -1, 1));
+      }
+    }
+    exposure.addUpdateRange(y0 * n, (y1 - y0) * n);
+  }
+  updateExposure(0, 0, n, n);
+  source.setAttribute("shoulder", yield* shoulders(position, n));
   const mask = new Float32Array(count);
   const { smoothstep } = THREE.MathUtils;
   for (let z = 2; z < n - 2; z++) {
@@ -116,9 +208,12 @@ export function* relief(source: THREE.BufferGeometry, n: number, depth: Float32A
   return {
     geometry,
     patch(rect: Rect) {
+      // Fresh earth has no old gullies. Only refresh the local grade.
       for (let y = rect.y0; y < rect.y0 + rect.h; y++) {
+        runoff.fill(0, y * n + rect.x0, y * n + rect.x0 + rect.w);
         mask.fill(0, y * n + rect.x0, y * n + rect.x0 + rect.w);
       }
+      updateExposure(rect.x0, rect.y0, rect.x0 + rect.w, rect.y0 + rect.h);
       sync(false);
     },
   };
