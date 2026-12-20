@@ -5,11 +5,12 @@ import { STEPS_PER_RUN_SECOND, type YearRecord } from "./year.ts";
 import * as THREE from "three/webgpu";
 import { ivec2, textureLoad } from "three/tsl";
 import type { FromWorker, Stats, ToWorker } from "./sim.worker.ts";
+import type { Comparison } from "./comparison.worker.ts";
 import { MAX_HEIGHT, type Rect } from "./terrain.ts";
 import { rainAt, SEASON_SECONDS, type Phase } from "./weather.ts";
 import { MAX_RAIN } from "./hud/year.ts";
 import { FARM_RADIUS, MAX_FARMS } from "./farms.ts";
-import { challengeAt, recordResult } from "./daily.ts";
+import { challengeAt, recordResult, type Result } from "./daily.ts";
 import { createStage, SIZE } from "./view/stage.ts";
 import { createLand, floatTexture, type Land } from "./view/land.ts";
 import { createWater, type DepthAt } from "./view/water.ts";
@@ -49,6 +50,9 @@ let markers: Markers | null = null;
 let phases: Phase[] = [];
 let stats: Stats | null = null;
 let game: YearState | null = null;
+let result: Result | undefined;
+let comparison: Comparison | undefined;
+let baseline: Worker | undefined;
 let record: YearRecord | undefined;
 let gameReceived = 0;
 let edits = 0; // terrain patches shown, for headless checks
@@ -190,6 +194,44 @@ function showWorld(n: number, h: Float32Array, p: Phase[], depthAt: DepthAt) {
   hud.setYear(p);
 }
 
+// The simulation result belongs to the replay. Only the finished score we
+// display, share and save includes the independently played valley.
+function finish(g: YearState) {
+  if (!g.result) return;
+  result = { ...g.result };
+  if (comparison) result.leftAlone = comparison.homesSaved;
+  if (!baseline) saveResult();
+  hud.finish(g, result, comparison?.losses ?? []);
+}
+
+function saveResult() {
+  if (PRACTICE || !result) return;
+  // A tied score won't replace the day's first record. Wait for the comparison
+  // before writing unless the player leaves or the worker failed.
+  try { recordResult(localStorage, result); } catch { /* session only */ }
+}
+
+function compareValley() {
+  if (baseline || comparison) return;
+  try {
+    const worker = new Worker(new URL("./comparison.worker.ts", import.meta.url), { type: "module" });
+    baseline = worker;
+    function done(answer?: Comparison) {
+      if (worker !== baseline) return;
+      worker.terminate();
+      baseline = undefined;
+      comparison = answer;
+      if (game?.result) finish(game);
+    }
+    worker.onmessage = (e: MessageEvent<Comparison>) => done(e.data);
+    worker.onerror = () => done();
+    worker.postMessage(SEED);
+  } catch {
+    baseline?.terminate();
+    baseline = undefined;
+  }
+}
+
 function showGame(g: YearState) {
   if (game?.mode !== g.mode) {
     cancelTool();
@@ -197,10 +239,7 @@ function showGame(g: YearState) {
     pressed.clear();
     starting = false;
   }
-  if (!PRACTICE && g.result && !game?.result) {
-    // Browsers may deny even the localStorage getter. Sharing must still work.
-    try { recordResult(localStorage, g.result); } catch { /* session only */ }
-  }
+  if (g.result && !game?.result) finish(g);
   if (!game && markers) {
     const sites = markers;
     sites.update(g, 0);
@@ -314,6 +353,14 @@ new ResizeObserver(frameView).observe(document.getElementById("bank")!);
 const send = workerSim();
 const price = createPrice(send);
 const act = (action: Action) => send({ type: "action", action });
+compareValley();
+window.addEventListener("pagehide", e => {
+  if (!baseline) return;
+  baseline.terminate();
+  baseline = undefined;
+  if (!e.persisted) saveResult();
+});
+window.addEventListener("pageshow", e => { if (e.persisted) compareValley(); });
 
 let frames = 0, fps = 0, fpsStart = performance.now(), last = performance.now();
 const timing = { frameMs: 0 }; // exposed for headless measurement
@@ -322,6 +369,7 @@ const timing = { frameMs: 0 }; // exposed for headless measurement
   get stats() { return stats; },
   get fps() { return fps; },
   get game() { return landed ? game : null; },
+  get result() { return result; },
   get record() { return record; },
   get phases() { return phases; },
   backend: "cpu", // where the water runs

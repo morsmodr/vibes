@@ -150,13 +150,16 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 }
 #result-title { font-size: 15px; }
 #result-line svg { vertical-align: middle; margin-left: 10px; }
-#result-line { display: block; text-align: left; min-height: 44px; font: italic clamp(32px,4vw,54px)/1.2 var(--water); margin: 8px 0; }
-#history { list-style: none; margin: 0; padding: 0; line-height: 1.4; }
+#result-line { display: block; text-align: left; min-height: 44px; font: italic clamp(32px,4vw,54px)/1.2 var(--water); margin: 8px 0 2px; }
+#comparison { font-weight: 600; color: #a8eddf; margin-bottom: 12px; }
+#history, #saved-homes { list-style: none; margin: 0; padding: 0; line-height: 1.4; }
+#saved-homes li { margin: 8px 0; padding-left: 13px; border-left: 2px solid #a8eddf; }
+#year-losses summary { cursor: pointer; line-height: 44px; font-weight: 600; }
 #history li { border-bottom: 1px solid #ffffff33; padding: 10px 0; }
 #share { margin-top: 8px; width: 100%; min-height: 80px; font: 14px var(--sign); }
 .acts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; margin-top: 14px; }
 @media (max-width: 760px) {
-  [data-screen="result"] { --bank: min(430px, 65vh); }
+  [data-screen="result"] { --bank: min(calc(360px + 70px * var(--saved-count, 0)), 86vh); }
   [data-screen="result"] .result { grid-template-columns: 1fr; align-content: start; gap: 8px; }
   .acts button { font-size: 14px; }
   #copy { padding-inline: 12px; }

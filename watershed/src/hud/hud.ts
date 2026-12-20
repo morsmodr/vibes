@@ -1,8 +1,8 @@
 import { createValleyPicker, valleyName } from "./valley.ts";
-import { formatResult, type Result } from "../daily.ts";
+import { formatResult, homesVsLeftAlone, type Result } from "../daily.ts";
 import { icon } from "./icons.ts";
 import { MAX_FARMS } from "../farms.ts";
-import type { YearState } from "../contract.ts";
+import type { Loss, YearState } from "../contract.ts";
 import { phaseAt, RUN_SECONDS, SEASON_SECONDS, SEASONS, WEATHER, type Phase } from "../weather.ts";
 import { YEAR_BASE, YEAR_HEIGHT, YEAR_WIDTH, yearPaths } from "./year.ts";
 
@@ -56,6 +56,7 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
         <div class="sum">
           <div id="result-title"></div>
           <button id="result-line" aria-haspopup="dialog" aria-controls="home-map" title="Show water paths"><span></span>${icon("arrow")}</button>
+          <div id="comparison" aria-live="polite" hidden></div>
           <div id="result-score"></div>
           <div class="acts">
             <button class="go" id="copy">Copy result</button>
@@ -64,7 +65,13 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
           </div>
           <textarea id="share" hidden readonly aria-label="Select and copy your result"></textarea>
         </div>
-        <ol id="history"></ol>
+        <div class="recap">
+          <ul id="saved-homes"></ul>
+          <details id="year-losses">
+            <summary></summary>
+            <ol id="history"></ol>
+          </details>
+        </div>
       </div>
       <div class="year" id="year" role="button" tabindex="0" data-tip="Blue shows rain. Gold shows drying. Pink marks your place in the year." aria-label="The year's weather: rain above the line, drying below it">
         <div class="names" aria-hidden="true">${SEASONS.map(s => `<span>${s}</span>`).join("")}</div>
@@ -153,28 +160,46 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
 
   $("result-line").onclick = onHomes;
   $("again").onclick = () => location.reload();
-  function finish(game: YearState, result: Result) {
+  function finish(game: YearState, result: Result, untouched: Loss[]) {
     // A practice seed can also be a valid calendar date.
     const score = practice ? { ...result, day: "practice", year: 0 } : result;
     const text = formatResult(score);
     write($("result-title"), practice ? "Practice year" : `Watershed, Year ${score.year}`);
     write($("result-line").querySelector("span")!, `${score.homesSaved} of 5 homes safe`);
+    const comparison = $("comparison");
+    comparison.hidden = score.leftAlone === undefined;
+    if (score.leftAlone !== undefined) write(comparison, homesVsLeftAlone(score.homesSaved, score.leftAlone));
     write($("result-score"), `${Number(score.harvest.toFixed(2))} harvest · ${Number(score.earthUsed.toFixed(2))} earth moved`);
+    const saved = untouched.filter(loss => game.homes.some(h => !h.loss && h.x === loss.x && h.y === loss.y));
+    root.style.setProperty("--saved-count", String(saved.length));
+    $("saved-homes").replaceChildren(...saved.map(loss => {
+      const item = document.createElement("li");
+      const match = /^The (.+ home) flooded(.*)$/.exec(loss.reason);
+      item.textContent = match ? `You saved the ${match[1]}. Left alone, it flooded${match[2]}`
+        : `You saved a home. Left alone, ${loss.reason.replace(/^The /, "the ")}`;
+      return item;
+    }));
+    const yearLosses = $("year-losses") as HTMLDetailsElement;
+    if (!yearLosses.querySelector("summary")!.textContent) yearLosses.open = innerWidth > 760;
+    yearLosses.hidden = !game.losses.length;
+    write(yearLosses.querySelector("summary")!, game.losses.length === 1 ? "1 loss this year" : `${game.losses.length} losses this year`);
     $("history").replaceChildren(...game.losses.map(loss => {
       const item = document.createElement("li");
       item.textContent = loss.reason;
       return item;
     }));
     const copy = $("copy");
+    const field = root.querySelector<HTMLTextAreaElement>("#share")!;
+    field.value = text;
+    if (!field.hidden) field.select();
+    write(copy, "Copy result");
     copy.onclick = async () => {
       try {
         await navigator.clipboard.writeText(text);
         write(copy, "Copied");
         window.setTimeout(() => write(copy, "Copy result"), 2000);
       } catch {
-        const field = root.querySelector<HTMLTextAreaElement>("#share")!;
         field.hidden = false;
-        field.value = text;
         field.focus();
         field.select();
       }
@@ -185,6 +210,7 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
   let previous: YearState | undefined;
   let phases: Phase[] = [];
   return {
+    finish,
     /** Visible height of the lower controls. */
     bankHeight: () => $("bank").offsetHeight,
     setTool(tool: Tool) {
@@ -240,7 +266,6 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
           $("floods").hidden = !floods;
           if (floods) write($("floods"), `${floods} flooded in ${SEASONS[game.season - 1].toLowerCase()}`);
           losses.hidden = !fields.length;
-          if (game.result) finish(game, game.result);
           if (!losses.hidden) {
             const count = fields.length;
             losses.querySelector("summary")!.textContent = count === 1 ? "1 field lost" : `${count} fields lost`;
