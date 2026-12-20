@@ -40,6 +40,37 @@ function* weathering(position: THREE.BufferAttribute | THREE.InterleavedBufferAt
   return runoff;
 }
 
+// Compare a local bench with the surrounding hillside. A summed area
+// table keeps both window sizes constant cost. This broad underlying
+// structure survives a brush stroke. Local runoff marks do not.
+function* shoulders(position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, n: number) {
+  const stride = n + 1;
+  const sum = new Float64Array(stride * stride);
+  for (let z = 0; z < n; z++) {
+    let row = 0;
+    for (let x = 0; x < n; x++) {
+      row += position.getY(z * n + x);
+      const i = (z + 1) * stride + x + 1;
+      sum[i] = sum[i - stride] + row;
+    }
+  }
+  function mean(x: number, z: number, r: number) {
+    const left = Math.max(0, x - r), right = Math.min(n, x + r + 1);
+    const top = Math.max(0, z - r), bottom = Math.min(n, z + r + 1);
+    const a = top * stride, b = bottom * stride;
+    return (sum[b + right] - sum[b + left] - sum[a + right] + sum[a + left]) / ((right - left) * (bottom - top));
+  }
+  yield;
+  const profile = new Float32Array(n * n);
+  for (let z = 0; z < n; z++) {
+    for (let x = 0; x < n; x++) {
+      const rise = mean(x, z, 3) - mean(x, z, 16);
+      profile[z * n + x] = rise / (Math.abs(rise) + (basin ? 2.8 : 1.9));
+    }
+  }
+  return new THREE.BufferAttribute(profile, 1);
+}
+
 // Only split the exposed slopes. The reservoir, riverbed and editable
 // flats keep the exact simulation triangles, as does the shared perimeter.
 export function* relief(source: THREE.BufferGeometry, n: number, depth: Float32Array, cell: number) {
@@ -69,6 +100,7 @@ export function* relief(source: THREE.BufferGeometry, n: number, depth: Float32A
     exposure.addUpdateRange(y0 * n, (y1 - y0) * n);
   }
   updateExposure(0, 0, n, n);
+  source.setAttribute("shoulder", yield* shoulders(position, n));
   const mask = new Float32Array(count);
   const { smoothstep } = THREE.MathUtils;
   for (let z = 2; z < n - 2; z++) {

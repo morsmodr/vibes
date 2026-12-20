@@ -1,7 +1,7 @@
 import { rockSurface, debris } from "./strata.ts";
 import { basin, key } from "./place.ts";
 import * as THREE from "three/webgpu";
-import { attribute, cameraPosition, cross, dFdx, dFdy, dot, float, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, varying, vec2, vec3 } from "three/tsl";
+import { attribute, cameraPosition, cross, dFdx, dFdy, dot, float, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, uv, varying, vec2, vec3 } from "three/tsl";
 import { field, groundLight, storm } from "./atmosphere.ts";
 import { fractures } from "./stone.ts";
 
@@ -41,9 +41,19 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   // One filtered sample supplies both grit on rock and loose river shingle.
   const chip = texture(fractures, axis.add(valley.mul(16)).mul(0.163).add(vec2(noise, grain).mul(0.36)));
   const patch = noise.mul(0.44).add(grain.mul(0.26)).add(slab.a.sub(0.5).mul(0.09));
+  // Keep the outer rock and the edge shared with the range untouched.
+  const border = uv().sub(0.5).abs();
+  const dry = beyond ? float(0) : varying(smoothstep(0.433, 0.5, border.x.max(border.y)).oneMinus())
+    .mul(wet.max(shore).oneMinus()).mul(smoothstep(1.8, 4, p.y));
+  const profile = beyond ? float(0) : attribute("shoulder", "float");
+  // Dry shoulders shed soil. Sheltered hollows carry meadow farther
+  // up the same grade, so neighbouring slopes need not all end in rock.
+  const hills = dry.mul(smoothstep(12, 28, p.y.add(profile.mul(5))).oneMinus());
+  const shelter = exposure.mul(-0.36).sub(profile.mul(0.88)).add(wash.mul(1.13)).add(spur.mul(0.8));
+  const meadow = basin ? float(0) : hills.mul(smoothstep(0.63, 0.98, n.y.add(shelter.mul(0.27))));
   const rock = smoothstep(0.048, 0.145, n.y.oneMinus()
     .add(patch.mul(smoothstep(0.005, 0.086, n.y.oneMinus()).mul(0.81).add(0.19))))
-    .mul(smoothstep(31, 46, p.y).oneMinus()).mul(close.mul(0.65).add(0.35));
+    .mul(smoothstep(31, 46, p.y).oneMinus()).mul(close.mul(0.65).add(0.35)).mul(meadow.mul(-0.91).add(1));
   // Uneven bedding with occasional pale ledges, interrupted by vertical joints.
   const bedding = texture(field, vec2(axis.x.mul(basin ? 0.0061 : 0.017).add(grain.mul(0.062)), fold.mul(0.051).add(spur.mul(0.29))));
   const seam = bedding.r;
@@ -68,7 +78,8 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   // pattern of the pebbles out of the continuous turf.
   const blades = beyond ? reliefMap : texture(field, axis.mul(vec2(0.036, 0.051)).add(valley.mul(0.53)).add(noise.mul(0.17)));
   const flecks = blades.a.sub(0.5).mul(0.82).add(grain.mul(0.59)).add(blades.r.sub(0.5).mul(0.46)).sub(0.036);
-  const grass = turf.mul(mix(vec3(1), tint.mul(flecks.add(1)), close));
+  const sward = vec3(0.152, 0.261, 0.094).mul(shelter.mul(-0.37).add(1.05).max(0.51));
+  const grass = mix(turf, sward, meadow.mul(0.68)).mul(mix(vec3(1), tint.mul(flecks.add(1)), close));
   // Uneven sandy washes and raised gravel benches. Meander with the
   // local contours, keeping low silty fans away from the cliff faces.
   let bank = grass;
@@ -77,7 +88,12 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
       .sub(p.y.mul(0.027)).add(flecks.mul(0.053));
     const fan = smoothstep(0.02, 0.115, contour.add(0.082).abs()).oneMinus();
     const sandTone = vec3(0.57, 0.427, 0.315).mul(flecks.mul(0.42).add(1));
-    const bench = mix(grass, sandTone, fan.mul(0.64).add(0.14));
+    // Washed sandstone collects where the cliff levels out.
+    const apron = smoothstep(-0.12, 0.66, profile.negate().add(wash).add(noise.mul(0.54)))
+      .mul(hills).mul(smoothstep(0.6, 0.92, n.y));
+    const gravel = mix(vec3(0.28, 0.121, 0.068), vec3(0.76, 0.454, 0.253),
+      smoothstep(-0.29, 0.19, contour.add(profile.mul(0.52)).add(0.29)));
+    const bench = mix(mix(grass, sandTone, fan.mul(0.64).add(0.14)), gravel, apron.mul(0.77));
     const scrub = smoothstep(0.045, 0.63, shore.add(grain.mul(0.73)).add(noise.mul(0.34)));
     bank = mix(bench, vec3(0.061, 0.109, 0.065), scrub.mul(0.78));
   }
@@ -151,14 +167,26 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
       fold.mul(0.014).add(grain.mul(0.009))));
     const sandstone = smoothstep(0.37, 0.61, band.r.add(band.a.sub(0.5).mul(0.29)));
     const edge = band.b.sub(0.5).mul(3).clamp(-1, 1);
+    // One gently dipping bed crosses the valley. Break it where
+    // the larger hollows meet the existing streaks on the wall.
+    const bed = p.y.add(p.x.mul(0.051)).sub(p.z.mul(0.024)).sub(profile.mul(1.25))
+      .add(wash.mul(1.1)).add(noise.mul(0.52)).add(grain.mul(0.21));
+    const lip = smoothstep(0.35, 1.76, bed.sub(26).abs()).oneMinus();
+    const strength = dry.mul(smoothstep(32, 48, p.y).oneMinus());
     const exposed = scarp.mul(recess.mul(-0.74).add(1));
-    const palette = mix(vec3(0.84, 0.75, 0.7), vec3(1.4, 1.59, 1.76), sandstone);
+    const split = smoothstep(0.23, 0.87, recess.sub(profile.mul(0.42)).add(spur));
+    const stratum = mix(sandstone, sandstone.mul(0.53).add(lip.mul(2.4).mul(split.oneMinus())), strength);
+    const palette = mix(vec3(0.84, 0.75, 0.7), vec3(1.4, 1.59, 1.76), stratum);
     land = land.mul(mix(vec3(1), palette, exposed))
       .mul(edge.mul(0.46).mul(exposed).add(1))
       .mul(recess.mul(scarp).mul(-0.31).add(1));
+    const faceWash = mix(vec3(1.1, 1.04, 0.97), vec3(0.56, 0.47, 0.54), split);
+    land = land.mul(mix(vec3(1), faceWash, strength.mul(scarp)));
     detail = detail.add(vec3(0, edge.mul(exposed).mul(0.98), 0));
   } else {
-    land = land.mul(recess.mul(scarp).mul(-0.28).add(1));
+    const gully = smoothstep(0.09, 0.88, shelter.add(noise)).mul(dry).mul(smoothstep(3, 13, p.y));
+    land = land.mul(recess.mul(scarp).mul(-0.28).add(1))
+      .mul(mix(vec3(1), vec3(0.61, 0.74, 0.89), gully));
   }
   if (!basin && beyond) {
     // Old snow extends below the snowline in sheltered gullies.
@@ -182,7 +210,8 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   const trace = noise.add(wash.mul(0.78)).sub(spur.mul(0.42)).add(grain.mul(0.18))
     .sub(p.y.mul(0.012)).add(0.046);
   const crust = smoothstep(-0.115, 0.09, trace);
-  const scatter = crust.mul(0.62).add(0.74);
+  const quiet = basin ? hills.mul(smoothstep(0.72, 0.98, n.y)).mul(0.64) : meadow;
+  const scatter = crust.mul(0.62).add(0.74).mul(quiet.mul(-0.57).add(1));
   const variation = dirt.b.mul(scatter).mul(2.08).add(1.02).clamp(0.28, 1.8);
   const silt = smoothstep(0.008, 0.073, trace.abs()).oneMinus().mul(0.14);
   const tintSoil = basin ? vec3(1.23, 1.14, 1.03) : vec3(1.17, 1.12, 0.91);
