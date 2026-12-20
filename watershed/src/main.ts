@@ -474,7 +474,7 @@ renderer.setAnimationLoop(() => {
   if (homeMap.open) renderer.render(scene, homeMap.camera);
   else if (game) render();
   // Project with the final camera for this frame, including the orbit and zoom.
-  planting.update(canEdit() && brush === "plant" && !!game && game.farms.length < MAX_FARMS, pointer.touch || pressed.size ? null : hit);
+  planting.update(canEdit() && brush === "plant" && !!game && game.farms.length < MAX_FARMS, pointer.touch || (pressed.size && !tap) ? null : hit, dt);
   guides.paint(edits);
   price.update(homeMap.open ? homeMap : guides, brush, edits, pointer.down);
   if (game?.mode === "playing" && markers) {
