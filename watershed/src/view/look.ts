@@ -27,6 +27,9 @@ addEventListener("resize", frame);
 frame();
 setRain(rain, 10); // settle immediately for comparisons
 const still = params.has("still");
+// The initial render seats the camera over the river. Apply the two
+// repeatable inspection angles only after that pivot has settled.
+let inspection = still ? params.get("shot") : null;
 let last = performance.now();
 renderer.setAnimationLoop(() => {
   const now = performance.now();
@@ -34,5 +37,12 @@ renderer.setAnimationLoop(() => {
   setRain(rain, still ? 0 : Math.min(0.1, (now - last) / 1000));
   last = now;
   render();
+  if (inspection === "close" || inspection === "aerial") {
+    if (inspection === "close") camera.position.setFromSphericalCoords(39, 1.12, 3.8);
+    else camera.position.setFromSphericalCoords(164, 0.5, 0);
+    camera.position.add(controls.target);
+    inspection = null;
+    return;
+  }
   document.documentElement.dataset.ready ??= "true";
 });
