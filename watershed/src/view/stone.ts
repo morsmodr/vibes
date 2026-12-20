@@ -1,4 +1,5 @@
 import * as THREE from "three/webgpu";
+import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { positionWorld, texture } from "three/tsl";
 import { groundLight, storm } from "./atmosphere.ts";
 import { basin } from "./place.ts";
@@ -74,19 +75,22 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
   const material = new THREE.MeshLambertNodeMaterial();
   const fleck = texture(fractures, positionWorld.xz.add(positionWorld.y.mul(0.48)).mul(0.18));
   material.colorNode = groundLight.mul(storm.mul(-0.43).add(1)).mul(fleck.b.mul(1.24).add(0.17));
-  const geometry = new THREE.DodecahedronGeometry(1);
+  // Weather the twenty distinct corners once. Sharing them also keeps
+  // the expanded shingle beds cheaper than the old unindexed boulders.
+  const geometry = mergeVertices(new THREE.DodecahedronGeometry(1)
+    .deleteAttribute("uv").deleteAttribute("normal"));
   const pos = geometry.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
     pos.setXYZ(i, x + 0.31 * y * z, Math.min(0.62 + 0.16 * x, y) - 0.16 * z + x * z * 0.18, z - 0.18 * y);
   }
   geometry.computeVertexNormals();
-  // Keep the facets, but round off the hard specular edges on worn stone.
+  // Round off hard edges on worn stone.
   const normals = geometry.attributes.normal;
   const normal = new THREE.Vector3(), outward = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
     outward.fromBufferAttribute(pos, i).normalize();
-    normal.fromBufferAttribute(normals, i).lerp(outward, 0.58).normalize();
+    normal.fromBufferAttribute(normals, i).lerp(outward, 0.23).normalize();
     normals.setXYZ(i, normal.x, normal.y, normal.z);
   }
   const mesh = new THREE.InstancedMesh(geometry, material, 2400);
@@ -121,6 +125,40 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
       pose.updateMatrix();
       mesh.setMatrixAt(indices.length, pose.matrix);
       mesh.setColorAt(indices.length, color.copy(stone).multiplyScalar(0.55 + random() * 0.74));
+      indices.push(index);
+    }
+  }
+  // Spend the remaining stone budget on shingle, strung along the
+  // initial waterline. Seat each piece on the actual grid triangle so
+  // even the smallest stones meet the bank, including on a steep bend.
+  const pale = new THREE.Color(basin ? "#d29d73" : "#beb295");
+  const edge = Math.min(mesh.instanceMatrix.count, indices.length + 820);
+  for (let j = 0; j < 9500 && indices.length < edge; j++) {
+    const x = 4 + Math.floor(random() * (n - 8)), z = 4 + Math.floor(random() * (n - 8));
+    const i = z * n + x;
+    if (depth[i] > 0.24) continue;
+    const dx = depth[i + 1] - depth[i - 1], dz = depth[i + n] - depth[i - n];
+    if (dx * dx + dz * dz < 0.025) continue;
+    const turn = Math.atan2(dx, dz);
+    const alongX = Math.cos(turn), alongZ = -Math.sin(turn);
+    const size = 0.15 + 0.36 * random();
+    for (let k = 0; k < 9 && indices.length < edge; k++) {
+      const along = (random() - 0.5) * (0.68 + k * 0.5), across = random() * 1.45 - 0.87;
+      const u = x + along * alongX - across * alongZ, v = z + along * alongZ + across * alongX;
+      const a = u % 1, b = v % 1;
+      const q = Math.floor(v) * n + Math.floor(u);
+      const index = Math.round(v) * n + Math.round(u);
+      const r = size * (1 - k * 0.087) * (0.59 + random() * 0.62);
+      if (depth[index] > r + 0.08) continue;
+      const h = a + b < 1
+        ? heights[q] * (1 - a - b) + heights[q + 1] * a + heights[q + n] * b
+        : heights[q + n + 1] * (a + b - 1) + heights[q + 1] * (1 - b) + heights[q + n] * (1 - a);
+      pose.position.set((u - half) * cell, h - 0.07 * r, (v - half) * cell);
+      pose.scale.set(r, r * (0.33 + random() * 0.41), r * (0.5 + random() * 0.42));
+      pose.rotation.set(random() * 0.61, turn + random() - 0.5, random() * 0.6 - 0.3);
+      pose.updateMatrix();
+      mesh.setMatrixAt(indices.length, pose.matrix);
+      mesh.setColorAt(indices.length, color.copy(stone).lerp(pale, random() ** 2).multiplyScalar(0.75 + random() * 0.5));
       indices.push(index);
     }
   }

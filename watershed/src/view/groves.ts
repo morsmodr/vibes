@@ -4,6 +4,7 @@ import type { Rect } from "../terrain.ts";
 import { seededRandom } from "../random.ts";
 import { daylight, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { basin, key } from "./place.ts";
+import { indexTrees } from "./reflection.ts";
 import { scatter } from "./stone.ts";
 
 // Four cutouts for a spray of needles or a leafy branch. Mipmaps merge
@@ -197,10 +198,13 @@ export function groves(n: number, cell: number, heights: Float32Array, depth: Fl
   const trees = scatter(mesh, indices, n), shrubs = scatter(brush, thickets, n);
   // Most shrubs cover only a few shadow texels. Keep their received shade.
   brush.castShadow = false;
+  indexTrees(mesh);
   return {
     mesh, brush,
     patch(rect: Rect) {
+      const before = mesh.count;
       trees.patch(rect);
+      if (mesh.count !== before) indexTrees(mesh);
       shrubs.patch(rect);
     },
   };

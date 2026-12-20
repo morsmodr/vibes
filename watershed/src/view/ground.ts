@@ -51,15 +51,17 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
 
   // Grain size varies across the bank. Blend small stones and silt
   // through the larger cobbles instead of tiling every wet cell alike.
-  const sand = beyond ? chip : texture(fractures, plane.mul(vec2(0.481, 0.633)).add(noise.mul(0.69)));
+  // Sample shingle in stable world space. Warping the fine grains with
+  // the same displacement as the strata blurs them on steep banks.
+  const sand = beyond ? chip : texture(fractures, axis.mul(vec2(0.24, 0.31)).add(valley.mul(0.87)).add(noise.mul(0.23)));
   const coarse = smoothstep(-0.11, 0.19, noise.add(grain).add(slab.a.sub(0.5).mul(0.3)));
   const deposit = smoothstep(-0.13, 0.18, wash.sub(spur.mul(0.63)).add(noise).add(grain.mul(0.63)));
-  const bar = smoothstep(0.095, 0.81, shore.add(grain.mul(0.49)).add(sand.a.sub(0.5).mul(0.19)))
-    .mul(deposit.mul(0.55).add(0.45));
+  const bar = smoothstep(0.038, 0.72, shore.add(grain.mul(0.66)).add(sand.a.sub(0.5).mul(0.31)))
+    .mul(deposit.mul(0.43).add(0.57));
   const gravel = mix(sand, chip, coarse.mul(basin ? 0.38 : 0.67));
   const gritColor = mix(basin ? vec3(0.117, 0.072, 0.038) : vec3(0.102, 0.086, 0.066),
     basin ? vec3(0.53, 0.44, 0.35) : vec3(0.73, 0.68, 0.53),
-    smoothstep(0.03, 0.92, gravel.a.mul(0.54).add(noise).add(grain).add(deposit.mul(0.33)))).mul(gravel.b.mul(1.24).add(0.21));
+    smoothstep(0.03, 0.92, gravel.a.mul(0.54).add(noise).add(grain).add(deposit.mul(0.33)))).mul(gravel.b.mul(1.78).sub(0.06).max(0.21));
   const sheltered = smoothstep(-0.17, 0.17, noise.add(wash).add(spur.mul(0.56)).add(n.x.mul(0.18)));
   const tint = mix(vec3(0.49, 0.698, 0.9), vec3(1.04, 0.944, 0.89), sheltered);
   // Let the finer texture follow soil exposure. Keep the cellular
@@ -84,7 +86,11 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   const stain = smoothstep(0.008, 0.5, wet.add(grain.mul(0.32)).add(gravel.a.sub(0.5).mul(0.18)))
     .mul(shore.max(wet)).mul(close);
   const soil = mix(bank, vec3(0.11, 0.071, 0.046), stain.mul(0.8));
-  const sediment = mix(soil, gritColor, bar.max(stain.mul(0.72)));
+  // Capillary darkening just above the moving waterline. Preserve
+  // the pale dry ridge above it and the individual grains below.
+  const damp = smoothstep(0.1, 0.84, shore.add(grain.mul(0.56))).mul(close);
+  const shingle = gritColor.mul(damp.mul(-0.45).add(1.28).sub(stain.mul(0.22)));
+  const sediment = mix(soil, shingle, bar.max(stain.mul(0.72)));
   let land = mix(sediment, stone, rock);
 
   // Project the slopes of the blended layers onto the local tangent plane.
@@ -92,7 +98,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   const b = side.rg.sub(0.5).mul(weights.x);
   const c = face.rg.sub(0.5).mul(weights.z);
   const joint = vec3(a.x.add(c.x), b.y.add(c.y).mul(1.5), a.y.add(b.x));
-  const grit = gravel.rg.sub(0.5).mul(rock.mul(0.56).add(bar.mul(0.67)));
+  const grit = gravel.rg.sub(0.5).mul(rock.mul(0.56).add(bar.mul(1.26)));
   const fine = grit.add(blades.gb.sub(0.5).mul(rock.oneMinus()).mul(0.31));
   // The rougher layer breaks up polished faces where they catch light.
   // Use the packed slopes to resolve fine relief within a grid triangle.

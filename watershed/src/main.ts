@@ -13,7 +13,8 @@ import { FARM_RADIUS, MAX_FARMS } from "./farms.ts";
 import { challengeAt, recordResult, type Result } from "./daily.ts";
 import { createStage, SIZE } from "./view/stage.ts";
 import { createLand, floatTexture, type Land } from "./view/land.ts";
-import { createWater, type DepthAt } from "./view/water.ts";
+import { waterFrame } from "./view/current.ts";
+import { createWater, currentTexture, type DepthAt } from "./view/water.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";
 import { DETAIL_RADIUS, type Ground } from "./hud/earthwork.ts";
 import { createHomeGuides } from "./hud/guides.ts";
@@ -185,10 +186,10 @@ function setTool(t: Tool) {
 
 // --- Wiring: both paths feed the same views ---
 
-function showWorld(n: number, h: Float32Array, p: Phase[], depthAt: DepthAt) {
+function showWorld(n: number, h: Float32Array, p: Phase[], depthAt: DepthAt, current: THREE.DataTexture) {
   terrain = h;
   land = createLand(scene, n, CELL, terrain);
-  scene.add(createWater(n, CELL, land.texture, depthAt));
+  scene.add(createWater(n, CELL, land.texture, depthAt, current));
   markers = createMarkers(scene, camera, n, CELL, heightAt);
   phases = p;
   hud.setYear(p);
@@ -250,10 +251,11 @@ function showGame(g: YearState) {
   gameReceived = performance.now();
 }
 
-/** A worker runs the whole game on the CPU and streams depth into a texture. */
+/** A worker runs the whole game on the CPU and streams depth and current together. */
 function workerSim() {
   const worker = new Worker(new URL("./sim.worker.ts", import.meta.url), { type: "module" });
   const send = (msg: ToWorker, transfer: Transferable[] = []) => worker.postMessage(msg, transfer);
+  const current = currentTexture(N);
   let depthTex: THREE.DataTexture | null = null;
   worker.onmessage = (e: MessageEvent<FromWorker>) => {
     const msg = e.data;
@@ -261,14 +263,17 @@ function workerSim() {
       depthData = new Float32Array(msg.n * msg.n);
       depthTex = floatTexture(msg.n, depthData);
       const tex = depthTex;
-      showWorld(msg.n, msg.terrain, msg.phases, (x, y) => textureLoad(tex, ivec2(x, y)).r);
+      showWorld(msg.n, msg.terrain, msg.phases, (x, y) => textureLoad(tex, ivec2(x, y)).r, current.map);
     } else if (msg.type === "patch") {
       const { rect, data } = msg;
       for (let r = 0; r < rect.h; r++) terrain!.set(data.subarray(r * rect.w, (r + 1) * rect.w), (rect.y0 + r) * N + rect.x0);
       applyPatch(rect);
     } else if (msg.type === "water") {
       if (depthData && depthTex) {
-        depthData.set(new Float32Array(msg.buffer));
+        const frame = waterFrame(depthData.length, msg.buffer);
+        depthData.set(frame.depth);
+        current.data.set(frame.current);
+        current.map.needsUpdate = true;
         depthTex.needsUpdate = true;
       }
       send({ type: "buffer", buffer: msg.buffer }, [msg.buffer]);

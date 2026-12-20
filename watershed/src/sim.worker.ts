@@ -1,7 +1,8 @@
-// Runs the game off the main thread in real time. Streams water depth to the renderer (one
+// Runs the game off the main thread in real time. Streams depth and current (one
 // buffer in flight, so a slow renderer never queues frames), sends back only the terrain cells
 // an edit changed, and reports timing.
 //
+import { packCurrent, waterFrame } from "./view/current.ts";
 import { recordRunoff, type Traces } from "./hud/runoff.ts";
 import { RULE_STEPS } from "./tuning.ts";
 import type { Rect } from "./terrain.ts";
@@ -40,7 +41,7 @@ const GAME_INTERVAL_MS = 100;
 
 const runoff = recordRunoff();
 let world: YearRun | null = null;
-let spare: Float32Array<ArrayBuffer> | null = null;
+let spare: ReturnType<typeof waterFrame> | null = null;
 let stepsDone = 0;
 let startTime = 0;
 let windowSteps = 0;
@@ -66,8 +67,10 @@ function sendPatch(w: YearRun, rect: Rect) {
 let dirty = false;
 function flush() {
   if (!dirty || !world || !spare) return;
-  spare.set(world.sim.depth);
-  post({ type: "water", buffer: spare.buffer }, [spare.buffer]);
+  spare.depth.set(world.sim.depth);
+  packCurrent(world.sim, spare.current);
+  const { buffer } = spare.depth;
+  post({ type: "water", buffer }, [buffer]);
   spare = null;
   dirty = false;
 }
@@ -137,13 +140,13 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     world = createYear(msg.seed);
     worldMs = performance.now() - t0;
     const { n, terrain } = world.sim;
-    spare = new Float32Array(n * n);
+    spare = waterFrame(n * n);
     post({ type: "terrain", n, terrain: terrain.slice(), phases: world.phases });
     dirty = true;
     flush();
     publish();
-  } else if (msg.type === "buffer") {
-    spare = new Float32Array(msg.buffer);
+  } else if (msg.type === "buffer" && world) {
+    spare = waterFrame(world.sim.depth.length, msg.buffer);
     flush();
   } else if (msg.type === "quote" && world) {
     const { limit, used } = world.game.earth;

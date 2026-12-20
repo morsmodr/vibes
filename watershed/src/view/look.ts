@@ -5,7 +5,8 @@ import { ivec2, textureLoad } from "three/tsl";
 import { createWorld } from "../game.ts";
 import { createStage, SIZE } from "./stage.ts";
 import { createLand, floatTexture } from "./land.ts";
-import { createWater } from "./water.ts";
+import { packCurrent } from "./current.ts";
+import { createWater, currentTexture } from "./water.ts";
 
 const params = new URLSearchParams(location.search);
 const seed = key;
@@ -16,7 +17,9 @@ const { sim } = createWorld(256, seed);
 const { n, terrain, depth } = sim;
 const { texture } = createLand(scene, n, SIZE / n, terrain);
 const water = floatTexture(n, depth);
-scene.add(createWater(n, SIZE / n, texture, (x, y) => textureLoad(water, ivec2(x, y)).r));
+const current = currentTexture(n);
+packCurrent(sim, current.data);
+scene.add(createWater(n, SIZE / n, texture, (x, y) => textureLoad(water, ivec2(x, y)).r, current.map));
 
 function frame() {
   // Use the planning HUD's responsive inset without drawing the controls.

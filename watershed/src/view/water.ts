@@ -1,10 +1,10 @@
 // The water surface, displaced in the vertex shader from the ground texture and the depth.
-// Only depths cross the worker boundary. Use the local fall of the free
-// surface to estimate current without reading back the simulation fluxes.
+// The surface slope tilts the reflection. Signed pipe flow carries its detail.
 
 import { basin } from "./place.ts";
 import * as THREE from "three/webgpu";
 import { clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, mix, normalize, positionLocal, positionWorld, pow, reflect, select, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
+import { treeCover } from "./reflection.ts";
 import { gridGeometry } from "./land.ts";
 import { clock, daylight, field, lowSun, skyColor, storm, sunshine } from "./atmosphere.ts";
 
@@ -12,7 +12,15 @@ type IntNode = THREE.Node<"int">;
 /** Water depth at a cell, as a shader node. */
 export type DepthAt = (x: IntNode, y: IntNode) => THREE.Node<"float">;
 
-export function createWater(n: number, cell: number, terrainTex: THREE.DataTexture, depthAt: DepthAt) {
+export function currentTexture(n: number) {
+  const data = new Uint8Array(n * n * 2).fill(128);
+  const map = new THREE.DataTexture(data, n, n, THREE.RGFormat);
+  map.needsUpdate = true;
+  return { data, map };
+}
+
+export function createWater(n: number, cell: number, terrainTex: THREE.DataTexture, depthAt: DepthAt,
+  current: THREE.DataTexture) {
   const last = int(n - 1);
   const clampI = clamp as unknown as (v: IntNode, lo: IntNode, hi: IntNode) => IntNode; // the typings only allow floats
   const clampXY = (x: IntNode, y: IntNode) => [clampI(x, int(0), last), clampI(y, int(0), last)] as const;
@@ -47,6 +55,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true });
   material.positionNode = vec3(positionLocal.x, ground.add(offset), positionLocal.z);
   const vDepth = varying(offset);
+  const flow = varying(textureLoad(current, ivec2(x, y)).rg.mul(255 / 127).sub(128 / 127));
   const fall = varying(vec2(left.delta.sub(right.delta), back.delta.sub(front.delta))
     .mul(smoothstep(0, 0.1, d)).div(2 * cell));
 
@@ -83,11 +92,11 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     If(vDepth.lessThanEqual(0.008), () => { Discard(); });
     const view = normalize(cameraPosition.sub(positionWorld));
     const speed = fall.length();
-    const flow = fall.div(speed.add(0.026));
+    const energy = flow.length();
     const shallow = smoothstep(0.23, 1.58, vDepth).oneMinus();
     const step = smoothstep(0.025, 0.33, breakover);
     const rapid = smoothstep(0.026, 0.285, speed.mul(shallow.mul(0.52).add(0.75))
-      .add(step.mul(speed.min(0.085))));
+      .add(step.mul(energy.mul(0.13))));
     // Blend overlapping flow cycles. Offset the clock spatially so the
     // entire river never slackens at once.
     const reachUV = positionWorld.xz.mul(0.0037);
@@ -99,7 +108,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const distance = cameraPosition.sub(positionWorld).length();
     const lod = smoothstep(44, 215, distance).mul(2.25);
     function ripples(t: THREE.Node<"float">) {
-      const q = positionWorld.xz.sub(flow.mul(t.sub(0.5).mul(4.35)));
+      const q = positionWorld.xz.sub(flow.mul(t.sub(0.5).mul(5.15)));
       const broad = texture(field, q.mul(vec2(0.022, 0.029)).add(bend.mul(0.47)).add(drift)).level(lod.mul(0.55));
       const chop = texture(field, vec2(q.x.add(q.y.mul(0.56)), q.y.sub(q.x.mul(0.56))).mul(0.069).add(broad.r.mul(0.13)).sub(drift)).level(lod.add(0.33));
       const eddy = q.add(chop.gb.sub(0.5).mul(0.23)).add(broad.gb.mul(0.56));
@@ -110,7 +119,6 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     }
     const blend = smoothstep(0, 1, phase.mul(2).sub(1).abs());
     const wave = mix(ripples(phase), ripples(phase.add(0.5).fract()), blend);
-    const energy = flow.length();
     const chop = energy.mul(0.48).add(rapid.mul(0.27)).add(storm.mul(0.18)).add(0.116);
     // Sharpen the moving faces perpendicular to the local current.
     // The sheltered parts of the same pool keep a smooth reflection.
@@ -141,7 +149,11 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const visible = smoothstep(-0.06, 0.12, reflection.y.sub(bank.mul(reflection.xz.length())));
     const cliff = basin ? vec3(0.26, 0.084, 0.037) : vec3(0.022, 0.056, 0.047);
     const cliffLight = cliff.mul(daylight.add(0.45)).mul(storm.mul(-0.66).add(1));
-    const reflected = mix(cliffLight, skyColor(reflection), visible);
+    const cover = treeCover(reflection, distance, wave.a)
+      .mul(wave.r.mul(0.38).add(0.86).clamp()).mul(rapid.mul(-0.66).add(1));
+    const foliage = basin ? vec3(0.026, 0.037, 0.014) : vec3(0.006, 0.026, 0.019);
+    const reflected = mix(mix(cliffLight, skyColor(reflection), visible),
+      foliage.mul(daylight.add(0.4)), cover);
 
     // Transmission through the water column. The real gravel below the
     // transparent mesh supplies the bed colour where the path is short.
@@ -160,7 +172,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
       .mul(daylight.mul(0.79).add(0.66).add(caustic)).mul(storm.mul(-0.12).add(1));
     const scatter = path.mul(basin ? -1.52 : -1.26).exp().oneMinus();
     const glint = dot(reflection, lowSun).clamp();
-    const sunlight = sunlit.mul(visible);
+    const sunlight = sunlit.mul(visible).mul(cover.oneMinus());
     // Long, unresolved facets carry a softer glint below the disc.
     const streak = smoothstep(0.045, 0.272, wave.b.negate().add(wave.a.mul(0.17))).mul(energy);
     const spark = pow(glint, 242).mul(7.8).add(pow(glint, 14).mul(streak.mul(3.45).add(0.12)));
@@ -169,13 +181,13 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const sheet = wave.r.mul(0.57).add(crest.mul(0.68)).add(wave.a.mul(0.91));
     const lace = smoothstep(-0.058, 0.348, sheet.add(step.mul(0.06)));
     const runup = vDepth.add(wave.a.mul(chop).mul(0.16));
-    const rim = smoothstep(0.08, 0.44, runup).oneMinus().mul(energy);
-    const riffle = smoothstep(0.012, 0.082, speed).mul(smoothstep(0.003, 0.048, breakover));
+    const rim = smoothstep(0.08, 0.54, runup).oneMinus().mul(energy);
+    const riffle = smoothstep(0.22, 0.68, energy).mul(smoothstep(0.003, 0.048, breakover));
     const bubbles = smoothstep(0.19, 0.37, sheet).mul(riffle.mul(0.72).add(rim.mul(0.49)));
     const flecks = smoothstep(0.24, 0.39, wave.a.add(crest.mul(0.78))).mul(energy).mul(0.39);
     const foam = rapid.mul(0.12).add(lace.mul(rapid.mul(0.78).add(rim.mul(0.32))))
       .add(bubbles).add(flecks).add(splash.mul(0.21)).min(1);
-    const film = smoothstep(0.008, 0.152, runup).mul(smoothstep(0, 1, reach).oneMinus());
+    const film = smoothstep(0.008, 0.21, runup.add(wave.r.mul(0.088))).mul(smoothstep(0, 1, reach).oneMinus());
     // Straight-alpha compositing over the real bed. Reflected light
     // bounces at the surface and should not be attenuated again by depth.
     const reflectance = fresnel.mul(0.965).add(0.035);
