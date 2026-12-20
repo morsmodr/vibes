@@ -64,7 +64,11 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 }
 #start::before {
   content: ""; position: absolute; inset: 5px 0; z-index: -1;
-  background: rgb(19 42 37 / .92); border-radius: 8px; box-shadow: 0 2px 6px #10251a20;
+  background: rgb(19 42 37 / .92); border-radius: 8px;
+  /* Approximate the six-pixel penumbra with translucent edges. Avoid
+     compiling a blurred rounded rectangle during the first HUD paint. */
+  box-shadow: 0 2px 0 -1px #10251a08, 0 2px 0 1px #10251a07,
+              0 2px 0 3px #10251a04, 0 2px 0 5px #10251a02;
 }
 #start::after { content: ""; order: -1; border-left: 8px solid; border-block: 5px solid transparent; }
 #start:hover::before { background: #0c231b; }

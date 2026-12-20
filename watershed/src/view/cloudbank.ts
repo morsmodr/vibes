@@ -108,7 +108,17 @@ export function opening({ basin, key, bearing, elevation = .06 }: Valley, wind: 
   const start = performance.getEntriesByName("watershed-dawn")[0]?.startTime
     ?? Number(document.timeline.currentTime ?? performance.now());
   backdrop.append(sun, ground);
-  sky.append(backdrop, mist, title);
+  // Keep the contrast wash separate so the lettering can pass overhead
+  // without the sky darkening or the type changing under the camera.
+  // Cache the glyphs at double size on their own layer. Only the
+  // transform changes during the pass, never the font or its paint.
+  const word = title.querySelector("span");
+  if (word) word.style.cssText = "position:absolute;white-space:nowrap;font-size:200%;letter-spacing:-.04em;transform:scale(.5);will-change:transform";
+  const washLayer = document.createElement("div");
+  washLayer.style.cssText = "position:absolute;inset:0";
+  washLayer.style.backgroundImage = getComputedStyle(title).backgroundImage;
+  title.style.backgroundImage = "none";
+  sky.append(backdrop, mist, washLayer, title);
   document.body.append(sky);
   performance.mark("watershed-sky");
 
@@ -171,9 +181,10 @@ export function opening({ basin, key, bearing, elevation = .06 }: Valley, wind: 
     performance.mark("watershed-clouds");
   }
   function reveal(elapsed: number, glide: number) {
-    // If the game wins the race with the worker, this also fades out
-    // the untouched black card. Never hold player input for the title.
-    title.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, fill: "forwards" });
+    // Fade only the wash. If the live frame beat the cloud worker,
+    // uncover it directly instead of leaving the opaque card in place.
+    const cover = title.classList.contains("lit") ? washLayer : title;
+    cover.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, fill: "forwards" });
     // A single compositor blend. The old animated mask invalidated
     // the full frame and erased the skyline before the river caught up.
     const duration = Math.min(glide * .88, 620 + 160 * alpha(Math.min(1, elapsed / 6000)));

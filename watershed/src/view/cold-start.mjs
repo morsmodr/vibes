@@ -9,6 +9,10 @@ const server = await preview({ logLevel: "error", preview: { host: "127.0.0.1", 
 // Reproduce the narrow WebGL2 case with PHONE=1. This changes only
 // the viewport and seed, and cannot predict a physical phone's GPU.
 const phone = process.env.PHONE === "1";
+// Hold only the Three renderer. The seed, simulation and survey worker
+// still run at real speed. DELAY_MS is additional latency, not total time.
+const delay = Number(process.env.DELAY_MS ?? 0);
+if (!Number.isFinite(delay) || delay < 0) throw Error("Invalid DELAY_MS");
 const cases = ["webgpu", "webgl2", "webgpu-record", "webgl2-record"];
 const results = [];
 
@@ -43,6 +47,12 @@ async function trial(mode) {
   });
   try {
     const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 } });
+    let held = false;
+    if (delay) await page.route(/\/assets\/three\.webgpu-.*\.js$/, async route => {
+      held = true;
+      await new Promise(resolve => setTimeout(resolve, delay));
+      await route.continue();
+    });
     const session = await page.context().newCDPSession(page);
     await session.send("Network.enable");
     await session.send("Network.setCacheDisabled", { cacheDisabled: true });
@@ -74,6 +84,7 @@ async function trial(mode) {
       marks: Object.fromEntries(performance.getEntriesByType("mark")
         .filter(e => e.name.startsWith("watershed-")).map(e => [e.name.slice(10), e.startTime])),
     }));
+    if (delay && !held) throw Error("Renderer request not found. Check the production chunk name.");
     if (renderer !== mode.split("-")[0]) throw Error("Unexpected backend " + renderer);
     const complete = new Promise(resolve => session.once("Tracing.tracingComplete", resolve));
     await session.send("Tracing.end");
@@ -101,6 +112,14 @@ async function trial(mode) {
     const fade = gaps.filter((_, i) => displayed[i] >= marks.clouds && displayed[i] <= marks.clouds + 520);
     const raster = visible.filter(e => e.name === "RendererRasterWorker");
     const afterTransfer = raster.filter(e => e.t >= origin + marks.clouds && e.t < origin + marks.clouds + 125);
+    // Include a gap straddling the handoff, even when the animation
+    // callbacks on either side appeared to run on time.
+    function peak(from, to) {
+      const intervals = gaps.filter((_, i) => displayed[i+1] >= from && displayed[i] <= to);
+      return intervals.length ? Math.round(Math.max(...intervals)) : null;
+    }
+    const arrivalRaster = raster.filter(e => e.t < origin + marks.flight + 400 &&
+      e.t + e.duration > origin + marks.flight);
     const capture = frames.filter(f => f.time >= start + marks.sky && f.time <= start + marks.landed);
     const reveal = capture.filter(f => Math.abs(f.time - start - marks.flight - 200) < 450);
 
@@ -111,6 +130,9 @@ async function trial(mode) {
       fadeGap: fade.length ? Math.round(Math.max(...fade)) : null,
       motionGap: moving.length ? Math.round(Math.max(...moving)) : null,
       cloudRaster: raster.length && marks.clouds ? +Math.max(0, ...afterTransfer.map(e => e.duration)).toFixed(2) : null,
+      delay, approachGap: peak(marks.river, marks.submitting),
+      glideGap: peak(marks.flight, marks.landed),
+      arrivalRaster: raster.length ? +Math.max(0, ...arrivalRaster.map(e => e.duration)).toFixed(2) : null,
       firstDrawWait: Math.round(marks.live - marks.submitted),
       firstDrawGap: firstGaps.length ? Math.round(Math.max(...firstGaps)) : null,
       firstDrawFlush: +Math.max(0, ...firstFlush.map(e => e.duration)).toFixed(2),
