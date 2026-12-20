@@ -5,9 +5,8 @@ import { icon } from "./icons.ts";
 
 /** Carry the cottage light onto the edge of the view when the roof is out of shot. */
 export function createEdgeLights(root: HTMLElement, camera: Camera, slop: number, actions: {
-  aim(id: number): void;
-  onHome(x: number, y: number): boolean;
-  back(): void;
+  aim(id: number, source: "edge" | "roof"): void;
+  homeAt(x: number, y: number, touch: boolean): number | undefined;
 }) {
   const edges = ["left", "right", "top", "bottom"].map(side => {
     const el = document.createElement("button");
@@ -18,7 +17,7 @@ export function createEdgeLights(root: HTMLElement, camera: Camera, slop: number
     root.append(el);
     const edge = { el, id: -1, weight: 0, position: 0, strength: 0 };
     el.addEventListener("click", e => {
-      if (!e.detail && !el.hidden) actions.aim(edge.id); // keyboard or assistive technology
+      if (!e.detail && !el.hidden) actions.aim(edge.id, "edge"); // keyboard or assistive technology
     });
     return edge;
   });
@@ -26,23 +25,22 @@ export function createEdgeLights(root: HTMLElement, camera: Camera, slop: number
 
   // OrbitControls captures the pointer on the valley. Remember the house at
   // press time, even if the light moves or two homes trade places before release.
-  let press: { pointer: number; id?: number; x: number; y: number } | undefined;
+  let press: { pointer: number; id: number; source: "edge" | "roof"; x: number; y: number } | undefined;
   const cancel = () => { press = undefined; };
   root.addEventListener("pointerdown", e => {
     cancel();
     if (!e.isPrimary || e.button !== 0) return;
     const edge = edges.find(({ el }) => el.contains(e.target as Node));
-    const id = edge?.id;
-    if (id === undefined && !actions.onHome(e.clientX, e.clientY)) return;
-    press = { pointer: e.pointerId, id, x: e.clientX, y: e.clientY };
+    const id = edge?.id ?? actions.homeAt(e.clientX, e.clientY, e.pointerType === "touch");
+    if (id === undefined) return;
+    press = { pointer: e.pointerId, id, source: edge ? "edge" : "roof", x: e.clientX, y: e.clientY };
   });
   root.addEventListener("pointermove", e => {
     if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > slop) cancel();
   });
   root.addEventListener("pointerup", e => {
     if (press?.pointer === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) <= slop) {
-      if (press.id === undefined) actions.back();
-      else actions.aim(press.id);
+      actions.aim(press.id, press.source);
     }
     cancel();
   });
@@ -88,10 +86,10 @@ export function createEdgeLights(root: HTMLElement, camera: Camera, slop: number
   }
   return {
     update,
-    get pressingRoof() { return !!press && press.id === undefined; },
+    get pressingRoof() { return press?.source === "roof"; },
     clear() {
       // A tap on the roof may straddle a season boundary.
-      if (press?.id !== undefined) cancel();
+      if (press?.source === "edge") cancel();
       for (const { el } of edges) el.hidden = true;
     },
   };

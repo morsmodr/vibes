@@ -1,6 +1,5 @@
 import { MathUtils, Spherical, Vector3, type PerspectiveCamera } from "three/webgpu";
 import type { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { Markers } from "../view/markers.ts";
 
 function shortest(angle: number) {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
@@ -8,7 +7,7 @@ function shortest(angle: number) {
 
 export function createHomeFocus(camera: PerspectiveCamera, controls: OrbitControls) {
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  const orbit = new Spherical(), point = new Vector3();
+  const orbit = new Spherical();
   const visits: { id: number; pivot: Vector3; orbit: Spherical }[] = [];
   let turn: ((dt: number) => boolean) | undefined;
   let zoomStart = 0;
@@ -49,32 +48,30 @@ export function createHomeFocus(camera: PerspectiveCamera, controls: OrbitContro
     };
   }
 
-  function aim(id: number, roof: Vector3) {
+  function aim(id: number, roof: Vector3, source: "edge" | "roof") {
+    const last = visits.at(-1);
+    if (source === "roof" && last?.id === id) {
+      glide(last.pivot, last.orbit, true);
+      return;
+    }
     const from = currentOrbit();
-    if (visits.at(-1)?.id !== id) visits.push({ id, pivot: controls.target.clone(), orbit: from });
+    if (last?.id !== id) visits.push({ id, pivot: controls.target.clone(), orbit: from });
     // Shift the orbit so even a home behind the camera needs only a short turn.
     const bearing = Math.atan2(camera.position.x - roof.x, camera.position.z - roof.z);
     const yaw = MathUtils.clamp(shortest(bearing - from.theta), -1.1, 1.1);
-    const distance = Math.max(MathUtils.clamp(from.radius, 78, 96), 2.4 * roof.y);
+    // The foreground cottage can already be closer than the orbit centre.
+    // Come in from its actual distance and keep the wider framing for warnings.
+    const framing = source === "roof"
+      ? MathUtils.clamp(camera.position.distanceTo(roof) * 0.62, 52, 74)
+      : MathUtils.clamp(from.radius, 78, 96);
+    let distance = Math.max(framing, 2.4 * roof.y);
+    if (source === "roof") distance = Math.min(distance, from.radius);
     glide(roof, new Spherical(distance, Math.min(from.phi, 1.02), from.theta + yaw), false);
   }
 
   return {
     aim, cancel,
-    // Follow the actual roof through orbit, resize, earthworks and loss of the light.
-    hit(markers: Markers, x: number, y: number) {
-      const visit = visits.at(-1);
-      if (!visit) return false;
-      markers.roof(visit.id, point).project(camera);
-      if (Math.abs(point.z) > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1) return false;
-      const dx = x - (1 + point.x) * innerWidth / 2;
-      const dy = y - (1 - point.y) * innerHeight / 2;
-      return Math.hypot(dx, dy) <= 28;
-    },
-    back() {
-      const visit = visits.at(-1);
-      if (visit) glide(visit.pivot, visit.orbit, true);
-    },
+    get current() { return visits.at(-1)?.id; },
     update(dt: number) {
       if (turn?.(dt)) cancel();
       // Pulling back restores the original orbit centre, even after multiple visits.

@@ -268,17 +268,16 @@ const hud = createHud(root, {
 });
 const focus = createHomeFocus(camera, controls);
 valley.addEventListener("pointerdown", focus.cancel);
-function onHome(x: number, y: number) {
-  return !!markers && !homeMap.open && focus.hit(markers, x, y);
+function homeAt(x: number, y: number, touch: boolean) {
+  if (!landed || homeMap.open || game?.ended) return;
+  return markers?.homeAt(x, y, touch, focus.current);
 }
 const edgeLights = createEdgeLights(valley, camera, TAP_SLOP, {
-  aim(id) {
-    if (game?.mode === "playing" && markers) focus.aim(id, markers.roof(id));
-  },
-  onHome,
-  back() {
+  homeAt,
+  aim(id, source) {
+    if (!markers || homeMap.open || game?.ended) return;
     cancelTool();
-    focus.back();
+    focus.aim(id, markers.roof(id), source);
   },
 });
 const homeMap = createHomeMap(root, camera, {
@@ -328,8 +327,8 @@ renderer.setAnimationLoop(() => {
 
   const brush = homeMap.brush ?? tool;
   const radius = homeMap.open ? DETAIL_RADIUS : BRUSH_RADIUS;
-  // Reserve a tap on the focused roof. A deliberate drag still paints in planning.
-  const overRoof = pointer.inside && !pointer.down && onHome(pointer.x, pointer.y);
+  // Reserve a tap on any roof. A deliberate drag still paints in planning.
+  const overRoof = pointer.inside && !pointer.down && homeAt(pointer.x, pointer.y, false) !== undefined;
   const cursor = overRoof ? "pointer" : "";
   if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
   const editing = (canEdit() || homeMap.brush) && !(pointer.down && pointer.onRoof && !pointer.dragged);

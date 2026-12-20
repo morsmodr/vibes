@@ -275,6 +275,50 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
 
   const fields: ReturnType<typeof addField>[] = [];
   const homes: ReturnType<typeof addHome>[] = [];
+  const point = new THREE.Vector3(), projected = new THREE.Vector3();
+  function screenDistance(at: THREE.Vector3, x: number, y: number) {
+    projected.copy(at).project(camera);
+    if (Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1 || Math.abs(projected.z) > 1) return Infinity;
+    return Math.hypot(x - (1 + projected.x) * innerWidth / 2, y - (1 - projected.y) * innerHeight / 2);
+  }
+
+  // Test only roofs near the pointer. A ridge in front of a cottage should
+  // still take a brush stroke. Its map symbol, when drawn, is above the land.
+  function behindRidge(roof: THREE.Vector3) {
+    const eye = camera.position;
+    const steps = Math.ceil(Math.hypot(eye.x - roof.x, eye.z - roof.z) / cell);
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const x = THREE.MathUtils.lerp(roof.x, eye.x, t) / cell + half;
+      const y = THREE.MathUtils.lerp(roof.z, eye.z, t) / cell + half;
+      if (x < 0 || y < 0 || x > n - 1 || y > n - 1) break;
+      if (heightAt(x, y) > THREE.MathUtils.lerp(roof.y, eye.y, t)) return true;
+    }
+    return false;
+  }
+
+  function homeAt(x: number, y: number, touch: boolean, current?: number) {
+    let best = Infinity, id: number | undefined;
+    for (const [i, { group, sign }] of homes.entries()) {
+      const radius = i === current ? 28 : touch ? 24 : 15;
+      point.copy(group.position);
+      point.y += ROOF;
+      const roof = screenDistance(point, x, y);
+      if (roof <= radius && roof < best && !behindRidge(point)) {
+        best = roof;
+        id = i;
+      }
+      if (sign.visible) {
+        const badge = screenDistance(sign.getWorldPosition(point), x, y);
+        if (badge <= radius && badge < best) {
+          best = badge;
+          id = i;
+        }
+      }
+    }
+    return id;
+  }
+
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const target = new THREE.Color();
   function locate(site: { group: THREE.Group; sign: THREE.Sprite }, kind: Sign, top: number) {
@@ -289,6 +333,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     sign.material.map = symbol(kind);
   }
   return {
+    homeAt,
     update({ farms, homes: houses, mode }: YearState, dt: number) {
       const ease = still.matches ? 1 : 1 - Math.exp(-dt * 5);
       for (const h of houses) {
