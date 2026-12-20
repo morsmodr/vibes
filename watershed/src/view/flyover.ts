@@ -1,7 +1,8 @@
+import { surveyed } from "./framing.ts";
 import { simulation } from "./startup.ts";
 import { basin, key, study } from "./place.ts";
-import { bearing, pitch, wind } from "./light.ts";
-import { eyeAt, projection } from "./approach.ts";
+import { bearing, pitch, wind, balance, warmth } from "./light.ts";
+import { eyeAt, projection, type Course } from "./approach.ts";
 import { clouds, opening } from "./cloudbank.ts";
 
 const reduce = matchMedia("(prefers-reduced-motion: reduce)");
@@ -16,7 +17,8 @@ function frame() {
   const scale = Math.min(Math.max(1.3, devicePixelRatio), 2, Math.sqrt(1800000 / (innerWidth * innerHeight)));
   return {
     width: Math.round(innerWidth * scale), height: Math.round(innerHeight * scale),
-    inset: bank / innerHeight,
+    inset: bank / innerHeight, cssWidth: innerWidth, cssHeight: innerHeight,
+    start: performance.timeOrigin + (preview?.start ?? timestamp()),
   };
 }
 
@@ -59,7 +61,7 @@ function settle() {
 export function firstPaint() {
   if (dismissed) document.getElementById("dawn")?.remove();
   if (dismissed || preview) return;
-  const valley = { key, basin, bearing, pitch };
+  const valley = { key, basin, bearing, pitch, balance, warmth };
   preview = opening(valley, wind, !reduce.matches);
   if (reduce.matches) return skip();
   addEventListener("pointerdown", skip, true);
@@ -86,8 +88,8 @@ export function firstPaint() {
   };
   function ready(resize: () => void) {
     if (preview?.ground !== ground || revealing) return;
-    relief.animate([{ opacity: 0 }, { opacity: 1 }],
-      { duration: 870, easing: "cubic-bezier(.33,0,.57,1)", fill: "forwards" });
+    relief.animate([{ opacity: 0 }, { opacity: .42 }],
+      { duration: 1000, easing: "cubic-bezier(.33,0,.57,1)", fill: "forwards" });
     const dispose = stop;
     addEventListener("resize", resize);
     stop = () => { removeEventListener("resize", resize); dispose(); };
@@ -97,6 +99,7 @@ export function firstPaint() {
   function wet(resize: () => void) {
     if (dry) {
       const layer = dry;
+      relief.animate([{ opacity: 0 }], { duration: 320, fill: "forwards" });
       const fade = ground.animate([{ opacity: 0 }, { opacity: 1 }],
         { duration: 385, easing: "ease-in-out", fill: "forwards" });
       fade.onfinish = () => { layer.remove(); dry = undefined; };
@@ -117,6 +120,7 @@ export function firstPaint() {
       const worker = new Worker(new URL("./approach.worker.ts", import.meta.url), { type: "module" });
       stop = () => worker.terminate();
       const canvas = ground.transferControlToOffscreen();
+      let snapshot: Float32Array | undefined;
       worker.onerror = fallback;
       worker.onmessage = ({ data }) => {
         if (dismissed || revealing || !preview) {
@@ -124,7 +128,10 @@ export function firstPaint() {
           if (Array.isArray(data)) for (const bank of data) bank.close();
           return;
         }
-        if (Array.isArray(data) || data instanceof ImageData) {
+        if (data?.focus) {
+          if (snapshot) surveyed.set(snapshot, data.focus);
+          snapshot = undefined;
+        } else if (Array.isArray(data) || data instanceof ImageData) {
           worker.onerror = null;
           layers(data);
         } else if (data instanceof ImageBitmap) {
@@ -135,8 +142,9 @@ export function firstPaint() {
         } else if (data) wet(() => worker.postMessage(size()));
       };
       worker.postMessage({ canvas, frame: size(), valley }, [canvas]);
-      if (!study) simulation().onSurface((heights, depth) => {
-        if (!dismissed && !revealing) worker.postMessage({ heights, depth, frame: size() });
+      if (!study) simulation().onSurface((heights, depth, homes) => {
+        if (!depth) snapshot = heights;
+        if (!dismissed && !revealing) worker.postMessage({ heights, depth, homes, frame: size() });
       });
     } catch { stop(); fallback(); }
     return;
@@ -144,7 +152,7 @@ export function firstPaint() {
   fallback();
   if (!study) simulation().onSurface((heights, depth) => {
     if (dismissed || revealing || !depth) return;
-    const surface = { heights, depth: depth.slice() };
+    const surface = { heights, depth };
     void import("./preview.ts").then(({ approach }) => {
       if (preview?.ground !== ground || revealing) return;
       const flight = approach(ground, size(), valley, surface);
@@ -171,7 +179,7 @@ export function showSummits(bitmap: ImageBitmap) {
 // symmetric quintic spent half the turn accelerating, then had to brake
 // just as the near slopes and the horizon moved fastest.
 function glide(t: number) {
-  const enter = .22, brake = .49;
+  const enter = .18, brake = .55;
   const ramp = (x: number, span: number) => span * (x - Math.sin(Math.PI * x) / Math.PI) / 2;
   const travel = 1 - (enter + brake) / 2;
   if (t < enter) return ramp(t / enter, enter) / travel;
@@ -179,7 +187,7 @@ function glide(t: number) {
   return (t - enter / 2) / travel;
 }
 
-export function descent(remaining: (tilt: number) => number, takeOrbit: () => void,
+export function descent(route: () => Course, remaining: (tilt: number, distance: number) => number, takeOrbit: () => void,
     land: (progress: number, eye: ReturnType<typeof eyeAt>) => void) {
   const start = preview?.start ?? timestamp();
   let previous: number | undefined;
@@ -192,16 +200,18 @@ export function descent(remaining: (tilt: number) => number, takeOrbit: () => vo
       // exact eye, then ease only the remaining tilt into the fitted orbit.
       elapsed = Math.max(0, now - start);
       previous = now;
-      const eye = eyeAt(elapsed);
+      const eye = eyeAt(elapsed, route());
       const tilt = Math.atan2(eye.y - 12, Math.hypot(eye.x, eye.z));
       // Budget by remaining rotation, including off-axis portraits.
-      duration = 1580 * remaining(tilt);
+      duration = 1850 * remaining(tilt, Math.hypot(eye.x, eye.y - 12, eye.z));
       interrupt = () => {
         takeOrbit();
         settle();
       };
       revealing = true;
-      preview.reveal();
+      // The last wisps still glide on the compositor. Retire the
+      // worker and its WebGL context as soon as the valley is opaque.
+      preview.reveal().onfinish = () => { stop(); stop = () => {}; };
       window.dispatchEvent(new Event("watershed-settling"));
       performance.mark("watershed-flight");
       return land(0, eye);
@@ -214,10 +224,10 @@ export function descent(remaining: (tilt: number) => number, takeOrbit: () => vo
     elapsed += step;
     previous = now;
     if (dismissed || reduce.matches || arc >= duration) {
-      land(1, eyeAt(elapsed));
+      land(1, eyeAt(elapsed, route()));
       settle();
       return;
     }
-    land(glide(arc / duration), eyeAt(elapsed));
+    land(glide(arc / duration), eyeAt(elapsed, route()));
   };
 }

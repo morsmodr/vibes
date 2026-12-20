@@ -1,9 +1,28 @@
+import { Vector3 } from "three/src/math/Vector3.js";
+import { valleyFocus } from "../terrain.ts";
+import { riverCell } from "./framing.ts";
+import { fitHomes } from "./landing.ts";
+import { course } from "./approach.ts";
 import { vapor } from "./vapor.ts";
 import { clouds } from "./cloudbank.ts";
 import type { Frame, Surface, Valley } from "./approach.ts";
 import { approach } from "./preview.ts";
 
 type Opening = { canvas: OffscreenCanvas; frame: Frame; valley: Valley };
+
+function survey({ heights, homes, frame }: Surface & { frame: Frame }, depth: Float32Array, focus: { x: number; y: number }) {
+  const n = Math.sqrt(heights.length), cell = 256 / n, half = (n - 1) / 2;
+  const index = (x: number) => Math.max(0, Math.min(n - 1, Math.round(x / cell + half)));
+  const ground = (x: number, z: number) => heights[index(z) * n + index(x)];
+  const at = riverCell(n, focus.x, depth);
+  const x = at >= 0 ? at % n : focus.x, y = at >= 0 ? Math.floor(at / n) : focus.y;
+  const river = new Vector3((x - half) * cell, 29, (y - half) * cell);
+  const roofs = (homes ?? []).map(h => new Vector3((h.x - half) * cell,
+    heights[h.y * n + h.x] + 1.8, (h.y - half) * cell));
+  const { eye, target } = fitHomes(river, roofs, ground, frame.cssWidth, frame.cssHeight,
+    1 / Math.tan(27 * Math.PI / 180), -frame.inset);
+  return course(eye, target);
+}
 
 self.onmessage = ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) => {
   let banks: ImageBitmap[] | undefined;
@@ -17,18 +36,35 @@ self.onmessage = ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) =>
     const field = clouds(valley);
     self.postMessage(field, [field.data.buffer]);
   }
-  let wet = false;
+  let wet: (Surface & { depth: Float32Array }) | undefined;
+  let focus: { x: number; y: number } | undefined;
+  let previous = 0;
+  function travel(now: number) {
+    if (now - previous >= 30) {
+      previous = now;
+      flight?.draw();
+    }
+    requestAnimationFrame(travel);
+  }
   let flight: ReturnType<typeof approach>;
   self.onmessage = ({ data }: MessageEvent<(Surface & { frame: Frame }) | Frame>) => {
     if (!("heights" in data)) {
       if (!flight) return;
+      if (wet && focus) {
+        const resized = { ...wet, frame: data };
+        flight.resize(data, survey(resized, wet.depth, focus));
+        return;
+      }
       flight.resize(data);
-      if (wet) return;
     } else {
       if (!flight) flight = approach(canvas, data.frame, valley, data);
-      else if (data.depth) flight.wet(data);
       if (!flight) return;
-      wet = !!data.depth;
+      if (data.depth) {
+        focus ??= valleyFocus(data.heights, Math.sqrt(data.heights.length));
+        flight.wet(data, survey(data, data.depth, focus));
+        wet = { ...data, depth: data.depth };
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(travel);
+      }
     }
     if (!wet) {
       try {
@@ -36,6 +72,10 @@ self.onmessage = ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) =>
         self.postMessage(dry, [dry]);
       } catch {
         // If transfer is unavailable the final water draw will reveal it.
+      }
+      if ("heights" in data && !focus) {
+        focus = valleyFocus(data.heights, Math.sqrt(data.heights.length));
+        self.postMessage({ focus });
       }
       return;
     }

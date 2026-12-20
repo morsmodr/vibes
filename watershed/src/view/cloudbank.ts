@@ -95,7 +95,7 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
   relief.style.cssText = "position:absolute;inset:0;opacity:0";
   const ground = document.createElement("canvas");
   ground.style.cssText = "position:absolute;inset:0;width:100%;height:100%;opacity:0";
-  relief.append(ground);
+
   function showGround(bitmap: ImageBitmap) {
     const dry = document.createElement("canvas");
     dry.width = bitmap.width;
@@ -139,7 +139,7 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
       if (flight) flight.startTime = start;
     }
   }
-  backdrop.append(relief);
+  backdrop.append(relief, ground);
 
   if (animate) title.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 205, easing: "ease-in-out" });
   performance.mark("watershed-sky");
@@ -187,6 +187,8 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
       }), { duration, fill: "both", delay: i ? -duration * (.045 + i / 3) : 0 });
       flight.startTime = start;
     }
+    // Let the detailed banks replace the first-paint grain as they form.
+    dawn?.animate([{ opacity: 1 }, { opacity: .22 }], { duration: 590, fill: "forwards" });
     mist.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 315 });
     performance.mark("watershed-clouds");
   }
@@ -202,10 +204,11 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
     backdrop.style.maskImage = "linear-gradient(transparent, transparent 29%, black 69%, black)";
     backdrop.style.maskSize = "100% 350%";
     backdrop.animate([{ maskPosition: "0 100%" }, { maskPosition: "0 0%" }],
-      { duration: 370, fill: "both", easing: "ease-out" });
-    backdrop.animate([{ opacity: 1 }, { opacity: 0 }],
-      { duration: 265, easing: "cubic-bezier(.28,.18,.6,.84)", fill: "forwards" });
+      { duration: 480, fill: "both", easing: "ease-out" });
+    const fade = backdrop.animate([{ opacity: 1 }, { opacity: 0 }],
+      { duration: 340, easing: "ease-in-out", fill: "forwards" });
     mist.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 630, easing: "cubic-bezier(.32,.02,.57,1)", fill: "forwards" });
+    return fade;
   }
   return { start, sky, ground, relief, showGround, summits, layers, clearTitle, reveal,
     obscured: () => parseFloat(getComputedStyle(backdrop).opacity) > .2 };

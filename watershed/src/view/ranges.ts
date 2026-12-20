@@ -1,6 +1,6 @@
 import { subdivide } from "./subdivide.ts";
 import { balance, bearing, warmth } from "./light.ts";
-import { seededRandom } from "../random.ts";
+import { horizon } from "./horizon.ts";
 import { basin, key } from "./place.ts";
 import { positionWorld, smoothstep, texture } from "three/tsl";
 import { ground } from "./ground.ts";
@@ -38,12 +38,7 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   const color = new THREE.Color();
   const grass = new THREE.Color(basin ? "#b6703e" : "#738d61"), rock = new THREE.Color(basin ? "#a95f45" : "#586e6c");
 
-  // The relief under the headwaters gives each catchment its own skyline.
-  // Read once at generation so moving soil never shifts the mountains.
-  const height = (x: number) => heights[Math.floor(n * 0.23) * n + Math.floor(n * x)];
-  const phase = height(0.24) * 1.73 + height(0.72);
-  const shift = Math.sin(phase);
-  const left = saddle - 162 + 44 * shift, right = saddle + 176 + 33 * Math.cos(phase);
+  const { noise, ridgeHeight } = horizon({ key, basin, bearing, balance, warmth }, heights, n);
   const ice = new THREE.Color(basin ? "#fdba64" : "#fff8ed"), slate = new THREE.Color(basin ? "#b96332" : "#465d67");
 
   // Subcell sampling avoids steps where the widening rings no longer
@@ -60,7 +55,7 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
     const px = THREE.MathUtils.clamp((x * scale + half) / cell, 0, n - 1);
     const pz = THREE.MathUtils.clamp((z * scale + half) / cell, 0, n - 1);
     const blend = THREE.MathUtils.smoothstep(d, 0, 38 + 18 * warp);
-    const far = ridgeHeight(x, z, d, phase, left, right);
+    const far = ridgeHeight(x, z, d);
     const h = blend === 1 ? far : THREE.MathUtils.lerp(read(heights, 1, 0, px, pz), far, blend);
     pos.setXYZ(index, x, h, z);
     color.copy(grass).lerp(rock, THREE.MathUtils.smoothstep(d, 0, 220));
@@ -198,120 +193,4 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   const damp = texture(soil, p.div(n * cell).add(0.5)).rg.mul(smoothstep(0, 9, beyond).oneMinus());
   const mesh = new THREE.Mesh(geometry, ground(damp.r, damp.g, beyond));
   return { mesh, patch, build };
-}
-
-// Independent, seeded variations of relief across the distant folds.
-const saddle = bearing * 585;
-const lattice = Float32Array.from({ length: 256 * 256 }, seededRandom(key ^ 0x427ac));
-function noise(x: number, z: number) {
-  const a = Math.floor(x), b = Math.floor(z);
-  const l = a & 255, r = (a + 1) & 255, t = (b & 255) * 256, d = ((b + 1) & 255) * 256;
-  const { smoothstep, lerp } = THREE.MathUtils;
-  const u = smoothstep(x - a, 0, 1), v = smoothstep(z - b, 0, 1);
-  return 2 * lerp(lerp(lattice[t + l], lattice[t + r], u), lerp(lattice[d + l], lattice[d + r], u), v) - 1;
-}
-
-// Broken ridgelines rise in successive folds, well behind the playable foothills.
-function ridgeHeight(x: number, z: number, distance: number, phase: number, left: number, right: number) {
-  const shift = Math.sin(phase);
-  const range = THREE.MathUtils.smoothstep(distance, 35, 670);
-  const fold = 0.5 + 0.5 * noise(x * 0.0051, z * 0.0069);
-  // The main divide splits around a low, sunlit pass. Offset the subsidiary
-  // peaks along the ridge so they separate as the camera orbits.
-  const ridge = (cx: number, cz: number, width: number, height: number) => {
-    // Meet the long dip slope and shorter scarp at a sharp crest.
-    const along = THREE.MathUtils.clamp((x - cx) / width, -1.5, 1.5);
-    const across = (z - cz + 0.29 * (x - cx)) / 157;
-    const r = Math.sqrt(along * along * (0.94 + 0.26 * Math.sign(cx) * along)
-      + across * across * 1.08);
-    const t = Math.max(0, 1 - r);
-    return height * t * (1.14 - 0.06 * t);
-  };
-  const headwaters = z < -190 ? Math.max(
-    ridge(left, -426, 153 + 28 * shift, 92 + 42 * balance),
-    ridge(left - 83, -440, 141, 65 + 26 * Math.cos(phase)),
-    ridge(right, -388, 141 - 23 * shift, 87 - 32 * balance),
-    ridge(right + 91, -442, 141, 63 - 20 * shift),
-  ) : 0;
-  // Follow a lower, broken escarpment around the flanks. Leave a
-  // saddle downstream, where the river can run out of the valley.
-  const shoulder = THREE.MathUtils.smoothstep(distance, 115, 250)
-    * (1 - THREE.MathUtils.smoothstep(distance, 300, 495))
-    * THREE.MathUtils.smoothstep(z, -370, -140)
-    * THREE.MathUtils.smoothstep(Math.abs(x - saddle), 32, 180);
-  const divide = headwaters + shoulder * (basin ? 81 : 66) * THREE.MathUtils.smoothstep(fold, 0.24, 0.93);
-  const bench = 16 * noise(x * 0.009, z * 0.0068 + 37);
-  let u = x + phase * 2 + 56 * fold, w = z + bench;
-  let v = 0;
-  for (let i = 0, a = 0.5; i < 5; i++, a *= 0.53) {
-    const footprint = distance * (1 << i);
-    const resolved = 1 - THREE.MathUtils.smoothstep(footprint, 760, 2250);
-    if (!resolved) {
-      v += a * 0.61;
-      continue;
-    }
-    v += a * (0.61 + resolved * (0.39 - Math.abs(noise(u * 0.0102, w * 0.0117))));
-    const next = u * 1.63 - w * 1.17;
-    w = w * 1.63 + u * 1.17;
-    u = next;
-  }
-  // Subsidiary ridges run across the lower watershed. Skew the
-  // watershed divide so a reverse orbit sees a broken line of spurs.
-  const drift = noise(x * 0.0047 + phase, z * 0.0045) * 0.56;
-  const cut = noise(x * 0.0082 + drift, z * 0.0054 + drift);
-  // Round off cuts narrower than the outer mesh can resolve.
-  const spur = Math.max(0, 0.55 - Math.sqrt(cut * cut + 0.006 + 0.04 * range));
-  const rim = THREE.MathUtils.smoothstep(distance, 36, 186);
-  const folds = (45 + range * 74) * Math.max(0, v - 0.23) * (0.42 + 0.58 * fold)
-    + rim * spur * spur * (basin ? 62 : 98) * (0.36 + fold)
-      * (1 - THREE.MathUtils.smoothstep(divide, 0, 86));
-  if (basin) {
-    // Eroded caprock leaves a group of isolated pillars off one shoulder.
-    const flank = balance > 0 ? right : left;
-    const pillar = (cx: number, cz: number, r: number) => {
-      // Intersect joint planes for a chipped cap and a second, wider
-      // step of hard rock above the talus.
-      const u = (x - cx) / r, w = (z - cz) / r;
-      const t = Math.max(Math.abs(u + 0.21 * w), Math.abs(w - 0.17 * u),
-        (Math.abs(u) + Math.abs(w)) * 0.72);
-      if (t >= 2) return 0;
-      const joints = noise(x * 0.09, z * 0.082);
-      const face = t + 0.088 * joints + 0.155 * noise(x * 0.04, z * 0.035);
-      const cap = 1 - THREE.MathUtils.smoothstep(face, 0.42, 0.54);
-      return 0.36 * (1 - THREE.MathUtils.smoothstep(face, 0.46, 1.56))
-        + 0.21 * (1 - THREE.MathUtils.smoothstep(face, 0.72, 0.82))
-        + 0.43 * cap;
-    };
-    const towers = z < -205 ? Math.max(
-      (81 + warmth * 31) * pillar(flank, -339, 67),
-      (102 - warmth * 39) * pillar(flank * 0.55, -292, 35),
-      (77 + 12 * shift) * pillar(flank * 1.48, -352, 39),
-    ) : 0;
-    // Widen the transition across distant, coarser rings to suppress needles.
-    // Let long banks of resistant sandstone reappear outside the
-    // headwaters. Interrupt the ledges at washes instead of making
-    // the central plateau repeat in every direction.
-    const terrace = THREE.MathUtils.smoothstep(distance, 17, 96)
-      * (1 - THREE.MathUtils.smoothstep(divide, 0, 38));
-    const shelf = 27 * noise(x * 0.007 - 23, z * 0.004 + drift);
-    const fissure = Math.abs(noise(x * 0.042 + drift, z * 0.032));
-    const extent = divide * 0.78 + folds + bench + terrace * (14 + shelf)
-      + (0.27 - fissure) * 9 * (1 - THREE.MathUtils.smoothstep(distance, 300, 445));
-    const blur = 1 + 7 * terrace + 29 * THREE.MathUtils.smoothstep(distance, 290, 605);
-    const steps = (29 - 8 * terrace) * THREE.MathUtils.smoothstep(extent, 45 - blur, 55 + blur)
-      + 37 * THREE.MathUtils.smoothstep(extent, 87 - blur, 96 + blur);
-    const cap = towers * (0.98 + 0.024 * noise(x * 0.108, z * 0.064));
-    return 4 + folds * (0.28 + 0.39 * terrace) + Math.max(cap, steps);
-  }
-  if (!divide) return 4 + folds;
-  // Steep ravines descend from a broken crest. Keep the strongest cuts
-  // on the main divide where the camera can resolve their silhouettes.
-  const spurX = x + 0.27 * z + 41 * fold;
-  const ravine = Math.abs(noise(spurX * 0.031, z * 0.011));
-  const rib = Math.abs(noise(spurX * 0.083 + ravine * 0.68, z * 0.027));
-  const chute = Math.abs(noise(spurX * 0.177 + rib * 0.52, z * 0.056));
-  const h = 4 + folds + divide * (0.73 + 1.01 * v - ravine * 0.61 - rib * 0.34 - chute * 0.135);
-  // Ease the tallest summits back into the opening frame without a flat cap.
-  const excess = Math.max(0, h - 127);
-  return h - 0.8 * excess * excess / (excess + 20);
 }
