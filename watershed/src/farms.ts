@@ -19,6 +19,8 @@ export interface Farm {
   y: number;
   health: number; // 0..1
   state: FarmState;
+  name?: string; // how a loss sentence names the field, from its setting
+  cause?: "drowned" | "withered"; // set when it dies
 }
 
 /** Mean and max depth over a disc, and the ground's height range. */
@@ -39,16 +41,16 @@ function survey(sim: Water, cx: number, cy: number, r: number) {
   return { meanDepth: sum / count, maxDepth, relief: hi - lo };
 }
 
-/** Why a farm can't go here, or null if it can. */
+/** Why a field can't go here, or null if it can. */
 export function placementProblem(sim: Water, farms: Farm[], x: number, y: number): string | null {
-  if (farms.length >= MAX_FARMS) return "No farms left to place";
+  if (farms.length >= MAX_FARMS) return "No fields left to plant";
   const cells = sim.n / 256; // cells per world unit
   const margin = (FARM_RADIUS + 2) * cells;
   if (x < margin || y < margin || x >= sim.n - margin || y >= sim.n - margin) return "Too close to the edge";
-  if (farms.some((f) => Math.hypot(f.x - x, f.y - y) < FARM_RADIUS * 2.5 * cells)) return "Too close to another farm";
+  if (farms.some((f) => Math.hypot(f.x - x, f.y - y) < FARM_RADIUS * 2.5 * cells)) return "Too close to another field";
   const s = survey(sim, x, y, Math.round(FARM_RADIUS * cells));
-  if (s.meanDepth > WET_DEPTH) return "Too wet to farm here";
-  if (s.relief > 7) return "Too steep to farm here";
+  if (s.meanDepth > WET_DEPTH) return "Too wet for a field here";
+  if (s.relief > 7) return "Too steep for a field here";
   return null;
 }
 
@@ -63,7 +65,7 @@ export function updateFarms(sim: Water, farms: Farm[], dt: number, dryness: numb
     else f.state = dryness === 0 || survey(sim, f.x, f.y, Math.round(WET_RADIUS * cells)).maxDepth >= WET_DEPTH ? "damp" : "dry";
     const rate = f.state === "flooded" ? -DROWN : f.state === "damp" ? GROW : -WITHER * dryness;
     f.health = Math.min(1, f.health + rate * dt);
-    if (f.health <= 0) { f.health = 0; f.state = "dead"; }
+    if (f.health <= 0) { f.health = 0; f.cause = f.state === "flooded" ? "drowned" : "withered"; f.state = "dead"; }
     if (f.state === "damp") harvest += f.health * dt;
   }
   return harvest;

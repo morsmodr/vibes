@@ -7,31 +7,35 @@
 
 import { brush, flatten, type Rect } from "./terrain.ts";
 import { createWorld, DT } from "./game.ts";
-import { phaseAt, SEASON_SECONDS, WEATHER } from "./weather.ts";
+import { phaseAt, SEASON_SECONDS, SEASONS, WEATHER, type PhaseKind } from "./weather.ts";
 import { FARM_RADIUS, placementProblem, updateFarms } from "./farms.ts";
 import type { Action, Outcome, Year, YearState } from "./contract.ts";
 import { earthCost, patch, trySpend } from "./earthworks.ts";
-import { EARTH_LIMIT, RULE_STEPS, SEASON_STEPS } from "./tuning.ts";
+import { nearestWater, placeHomes, setting, soakHome, type Home } from "./houses.ts";
+import { EARTH_LIMIT, FIELD_HOME_DISTANCE, HOME, RULE_STEPS, SEASON_STEPS } from "./tuning.ts";
 
 export const N = 256; // every game runs the 256×256 CPU simulation
 export const STEPS_PER_RUN_SECOND = SEASON_STEPS / SEASON_SECONDS;
-const SEASONS = 3;
+const EDIT_NEAR = 24; // cells: an edit this close to a loss in calm weather is named as its cause
 
 /** A year as createYear makes it: the contract's Year, plus what the rules keep for themselves. */
 export interface YearRun extends Year {
+  game: YearState & { homes: Home[] };
   seed: number;
   played: number; // water steps played this year, not counting planning
+  edits: { x: number; y: number; type: "dig" | "fill" | "plant" }[]; // where the player moved earth
 }
 
 export function createYear(seed: number): YearRun {
   const world = createWorld(N, seed);
-  const game: YearState = {
+  const game: YearRun["game"] = {
     time: 0, harvest: 0, farms: [], ended: false,
     mode: "planning", season: 0,
     earth: { limit: EARTH_LIMIT, used: 0 },
-    homes: [], losses: [], result: null,
+    homes: placeHomes(seed, N, world.sim.terrain, world.sim.depth),
+    losses: [], result: null,
   };
-  return { ...world, game, seed, played: 0 };
+  return { ...world, game, seed, played: 0, edits: [] };
 }
 
 const inMap = (x: number, y: number) => Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x <= N - 1 && y <= N - 1;
@@ -55,7 +59,8 @@ export function act(year: Year, action: Action): Outcome {
   if (action.type === "plant") {
     x = Math.round(x);
     yy = Math.round(yy);
-    const problem = placementProblem(sim, g.farms, x, yy);
+    const problem = placementProblem(sim, g.farms, x, yy)
+      ?? (g.homes.some((h) => Math.hypot(h.x - x, h.y - yy) < FIELD_HOME_DISTANCE) ? "Too close to a home" : null);
     if (problem) return { problem };
     rect = flatten(sim.terrain, N, x, yy, FARM_RADIUS + 1, FARM_RADIUS + 4);
   } else {
@@ -71,7 +76,8 @@ export function act(year: Year, action: Action): Outcome {
     return { problem: action.type === "plant" ? "Not enough earth left to level a field" : "Not enough earth left" };
   }
   g.earth = earth;
-  if (action.type === "plant") g.farms.push({ x, y: yy, health: 0.6, state: "dry" });
+  y.edits.push({ x, y: yy, type: action.type });
+  if (action.type === "plant") g.farms.push({ x, y: yy, health: 0.6, state: "dry", name: fieldName(y, x, yy) });
   sim.terrainChanged?.(rect);
   return { rect };
 }
@@ -92,19 +98,65 @@ export function advanceYear(year: Year, count: number): void {
     if (y.played % RULE_STEPS !== 0) continue;
 
     // One rule tick.
-    g.harvest += updateFarms(sim, g.farms, RULE_STEPS / STEPS_PER_RUN_SECOND, weather.dryness);
+    const dt = RULE_STEPS / STEPS_PER_RUN_SECOND;
     g.time = y.played / STEPS_PER_RUN_SECOND;
+    const alive = g.farms.filter((f) => f.state !== "dead");
+    g.harvest += updateFarms(sim, g.farms, dt, weather.dryness);
+    for (const f of alive) {
+      if (f.state !== "dead") continue;
+      const verb = f.cause === "drowned" ? "drowned" : "withered";
+      g.losses.push({ atSec: g.time, kind: "field", x: f.x, y: f.y, reason: because(y, `The ${f.name} field ${verb}`, f.x, f.y, verb) });
+    }
+    for (const h of g.homes) {
+      if (!soakHome(h, N, sim.depth, dt)) continue;
+      h.loss = { atSec: g.time, reason: because(y, `The ${h.name} home flooded`, h.x, h.y, "flooded") };
+      g.losses.push({ atSec: g.time, kind: "home", x: h.x, y: h.y, reason: h.loss.reason });
+    }
     if (y.played === (g.season + 1) * SEASON_STEPS) endSeason(y);
   }
 }
 
 function endSeason(y: YearRun): void {
   const g = y.game;
-  if (g.season < SEASONS - 1) {
+  if (g.season < SEASONS.length - 1) {
     g.season = (g.season + 1) as 1 | 2;
     g.mode = "planning";
     return;
   }
   g.mode = "over";
   g.ended = true;
+}
+
+/** Names a new field by its setting, as homes are named: "riverside", then "second riverside". */
+function fieldName(y: YearRun, x: number, yy: number): string {
+  const { distance, surface } = nearestWater(N, y.sim.terrain, y.sim.depth, HOME.maxDistance);
+  const i = yy * N + x;
+  const name = setting(distance[i], y.sim.terrain[i] - surface[i]);
+  const same = y.game.farms.filter((f) => f.name?.endsWith(name)).length;
+  return same === 0 ? name : `${["second", "third", "fourth", "fifth"][same - 1]} ${name}`;
+}
+
+/**
+ * Finishes a loss sentence with its cause, from what the player saw: the weather and season it
+ * happened in, or in calm and drought the player's own earthworks beside it.
+ */
+function because(y: YearRun, subject: string, x: number, yy: number, verb: "flooded" | "drowned" | "withered"): string {
+  const season = SEASONS[y.game.season].toLowerCase();
+  const index = phaseAt(y.phases, y.game.time);
+  const kind: PhaseKind = y.phases[index].kind;
+  if (kind === "rain" || kind === "storm" || (verb === "withered" && kind === "drought")) {
+    // "the second summer storm" when the season has more than one.
+    const from = y.game.season * SEASON_SECONDS, to = from + SEASON_SECONDS;
+    const same = y.phases.filter((p) => p.kind === kind && p.end > from && p.start < to);
+    const nth = same.length > 1 ? `${["first", "second", "third", "fourth", "fifth"][same.indexOf(y.phases[index])] ?? "last"} ` : "";
+    return `${subject} in the ${nth}${season} ${kind}.`;
+  }
+  if (verb === "withered") return `${subject}, too far from water in the calm ${season}.`;
+  let near: YearRun["edits"][number] | null = null, best = EDIT_NEAR;
+  for (const e of y.edits) {
+    const d = Math.hypot(e.x - x, e.y - yy);
+    if (d <= best) { best = d; near = e; }
+  }
+  if (near) return `${subject} after ${{ dig: "the ground beside it was dug", fill: "earth was piled beside it", plant: "a field was levelled beside it" }[near.type]}.`;
+  return `${subject} when the river rose in the ${kind === "calm" ? `calm ${season}` : `${season} drought`}.`;
 }

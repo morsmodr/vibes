@@ -13,3 +13,22 @@ export const RULE_STEPS = 4;
 
 /** Earth the player may move in a year: the sum of height changes over cells at 256². */
 export const EARTH_LIMIT = 3000;
+
+/** Homes (src/houses.ts). Distances in cells at 256², heights and depths in world units. */
+export const HOME = {
+  margin: 12, // from the map's edge
+  spacing: 24, // between homes
+  minDistance: 4, // from the nearest visible water when the year starts
+  maxDistance: 18,
+  minHeight: 0.3, // above that water's surface: close enough for a flood to reach
+  maxHeight: 3,
+  maxRelief: 1.5, // ground height range within 2 cells: level enough to build on
+  dryDepth: 0.05, // deepest water allowed within 2 cells
+  floodDepth: 0.3, // mean depth on the home's 3×3 cells that counts as standing water
+  floodSeconds: 3, // run seconds of standing water that lose the home
+  riversideDistance: 7, // naming: within this of water is "riverside"
+  hillsideHeight: 1.8, // naming: otherwise this high above water is "hillside", lower is "lowland"
+};
+
+/** Fields keep this far from a home's centre, so levelling one never moves a home's ground. */
+export const FIELD_HOME_DISTANCE = 12;
