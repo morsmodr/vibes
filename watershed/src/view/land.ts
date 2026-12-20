@@ -145,15 +145,31 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   let stones: ReturnType<typeof talus> | undefined;
   let floodplain: ReturnType<typeof nearestWater> | undefined;
   let trees: ReturnType<typeof groves> | undefined;
-  // Keep the clouds moving and input responsive through the expensive
-  // first pass. Finish all geometry before compiling any part of the scene.
-  function* prepare(waterDepth: Float32Array) {
-    const all = { x0: 0, y0: 0, w: n, h: n };
-    update(all);
-    yield;
+  // The ground and its perimeter don't depend on water. Start them on
+  // receipt of the carved grid, even if the 600 warm-up steps are pending.
+  const all = { x0: 0, y0: 0, w: n, h: n };
+  let prepared = false, preparing = false, changed = false;
+  function* dry() {
+    for (let y = 0; y < n; y += 48) {
+      update({ x0: 0, y0: y, w: n, h: Math.min(48, n - y) });
+      yield;
+    }
     refreshLight(all);
     yield* ranges.build();
-    yield;
+    prepared = true;
+    if (changed) refreshGround();
+    performance.mark("watershed-mesh");
+    if (!waterDepth) scene.userData.primeGround?.();
+  }
+  function refreshGround() {
+    changed = true;
+    if (!prepared) return;
+    update(all);
+    refreshLight(all);
+    ranges.patch();
+    texture.needsUpdate = true;
+  }
+  function* finish(waterDepth: Float32Array) {
     stones = talus(n, cell, heights, waterDepth);
     yield;
     // The mature vegetation follows the initial river, even after a diversion.
@@ -198,23 +214,30 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       if (cost < best) { best = cost; target = i; }
     }
     if (target >= 0) aim(target % n, Math.floor(target / n));
+    delete scene.userData.firstWater;
   }
-  let preparing = false;
-  scene.userData.firstWater = () => {
-    if (preparing || !waterDepth) return;
-    preparing = true;
-    const work = prepare(waterDepth);
+  function run(work: Generator) {
     function advance() {
-      const until = performance.now() + 8;
+      const until = performance.now() + 7;
       while (!work.next().done) {
         if (!study && performance.now() >= until) {
-          setTimeout(advance, 0);
+          const tasks = (globalThis as { scheduler?: { yield?(): Promise<void> } }).scheduler;
+          if (tasks?.yield) void tasks.yield().then(advance);
+          else setTimeout(advance, 0);
           return;
         }
       }
-      delete scene.userData.firstWater;
+      preparing = false;
     }
+    preparing = true;
     advance();
+  }
+  const prepareGround = () => run(dry());
+  scene.userData.firstWater = () => {
+    if (preparing || !waterDepth) return;
+    if (!prepared) prepareGround();
+    if (!prepared) return;
+    run(finish(waterDepth));
   };
   const geometry = gridGeometry(n, cell);
   const pos = geometry.attributes.position as THREE.BufferAttribute;
@@ -333,6 +356,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   scene.add(mesh, ranges.mesh);
 
   return {
+    prepareGround, refreshGround,
     /** Ground heights as a texture, for shaders. */
     texture,
     /** Shows the cells of rect after their heights changed. */

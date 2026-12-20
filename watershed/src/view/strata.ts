@@ -1,6 +1,7 @@
 import * as THREE from "three/webgpu";
 import { dFdx, dFdy, dot, mix, normalWorldGeometry, positionWorld, texture, vec2, vec3 } from "three/tsl";
 import { basin, key } from "./place.ts";
+import { surfaces } from "./startup.ts";
 
 // The two tangent slopes and the occluded rock tone share a mip chain.
 // Use relative URLs so a valley only requests the two tiles it needs.
@@ -15,10 +16,7 @@ async function tile(url: URL) {
   map.anisotropy = 2;
   return map;
 }
-const [rock, soil] = await Promise.all([
-  tile(basin ? new URL("./surfaces/cliff_side.jpg", import.meta.url) : new URL("./surfaces/marble_cliff_04.jpg", import.meta.url)),
-  tile(basin ? new URL("./surfaces/aerial_ground_rock.jpg", import.meta.url) : new URL("./surfaces/aerial_grass_rock.jpg", import.meta.url)),
-]);
+const [rock, soil] = await Promise.all(surfaces.map(tile));
 
 // Align the hard beds across faces and outcrops. Resolve splits along the
 // two horizontal axes, cutting over sharply to avoid soft double images.

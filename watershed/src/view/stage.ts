@@ -68,17 +68,25 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       height = innerHeight;
       end = fit();
     };
-    fly = descent((t, eye) => {
-      // Carry the turn in one direction. Ease the horizontal sweep
-      // before the horizon arrives so the pass settles without a recoil.
+    const remaining = (tilt: number) => {
+      const dx = end.eye.x - end.target.x, dz = end.eye.z - end.target.z;
+      const pitch = Math.atan2(end.eye.y - end.target.y, Math.hypot(dx, dz));
+      return Math.hypot(tilt - pitch, .58 * (Math.atan2(dx, dz) - .064));
+    };
+    fly = descent(remaining, (t, eye) => {
       controls.target.set(end.target.x * t, 12 + 17 * t, end.target.z * t);
       const dx = end.eye.x - end.target.x, dz = end.eye.z - end.target.z;
       const yaw = Math.atan2(dx, dz);
-      const turn = t * (1.6 - 0.6 * t);
-      const angle = THREE.MathUtils.lerp(Math.atan2(eye.x, eye.z), yaw, turn);
-      const radius = THREE.MathUtils.lerp(Math.hypot(eye.x, eye.z), Math.hypot(dx, dz), turn);
+      const angle = THREE.MathUtils.lerp(Math.atan2(eye.x, eye.z), yaw, t);
+      // Pull out of a dive along an arc. Interpolating horizontal and
+      // vertical distances independently backed away on the last part.
+      const above = eye.y - 12;
+      const far = Math.hypot(eye.x, eye.z), near = Math.hypot(dx, dz);
+      const tilt = THREE.MathUtils.lerp(Math.atan2(above, far), Math.atan2(end.eye.y - 29, near), t);
+      const distance = THREE.MathUtils.lerp(Math.hypot(above, far), Math.hypot(end.eye.y - 29, near), t);
+      const radius = Math.cos(tilt) * distance;
       camera.position.set(controls.target.x + Math.sin(angle) * radius,
-        end.eye.y + (eye.y - end.eye.y) * (1 - t) ** 1.72, controls.target.z + Math.cos(angle) * radius);
+        controls.target.y + Math.sin(tilt) * distance, controls.target.z + Math.cos(angle) * radius);
       camera.lookAt(controls.target);
       camera.updateMatrixWorld();
       if (t === 1) fly = undefined;
@@ -132,12 +140,22 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   resize();
 
   let startup: "idle" | "warming" | "ready" = study ? "ready" : "idle";
+  // Compile the real terrain, range and sky materials during warm-up.
+  // A delayed bundle can miss this window, in which case compile once below.
+  let groundPass: Promise<void> | undefined;
+  scene.userData.primeGround = () => {
+    if (startup !== "idle") return;
+    groundPass = renderer.compileAsync(scene, camera)
+      .then(() => { performance.mark("watershed-ground-shaders"); })
+      .catch(() => { /* The full scene pass below also covers the ground. */ });
+  };
   async function prepare() {
     startup = "warming";
     // Keep the browser from waiting on an unfinished swap chain while
     // it composites the clouds. Prime shadow and colour passes together.
     canvas.style.visibility = "hidden";
     try {
+      if (groundPass) await groundPass;
       await renderer.compileAsync(scene, camera);
       renderer.render(scene, camera);
       const context = renderer.getContext() as GPUCanvasContext | WebGL2RenderingContext;
@@ -156,6 +174,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     } catch (error) {
       console.warn("Falling back to first-frame compilation", error);
     } finally {
+      performance.mark("watershed-live");
       canvas.style.visibility = "";
       startup = "ready";
     }

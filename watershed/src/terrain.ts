@@ -58,6 +58,19 @@ const smoothstep = (a: number, b: number, x: number) => {
 
 export const MAX_HEIGHT = 56;
 
+// Observe one synchronous world build without changing the rules API. The
+// worker only sees a copy. Never leave an observer installed for a replay.
+let carved: ((heights: Float32Array) => void) | undefined;
+export function withTerrainSnapshot<T>(snapshot: NonNullable<typeof carved>, build: () => T): T {
+  const previous = carved;
+  carved = snapshot;
+  try {
+    return build();
+  } finally {
+    carved = previous;
+  }
+}
+
 /** Heights in world units, row-major n×n (row = z, col = x). */
 export function generateTerrain(n: number, seed: number): Float32Array {
   const h = relief(n, seed);
@@ -340,6 +353,7 @@ export function carveRivers(h: Float32Array, n: number, seed: number, count = 3)
       }
     }
   }
+  carved?.(h.slice());
   return { springs, water };
 }
 

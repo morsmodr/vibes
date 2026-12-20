@@ -5,7 +5,7 @@
 import { packCurrent, waterFrame } from "./view/current.ts";
 import { recordRunoff, type Traces } from "./hud/runoff.ts";
 import { RULE_STEPS } from "./tuning.ts";
-import type { Rect } from "./terrain.ts";
+import { withTerrainSnapshot, type Rect } from "./terrain.ts";
 import type { Phase } from "./weather.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
 import { act, advanceYear, createYear, quote, type YearRecord, type YearRun } from "./year.ts";
@@ -26,6 +26,7 @@ export interface Stats {
 }
 
 export type FromWorker =
+  | { type: "ground"; heights: Float32Array }
   | { type: "terrain"; n: number; terrain: Float32Array; phases: Phase[] }
   | { type: "patch"; rect: Rect; data: Float32Array }
   | { type: "water"; buffer: ArrayBuffer }
@@ -137,7 +138,9 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
   const msg = e.data;
   if (msg.type === "init") {
     const t0 = performance.now();
-    world = createYear(msg.seed);
+    world = withTerrainSnapshot(heights => {
+      post({ type: "ground", heights }, [heights.buffer]);
+    }, () => createYear(msg.seed));
     worldMs = performance.now() - t0;
     const { n, terrain } = world.sim;
     spare = waterFrame(n * n);

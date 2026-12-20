@@ -1,3 +1,4 @@
+import "./style.css";
 import type { Action, YearState } from "./contract.ts";
 import { key as SEED, practice as PRACTICE } from "./view/place.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
@@ -32,14 +33,16 @@ import { createHud, type Tool } from "./hud/hud.ts";
 // ?cpu draws with WebGL2, as on a device without WebGPU. ?debug shows timings.
 const params = new URLSearchParams(location.search);
 const challenge = challengeAt(Date.now());
-const WEBGPU = !params.has("cpu") && !!(await navigator.gpu?.requestAdapter().catch(() => null));
+const preferGPU = !params.has("cpu") && !!navigator.gpu;
 const N = challenge.n;
 const CELL = SIZE / N; // world units per cell
 
 const valley = document.getElementById("valley")!;
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 
-const { scene, camera, controls, setRain, render, renderer, frameHomes } = await createStage(canvas, WEBGPU);
+const { scene, camera, controls, setRain, render, renderer, frameHomes } = await createStage(canvas, preferGPU);
+// Three requests the adapter and falls back to WebGL2 if unavailable.
+const WEBGPU = "isWebGPUBackend" in renderer.backend;
 
 // --- World state: a copy of the worker's ---
 
@@ -193,9 +196,18 @@ function setTool(t: Tool) {
 // --- Wiring: both paths feed the same views ---
 
 function showWorld(n: number, h: Float32Array, p: Phase[], depthAt: DepthAt, current: THREE.DataTexture) {
-  terrain = h;
+  if (!land || !terrain) {
+    terrain = h;
+    land = createLand(scene, n, CELL, terrain);
+  } else {
+    // Warm-up leaves the ground untouched. Always retain the final worker
+    // values for picking and edits if initialization ever changes them.
+    if (h.some((height, i) => height !== terrain![i])) {
+      terrain.set(h);
+      land.refreshGround();
+    }
+  }
   groundHistory.push(h.slice());
-  land = createLand(scene, n, CELL, terrain);
   scene.add(createWater(n, CELL, land.texture, depthAt, current));
   markers = createMarkers(scene, camera, n, CELL, heightAt);
   phases = p;
@@ -277,7 +289,11 @@ function workerSim() {
   const current = currentTexture(N);
   let depthTex: THREE.DataTexture | null = null;
   listen(msg => {
-    if (msg.type === "terrain") {
+    if (msg.type === "ground") {
+      terrain = msg.heights;
+      land = createLand(scene, N, CELL, terrain);
+      land.prepareGround();
+    } else if (msg.type === "terrain") {
       depthData = new Float32Array(msg.n * msg.n);
       depthTex = floatTexture(msg.n, depthData);
       const tex = depthTex;
@@ -444,6 +460,7 @@ renderer.setAnimationLoop(() => {
     landed = true;
     revealHud();
     root.inert = false;
+    performance.mark("watershed-input");
   }
   if (game && landed) {
     // Once the camera looks down, shaded ground replaces the sky behind the HUD.
