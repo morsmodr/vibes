@@ -1,6 +1,7 @@
 // What the player puts on the land: fields with their flags, and the ring under the pointer.
 // Pink marks the player's hand, so homes (which the player does not place) never carry it.
 
+import type { YearState } from "../contract.ts";
 import * as THREE from "three/webgpu";
 import { FARM_RADIUS, type Farm } from "../farms.ts";
 
@@ -48,12 +49,31 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     fields.push({ x: f.x, y: f.y, group, flag, pennant, soil });
   }
 
+  const homes: THREE.Group[] = [];
+  const wall = new THREE.BoxGeometry(3.2, 2.3, 2.8).translate(0, 0.75, 0);
+  const roof = new THREE.ConeGeometry(3, 1.9, 4).rotateY(Math.PI / 4).translate(0, 2.84, 0);
+  const slate = new THREE.MeshStandardMaterial({ color: "#37444c" });
+  const lime = new THREE.MeshStandardMaterial({ color: "#fff5dc" });
+  const soaked = new THREE.MeshStandardMaterial({ color: "#696760" });
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
   const target = new THREE.Color();
   return {
     /** Shows the fields: adds new ones, raises their flags and eases their colour toward their health. */
-    update(farms: Farm[], dt: number) {
+    update(farms: Farm[], houses: YearState["homes"], dt: number) {
+      for (const h of houses) {
+        let house = homes[h.id];
+        if (!house) {
+          house = homes[h.id] = new THREE.Group();
+          house.add(new THREE.Mesh(wall, lime), new THREE.Mesh(roof, slate));
+          house.children.forEach(part => { part.castShadow = true; });
+          house.position.set((h.x - half) * cell, heightAt(h.x, h.y), (h.y - half) * cell);
+          scene.add(house);
+        }
+        (house.children[0] as THREE.Mesh).material = h.loss ? soaked : lime;
+        house.scale.y = h.loss ? 0.6 : 1;
+      }
       while (fields.length < farms.length) addField(farms[fields.length]);
-      const ease = 1 - Math.exp(-dt * 4);
+      const ease = still.matches ? 1 : 1 - Math.exp(-dt * 4);
       farms.forEach((f, i) => {
         const v = fields[i];
         if (f.state === "dead") target.copy(FIELD.dead);
@@ -61,7 +81,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         v.soil.color.lerp(target, ease);
         v.pennant.position.y += ((f.state === "dead" ? LOWERED : 0) - v.pennant.position.y) * ease;
         const s = v.flag.scale.x;
-        v.flag.scale.setScalar(s + (1 - s) * (1 - Math.exp(-dt * 8))); // the flag goes up when the field is planted
+        v.flag.scale.setScalar(still.matches ? 1 : s + (1 - s) * (1 - Math.exp(-dt * 8))); // the flag goes up when the field is planted
         v.flag.rotation.y = Math.atan2(camera.position.x - v.group.position.x, camera.position.z - v.group.position.z); // face the camera
       });
     },

@@ -1,10 +1,14 @@
+import type { Action, YearState } from "./contract.ts";
+import { key as SEED, practice as PRACTICE } from "./view/place.ts";
+import { STEPS_PER_SECOND } from "./game.ts";
+import { STEPS_PER_RUN_SECOND } from "./year.ts";
 import * as THREE from "three/webgpu";
 import { ivec2, textureLoad } from "three/tsl";
-import type { FromWorker, GameState, Stats, ToWorker } from "./sim.worker.ts";
+import type { FromWorker, Stats, ToWorker } from "./sim.worker.ts";
 import { MAX_HEIGHT, type Rect } from "./terrain.ts";
-import { phaseAt, RUN_SECONDS, WEATHER, type Phase } from "./weather.ts";
-import { FARM_RADIUS } from "./farms.ts";
-import { challengeAt } from "./daily.ts";
+import { phaseAt, SEASON_SECONDS, WEATHER, type Phase } from "./weather.ts";
+import { FARM_RADIUS, MAX_FARMS } from "./farms.ts";
+import { challengeAt, recordResult } from "./daily.ts";
 import { createStage, SIZE } from "./view/stage.ts";
 import { createLand, floatTexture, type Land } from "./view/land.ts";
 import { createWater, type DepthAt } from "./view/water.ts";
@@ -17,8 +21,6 @@ import { createHud, type Tool } from "./hud/hud.ts";
 // ?cpu draws with WebGL2, as on a device without WebGPU. ?debug shows timings.
 const params = new URLSearchParams(location.search);
 const challenge = challengeAt(Date.now());
-const PRACTICE = params.has("seed");
-const SEED = PRACTICE ? Number(params.get("seed")) || Math.floor(Math.random() * 1e6) : challenge.seed;
 const WEBGPU = !params.has("cpu") && !!(await navigator.gpu?.requestAdapter().catch(() => null));
 const N = challenge.n;
 const CELL = SIZE / N; // world units per cell
@@ -35,7 +37,7 @@ let land: Land | null = null;
 let markers: Markers | null = null;
 let phases: Phase[] = [];
 let stats: Stats | null = null;
-let game: GameState | null = null;
+let game: YearState | null = null;
 let gameReceived = 0;
 let edits = 0; // terrain patches shown, for headless checks
 
@@ -62,11 +64,13 @@ let tool: Tool = "dig";
 const BRUSH_RADIUS = 6;
 const BRUSH_RATE = 14; // height units per second at the brush centre
 const TAP_SLOP = 10; // pixels a press may wander and still plant a field
-const TOUCH_HOLD_MS = 90; // a finger digs only after this long alone, so the first finger of a pinch leaves no dent
+// Allow the second finger of a pinch to arrive even on a slow renderer.
+// A deliberate drag starts earlier than a stationary press.
+const TOUCH_DRAG_MS = 90, TOUCH_HOLD_MS = 230;
 
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
-const pointer = { x: 0, y: 0, inside: false, down: false, touch: false, since: 0 };
+const pointer = { x: 0, y: 0, inside: false, down: false, touch: false, since: 0, startX: 0, startY: 0, dragged: false };
 const pressed = new Set<number>(); // pointers on the canvas: a second finger turns the view, so the tool lets go
 let tap: { x: number; y: number } | null = null; // where a press began, while it can still plant a field
 
@@ -99,29 +103,49 @@ function pick(): { x: number; y: number } | null {
   return null;
 }
 
+let landed = false;
+let starting = false;
+const canEdit = () => landed && !starting && game?.mode === "planning";
+function cancelTool() {
+  pointer.down = false;
+  pointer.inside = false;
+  tap = null;
+}
+addEventListener("blur", () => { pressed.clear(); cancelTool(); });
+canvas.addEventListener("lostpointercapture", (e) => {
+  if (pressed.delete(e.pointerId)) cancelTool();
+});
+
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 canvas.addEventListener("pointermove", (e) => {
   Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true });
+  if (pointer.down && Math.hypot(e.clientX - pointer.startX, e.clientY - pointer.startY) > TAP_SLOP) pointer.dragged = true;
   if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > TAP_SLOP) tap = null;
 });
 canvas.addEventListener("pointerleave", () => { pointer.inside = false; });
 canvas.addEventListener("pointerdown", (e) => {
+  if (!canEdit()) return;
   pressed.add(e.pointerId);
   Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true });
   pointer.down = false;
   pointer.touch = e.pointerType === "touch";
   pointer.since = performance.now();
+  pointer.startX = e.clientX;
+  pointer.startY = e.clientY;
+  pointer.dragged = false;
   tap = null;
   if (e.button !== 0 || pressed.size > 1) return;
   canvas.setPointerCapture(e.pointerId);
-  if (tool === "plant") tap = { x: e.clientX, y: e.clientY };
-  else pointer.down = true;
+  if (tool === "plant") {
+    if (game && game.farms.length < MAX_FARMS) tap = { x: e.clientX, y: e.clientY };
+  } else pointer.down = true;
 });
 function release(e: PointerEvent) {
   pressed.delete(e.pointerId);
   pointer.down = false;
-  const hit = tap && e.type === "pointerup" ? pick() : null;
-  if (hit) sim.farm(hit.x, hit.y);
+  const hit = tap && e.type === "pointerup" && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= TAP_SLOP
+    ? pick() : null;
+  if (hit && canEdit()) act({ type: "plant", ...hit });
   tap = null;
   if (e.pointerType === "touch") pointer.inside = false; // a finger does not hover
 }
@@ -133,6 +157,7 @@ controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MO
 controls.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
 
 function setTool(t: Tool) {
+  cancelTool();
   tool = t;
   hud.setTool(t);
 }
@@ -148,18 +173,22 @@ function showWorld(n: number, h: Float32Array, p: Phase[], depthAt: DepthAt) {
   hud.setYear(p);
 }
 
-function showGame(g: GameState) {
+function showGame(g: YearState) {
+  if (game?.mode !== g.mode) {
+    cancelTool();
+    pressed.clear();
+    starting = false;
+  }
+  if (!PRACTICE && g.result && !game?.result) {
+    // Browsers may deny even the localStorage getter. Sharing must still work.
+    try { recordResult(localStorage, g.result); } catch { /* session only */ }
+  }
   game = g;
   gameReceived = performance.now();
 }
 
-interface Sim {
-  brush(x: number, y: number, amount: number): void;
-  farm(x: number, y: number): void;
-}
-
 /** A worker runs the whole game on the CPU and streams depth into a texture. */
-function workerSim(): Sim {
+function workerSim() {
   const worker = new Worker(new URL("./sim.worker.ts", import.meta.url), { type: "module" });
   const send = (msg: ToWorker, transfer: Transferable[] = []) => worker.postMessage(msg, transfer);
   let depthData: Float32Array | null = null;
@@ -189,35 +218,40 @@ function workerSim(): Sim {
       stats = msg.stats;
     }
   };
-  send({ type: "init", n: N, seed: SEED });
-  return {
-    brush(x, y, amount) { send({ type: "brush", x, y, radius: BRUSH_RADIUS, amount }); },
-    farm(x, y) { send({ type: "farm", x, y }); },
-  };
+  send({ type: "init", seed: SEED });
+  return (action: Action) => send({ type: "action", action });
 }
 
 // --- The screen ---
 
-const day = new Date(`${challenge.day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+const day = new Date(`${challenge.day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
 const hud = createHud(document.querySelector<HTMLDivElement>("#hud")!, {
-  title: PRACTICE ? `Practice valley ${SEED}` : day,
+  title: PRACTICE ? "Practice year" : `Year ${challenge.year} · ${day}`,
   practice: PRACTICE,
   debug: params.has("debug"),
   onTool: setTool,
+  canEdit,
+  onStart() {
+    if (!canEdit()) return;
+    starting = true;
+    cancelTool();
+    act({ type: "start" });
+  },
 });
 setTool(tool);
 
-// The cloud bank covers the bottom of the canvas, so centre the view in what is left above it.
-const bank = hud.bankHeight();
+// Keep the playable valley centred as the toolbar changes height.
+
 function frameView() {
-  camera.setViewOffset(innerWidth, innerHeight, 0, bank / 2, innerWidth, innerHeight);
+  camera.setViewOffset(innerWidth, innerHeight, 0, hud.bankHeight() / 2, innerWidth, innerHeight);
 }
 addEventListener("resize", frameView); // after the stage's own listener, which resets the projection
 frameView();
+new ResizeObserver(frameView).observe(document.getElementById("bank")!);
 
 // --- Frame loop ---
 
-const sim: Sim = workerSim();
+const act = workerSim();
 
 let frames = 0, fps = 0, fpsStart = performance.now(), last = performance.now();
 const timing = { frameMs: 0 }; // exposed for headless measurement
@@ -225,7 +259,7 @@ const timing = { frameMs: 0 }; // exposed for headless measurement
   timing,
   get stats() { return stats; },
   get fps() { return fps; },
-  get game() { return game; },
+  get game() { return landed ? game : null; },
   get phases() { return phases; },
   backend: "cpu", // where the water runs
   renderer: WEBGPU ? "webgpu" : "webgl2",
@@ -241,17 +275,27 @@ renderer.setAnimationLoop(() => {
   last = t0;
   controls.update();
 
-  const hit = pick();
+  const hit = canEdit() && (tool !== "plant" || (game?.farms.length ?? 0) < MAX_FARMS) ? pick() : null;
   markers?.ring(hit, (tool === "plant" ? FARM_RADIUS + 1 : BRUSH_RADIUS) / CELL);
-  if (pointer.down && hit && (!pointer.touch || t0 - pointer.since > TOUCH_HOLD_MS)) sim.brush(hit.x, hit.y, (tool === "fill" ? 1 : -1) * BRUSH_RATE * dt);
+  const delay = pointer.dragged ? TOUCH_DRAG_MS : TOUCH_HOLD_MS;
+  if (pointer.down && hit && tool !== "plant" && (!pointer.touch || t0 - pointer.since > delay)) {
+    act({ type: tool, ...hit, radius: BRUSH_RADIUS, amount: BRUSH_RATE * dt });
+  }
 
-  if (game) {
+  if (!landed && game && document.documentElement.dataset.landed === "true") {
+    landed = true;
+    document.getElementById("hud")!.inert = false;
+  }
+  if (game && landed) {
     // Extrapolate between the worker's updates so the playhead glides.
-    const time = game.ended ? game.time : Math.min(RUN_SECONDS, game.time + Math.min(0.2, (t0 - gameReceived) / 1000));
+    const elapsed = Math.min(0.15, (t0 - gameReceived) / 1000);
+    const time = game.mode === "playing"
+      ? Math.min((game.season + 1) * SEASON_SECONDS, game.time + elapsed * STEPS_PER_SECOND / STEPS_PER_RUN_SECOND)
+      : game.time;
     hud.update(time, game);
     const rain = WEATHER[game.ended ? "calm" : phases[phaseAt(phases, time)].kind].rain / WEATHER.storm.rain;
     setRain(rain, dt);
-    markers?.update(game.farms, dt);
+    markers?.update(game.farms, game.homes, dt);
   }
 
   render();

@@ -1,51 +1,61 @@
-// The screen: one line of ink on the sky, and a bank of cloud along the bottom that holds the
-// tools and the year. Markup and state only; the look is in style.css (see design/target-frame.html).
-
+// The controls and weather share a translucent strip along the edge of the valley.
+import { formatResult, type Result } from "../daily.ts";
+import { icon } from "./icons.ts";
 import { MAX_FARMS } from "../farms.ts";
-import type { GameState } from "../game.ts";
-import { phaseAt, RUN_SECONDS, SEASON_SECONDS, SEASONS, WEATHER, type Phase } from "../weather.ts";
+import type { YearState } from "../contract.ts";
+import { phaseAt, RUN_SECONDS, SEASONS, WEATHER, type Phase } from "../weather.ts";
 import { YEAR_BASE, YEAR_HEIGHT, YEAR_WIDTH, yearPaths } from "./year.ts";
 
 export type Tool = "dig" | "fill" | "plant";
 const TOOLS: [Tool, string][] = [["dig", "Dig"], ["fill", "Fill"], ["plant", "Plant a field"]];
 
-const CLOUD_EDGE = Array.from({ length: 9 }, (_, k) =>
-  `<ellipse cx="${(k * 200 + 40 * Math.sin(k * 2.1)).toFixed(0)}" cy="${(96 + 10 * Math.sin(k * 1.3)).toFixed(0)}" rx="190" ry="${(30 + 12 * Math.sin(k * 3.7)).toFixed(0)}"/>`).join("");
+const hints = {
+  dig: "Drag to lower the ground and guide water.",
+  fill: "Drag to raise the ground and hold water back.",
+  plant: "Tap level ground near water to grow a crop.",
+};
 
 export interface HudOptions {
   title: string; // the day, or the practice valley
   practice: boolean;
   debug: boolean;
+  canEdit(): boolean;
+  onStart(): void;
   onTool(tool: Tool): void;
 }
 
-export function createHud(root: HTMLElement, { title, practice, debug, onTool }: HudOptions) {
+export function createHud(root: HTMLElement, { title, practice, debug, onTool, onStart, canEdit }: HudOptions) {
   root.innerHTML = `
     <div class="top">
       <div class="when"><div class="day">${title}</div><div class="season" id="season"></div></div>
-      <div class="harvest"><b id="harvest">0</b><span>harvest</span></div>
+      <div class="harvest"><span class="homes">${icon("home")}<span id="homes"></span></span><span id="yield" hidden><b id="harvest">0</b> harvest</span></div>
     </div>
     <div class="bank" id="bank">
-      <svg class="bank-edge" viewBox="0 0 1600 120" preserveAspectRatio="none" aria-hidden="true">
-        <filter id="soft" x="-20%" y="-60%" width="140%" height="220%"><feGaussianBlur stdDeviation="16"/></filter>
-        <g filter="url(#soft)">${CLOUD_EDGE}</g>
-      </svg>
       <div class="controls">
         <div class="tools" role="group" aria-label="Tools">
-          ${TOOLS.map(([tool, label], k) => `<button class="tool" data-tool="${tool}" aria-pressed="false" title="${label} (${k + 1})">${label}${tool === "plant" ? ` <span id="fields-left">${MAX_FARMS}</span>` : ""}</button>`).join("")}
+          ${TOOLS.map(([tool, label], k) => `<button class="tool" data-tool="${tool}" aria-pressed="false" aria-label="${label}" aria-keyshortcuts="${k + 1}" data-tip="${label} · ${hints[tool]}">${icon(tool)}</button>`).join("")}
         </div>
+        <button class="earth" data-tip="Digging, filling and levelling fields use earth. This supply lasts all year.">Earth left <b id="left"></b></button>
+        <button class="go" id="start">Start spring</button>
         <div class="notice" id="notice" role="status"></div>
       </div>
+      <details id="losses" hidden><summary></summary><ol></ol></details>
       <div class="result" id="result">
-        <div class="sum"><b id="result-harvest"></b><span id="result-line"></span></div>
-        <div class="acts">
-          <button class="go" id="again">Play again</button>
-          <button class="quiet" id="new">New valley</button>
-          ${practice ? `<button class="quiet" id="today">Today's valley</button>` : ""}
+        <div class="sum">
+          <div id="result-title"></div>
+          <strong id="result-line"></strong>
+          <div id="result-score"></div>
+          <div class="acts">
+            <button class="go" id="copy">Copy result</button>
+            <button class="quiet" id="again">Play again</button>
+            ${practice ? `<button class="quiet" id="today">Today's valley</button>` : ""}
+          </div>
+          <textarea id="share" hidden readonly aria-label="Select and copy your result"></textarea>
         </div>
+        <ol id="history"></ol>
       </div>
-      <div class="year" id="year" role="img" aria-label="The year's weather: rain above the line, drying below it">
-        <div class="names">${SEASONS.map((s, k) => `<span style="left:${((k * SEASON_SECONDS) / RUN_SECONDS) * 100}%">${s}</span>`).join("")}</div>
+      <div class="year" id="year" role="button" tabindex="0" data-tip="Blue shows rain. Gold shows drying. Pink marks your place in the year." aria-label="The year's weather: rain above the line, drying below it">
+        <div class="names" aria-hidden="true">${SEASONS.map(s => `<span>${s}</span>`).join("")}</div>
         <svg viewBox="0 0 ${YEAR_WIDTH} ${YEAR_HEIGHT}" preserveAspectRatio="none">
           <path id="wet"/><path id="dry"/><rect class="line" x="0" y="${YEAR_BASE - 0.4}" width="${YEAR_WIDTH}" height="0.8"/>
         </svg>
@@ -53,6 +63,7 @@ export function createHud(root: HTMLElement, { title, practice, debug, onTool }:
         <div class="now" id="now"></div>
       </div>
     </div>
+    <div id="hint" role="tooltip" hidden></div>
     ${debug ? `<div class="debug" id="debug"></div>` : ""}`;
 
   const $ = (id: string) => root.querySelector<HTMLElement>(`#${id}`)!;
@@ -69,29 +80,100 @@ export function createHud(root: HTMLElement, { title, practice, debug, onTool }:
 
   let yearWidth = 0;
   const measure = () => { yearWidth = year.clientWidth; };
-  addEventListener("resize", measure);
+  new ResizeObserver(measure).observe(year);
   measure();
 
-  for (const b of toolButtons) b.onclick = () => onTool(b.dataset.tool as Tool);
+  const controls = root.querySelector<HTMLElement>(".controls")!;
+  const losses = root.querySelector<HTMLDetailsElement>("#losses")!;
+  const start = root.querySelector<HTMLButtonElement>("#start")!;
+  const homes = $("homes");
+  // A tap selects a tool immediately. Its explanation never requires a second tap.
+  const hint = $("hint");
+  let hideTimer = 0;
+  let hovering: HTMLElement | undefined;
+  function dismiss() {
+    clearTimeout(hideTimer);
+    hint.hidden = true;
+    hovering = undefined;
+  }
+  function explain(el: HTMLElement, temporary = false) {
+    dismiss();
+    hint.textContent = el.dataset.tip!;
+    hint.hidden = false;
+    const box = el.getBoundingClientRect();
+    const centre = box.left + box.width / 2;
+    hint.style.left = Math.max(12, Math.min(innerWidth - hint.offsetWidth - 12, centre - hint.offsetWidth / 2)) + "px";
+    if (temporary) hideTimer = window.setTimeout(dismiss, 2800);
+  }
+  for (const el of root.querySelectorAll<HTMLElement>("[data-tip]")) {
+    el.setAttribute("aria-description", el.dataset.tip!);
+    // A layout transition under a stationary cursor can fire pointerenter.
+    el.addEventListener("pointermove", e => {
+      if (e.pointerType === "mouse" && hovering !== el) {
+        explain(el);
+        hovering = el;
+      }
+    });
+    el.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") dismiss(); });
+    el.addEventListener("focus", () => { if (el.matches(":focus-visible")) explain(el); });
+    el.addEventListener("blur", dismiss);
+    el.addEventListener("click", () => explain(el, true));
+  }
+  year.onkeydown = e => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); year.click(); }
+  };
+  addEventListener("pointerdown", dismiss, true);
+  addEventListener("resize", dismiss);
+  start.onclick = () => { if (canEdit()) { start.disabled = true; onStart(); } };
+  for (const b of toolButtons) b.onclick = () => { if (canEdit() && b.ariaDisabled !== "true") onTool(b.dataset.tool as Tool); };
   addEventListener("keydown", (e: KeyboardEvent) => {
+    if (e.key === "Escape") dismiss();
+    if (!canEdit() || toolButtons[Number(e.key) - 1]?.ariaDisabled === "true") return;
     const tool = TOOLS[Number(e.key) - 1];
     if (tool && !e.metaKey && !e.ctrlKey) onTool(tool[0]);
   });
 
-  const go = (seed: number | null) => {
+  $("again").onclick = () => location.reload();
+  if (practice) $("today").onclick = () => {
     const params = new URLSearchParams(location.search);
-    if (seed === null) params.delete("seed");
-    else params.set("seed", String(seed));
+    params.delete("seed");
+    params.delete("landscape");
     location.search = params.toString();
   };
-  $("again").onclick = () => location.reload();
-  $("new").onclick = () => go(Math.floor(Math.random() * 1e6));
-  if (practice) $("today").onclick = () => go(null);
+
+  function finish(game: YearState, result: Result) {
+    // A practice seed can also be a valid calendar date.
+    const score = practice ? { ...result, day: "practice", year: 0 } : result;
+    const text = formatResult(score);
+    write($("result-title"), practice ? "Practice year" : `Watershed, Year ${score.year}`);
+    write($("result-line"), `${score.homesSaved} of 5 homes safe`);
+    write($("result-score"), `${Number(score.harvest.toFixed(2))} harvest · ${Number(score.earthUsed.toFixed(2))} earth moved`);
+    $("history").replaceChildren(...game.losses.map(loss => {
+      const item = document.createElement("li");
+      item.textContent = loss.reason;
+      return item;
+    }));
+    const copy = $("copy");
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        write(copy, "Copied");
+        window.setTimeout(() => write(copy, "Copy result"), 2000);
+      } catch {
+        const field = root.querySelector<HTMLTextAreaElement>("#share")!;
+        field.hidden = false;
+        field.value = text;
+        field.focus();
+        field.select();
+      }
+    };
+  }
 
   let noticeTimer = 0;
+  let previous: YearState | undefined;
   let phases: Phase[] = [];
   return {
-    /** Height in pixels of the cloud bank while the player has the tools. */
+    /** Visible height of the lower controls. */
     bankHeight: () => $("bank").offsetHeight,
     setTool(tool: Tool) {
       for (const b of toolButtons) b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
@@ -103,26 +185,56 @@ export function createHud(root: HTMLElement, { title, practice, debug, onTool }:
       $("dry").setAttribute("d", dry);
     },
     /** time is run seconds, eased between the rules' updates so the playhead glides. */
-    update(time: number, game: GameState) {
+    update(time: number, game: YearState) {
       if (!phases.length) return;
       const t = time / RUN_SECONDS;
       now.style.transform = `translateX(${(t * yearWidth).toFixed(1)}px)`;
       past.style.transform = `scaleX(${t.toFixed(4)})`; // what has happened fades; what is coming stays clear
-      const season = SEASONS[Math.min(SEASONS.length - 1, Math.floor(time / SEASON_SECONDS))];
-      write($("season"), game.ended ? "Year's end" : `${season} ${WEATHER[phases[phaseAt(phases, time)].kind].label.toLowerCase()}`);
-      write($("harvest"), String(Math.floor(game.harvest)));
-      const left = MAX_FARMS - game.farms.length;
-      write($("fields-left"), String(left));
-      toolButtons[2].classList.toggle("spent", left === 0);
-      if (game.ended && root.dataset.screen !== "result") {
-        const alive = game.farms.filter((f) => f.state !== "dead").length;
-        write($("result-harvest"), String(Math.floor(game.harvest)));
-        write($("result-line"), game.farms.length ? `harvest, with ${alive} of ${game.farms.length} fields alive` : "harvest. No fields were planted.");
-        root.dataset.screen = "result";
+      const season = SEASONS[game.season];
+      const weather = phases[phaseAt(phases, time)].kind;
+      root.classList.toggle("storm", weather === "storm" && !game.ended);
+      if (previous !== game) {
+        if (previous?.mode !== game.mode) {
+          dismiss();
+          root.dataset.screen = game.mode === "over" ? "result" : game.mode;
+          controls.inert = game.mode !== "planning";
+          $("result").inert = !game.ended;
+          start.disabled = controls.inert;
+          write(start, `Start ${season.toLowerCase()}`);
+          losses.open = false;
+          losses.hidden = game.mode !== "planning" || !game.losses.length;
+          if (game.result) finish(game, game.result);
+          if (!losses.hidden) {
+            const count = game.losses.length;
+            losses.querySelector("summary")!.textContent = count === 1 ? "1 loss" : `${count} losses`;
+            losses.querySelector("ol")!.replaceChildren(...game.losses.map(loss => {
+              const item = document.createElement("li");
+              item.textContent = loss.reason;
+              return item;
+            }));
+            losses.open = count === 1;
+          }
+          notice.classList.remove("show");
+        }
+        const saved = game.homes.filter(h => !h.loss).length;
+        write(homes, `${saved} ${saved === 1 ? "home" : "homes"} safe`);
+        const fraction = 1 - game.earth.used / game.earth.limit;
+        write($("left"), fraction > 0 && fraction < .01 ? "<1%" : Math.floor(fraction * 100) + "%");
+        $("yield").hidden = game.harvest < 1;
+        const left = MAX_FARMS - game.farms.length;
+        const plant = toolButtons[2];
+        plant.setAttribute("aria-disabled", String(!left));
+        plant.dataset.tip = left ? `Plant a field · ${hints.plant} ${left} left.` : "No fields left to plant this year.";
+        plant.setAttribute("aria-description", plant.dataset.tip);
+        previous = game;
       }
+      write($("season"), game.ended ? "Year's end" : `${season} ${WEATHER[weather].label.toLowerCase()}`);
+      write($("harvest"), String(Math.floor(game.harvest)));
     },
-    /** One line on the cloud, for a move the rules refused. */
+    /** One line above the controls, for a move the rules refused. */
     notice(text: string) {
+      dismiss();
+      losses.open = false;
       notice.textContent = text;
       notice.classList.add("show");
       clearTimeout(noticeTimer);
