@@ -6,10 +6,10 @@
 //
 //   node --experimental-strip-types metrics/playtest.ts               seed 42 at 1280×800
 //   node --experimental-strip-types metrics/playtest.ts --all         today's valley, 42, 777 and 5, desktop and phone
-//   node --experimental-strip-types metrics/playtest.ts --seed 777 --phone [--brush] [--out dir]
+//   node --experimental-strip-types metrics/playtest.ts --seed 777 --phone [--no-brush] [--out dir]
 //
-// --brush also digs and fills before autumn. Strokes depend on frame timing, so the Node replay
-// needs window.watershed.record from the page; without it that check is skipped and said so.
+// Each year also digs and fills before autumn; --no-brush only plants. The Node replay reads the
+// page's window.watershed.record, so it covers the strokes too.
 //
 // Builds the game and serves it on port 5191 (stream 1's port), then closes the server.
 // Output goes to the system temp folder unless --out is given; nothing here is committed.
@@ -20,9 +20,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import type { Page } from "playwright-core";
-import { replayYear, type YearRecord } from "../src/year.ts";
-import { SEASON_STEPS } from "../src/tuning.ts";
-import { formatResult } from "../src/daily.ts";
+import { leftAlone, replayYear, type YearRecord } from "../src/year.ts";
+import { formatResult, homesVsLeftAlone } from "../src/daily.ts";
 import { SEASONS } from "../src/weather.ts";
 import type { YearState } from "../src/contract.ts";
 import type { Phase } from "../src/weather.ts";
@@ -32,7 +31,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 5191;
 const SEASON_WALL = [17, 25]; // seconds a season may take on the wall clock (20 s at 240 steps/s)
 const FIELDS_PER_STOP = [3, 2, 0]; // fields planted before spring, summer and autumn
-const BRUSH = hasArg("--brush");
+const BRUSH = !hasArg("--no-brush");
 function hasArg(name: string) { return process.argv.includes(name); }
 
 const args = process.argv.slice(2);
@@ -81,7 +80,6 @@ async function playYear(page: Page, seed: number | null, viewport: Viewport, dir
   if (!first?.game) { fail("the game never landed (no window.watershed.game after 30 s)"); return { problems, log }; }
   log.push(`Landed after ${((Date.now() - t0) / 1000).toFixed(1)} s on valley ${first.seed}.`);
   await shot("arrival");
-  const planted: { season: number; x: number; y: number }[] = [];
 
   for (let season = 0; season < 3; season++) {
     let s = (await state(page))!;
@@ -110,7 +108,6 @@ async function playYear(page: Page, seed: number | null, viewport: Viewport, dir
         s = await until(() => state(page).then((v) => v!), (v) => v.game!.farms.length > count, 600);
         if (s.game!.farms.length > count) {
           const f = s.game!.farms[s.game!.farms.length - 1];
-          planted.push({ season, x: f.x, y: f.y });
           log.push(`- Planted the ${f.name} field at cell ${f.x}, ${f.y} (screen ${px}, ${py}). Earth used ${s.game!.earth.used.toFixed(0)} of ${s.game!.earth.limit}.`);
         } else {
           const notice = await page.$eval("#notice", (e) => e.classList.contains("show") ? e.textContent!.trim() : "").catch(() => "");
@@ -196,26 +193,27 @@ async function playYear(page: Page, seed: number | null, viewport: Viewport, dir
   for (const l of g.losses) if (!/^The .+\.$/.test(l.reason)) fail(`a loss has no proper sentence: "${l.reason}"`);
   if (g.losses.filter((l) => l.kind === "home").length !== 5 - g.result.homesSaved) fail("home losses don't match homes saved");
 
-  if (BRUSH && !end.record) {
-    log.push("\nNo Node replay: this year dug and filled, and the page doesn't expose window.watershed.record yet.");
-    for (const e of errors) fail(`console error: ${e}`);
-    return { problems, log };
-  }
-  // Without window.watershed.record, rebuild it from the fields this script planted and its three starts.
-  const record: YearRecord = end.record ?? {
-    seed: end.seed,
-    actions: [0, 1, 2].flatMap((season) => [
-      ...planted.filter((p) => p.season === season).map((p) => ({ step: season * SEASON_STEPS, action: { type: "plant" as const, x: p.x, y: p.y } })),
-      { step: season * SEASON_STEPS, action: { type: "start" as const } },
-    ]),
-  };
-  log.push(`\nReplayed in Node from ${end.record ? "window.watershed.record" : "the fields this script planted"} (${record.actions.length} actions).`);
+  // The page's record of every accepted action, replayed in Node, must give the same year.
+  if (!end.record) { fail("the page has no window.watershed.record, so the year can't be replayed"); return { problems, log }; }
+  const record = end.record;
+  log.push(`\nReplayed in Node from window.watershed.record (${record.actions.length} actions).`);
   const again = replayYear(record).game;
-  const pick = (y: YearState) => ({ result: y.result, losses: y.losses.map((l) => l.reason), farms: y.farms.map((f) => [f.x, f.y, f.state]) });
+  const pick = (y: YearState) => ({ result: y.result && { ...y.result, leftAlone: undefined }, losses: y.losses.map((l) => l.reason), farms: y.farms.map((f) => [f.x, f.y, f.state]) });
   if (!isDeepStrictEqual(pick(again), pick(g))) {
     fail("the browser's year differs from the Node replay");
     log.push("```\nbrowser " + JSON.stringify(pick(g)) + "\nnode    " + JSON.stringify(pick(again)) + "\n```");
   } else log.push("The Node replay matches the browser exactly: result, every loss and every field.");
+
+  // The comparison on the result screen must match the valley left alone, played in Node.
+  const alone = leftAlone(end.seed);
+  // The page keeps the shown score (window.watershed.result) apart from the replayable year.
+  const shownScore = () => page.evaluate(() => (window as unknown as { watershed: { result: { leftAlone?: number } | null } }).watershed.result);
+  const shown = (await until(shownScore, (r) => r?.leftAlone !== undefined, 60000))?.leftAlone;
+  const line = (await page.textContent("#comparison").catch(() => ""))?.trim();
+  if (shown === undefined) fail("the result never got its left-alone comparison");
+  else if (shown !== alone.homesSaved) fail(`the result says ${shown} homes left alone, Node says ${alone.homesSaved}`);
+  else if (line !== homesVsLeftAlone(g.result.homesSaved, shown)) fail(`the result screen says "${line}", expected "${homesVsLeftAlone(g.result.homesSaved, shown)}"`);
+  else log.push(`Left alone, the valley keeps ${alone.homesSaved} homes; the result screen says "${line}".`);
 
   for (const e of errors) fail(`console error: ${e}`);
   return { problems, log };
