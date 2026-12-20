@@ -13,6 +13,8 @@ import { createStage, SIZE } from "./view/stage.ts";
 import { createLand, floatTexture, type Land } from "./view/land.ts";
 import { createWater, type DepthAt } from "./view/water.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";
+import { DETAIL_RADIUS } from "./hud/earthwork.ts";
+import type { Traces } from "./hud/runoff.ts";
 import { createHomeMap } from "./hud/homes.ts";
 import { createHud, type Tool } from "./hud/hud.ts";
 
@@ -34,6 +36,8 @@ const { scene, camera, controls, setRain, render, renderer } = await createStage
 
 const half = (N - 1) / 2;
 let terrain: Float32Array | null = null; // for picking
+let depthData: Float32Array | null = null;
+let traces: Traces = {};
 let land: Land | null = null;
 let markers: Markers | null = null;
 let phases: Phase[] = [];
@@ -79,7 +83,7 @@ let tap: { x: number; y: number } | null = null; // where a press began, while i
 function pick(): { x: number; y: number } | null {
   if (!terrain || !pointer.inside) return null;
   ndc.set((pointer.x / innerWidth) * 2 - 1, -(pointer.y / innerHeight) * 2 + 1);
-  raycaster.setFromCamera(ndc, camera);
+  raycaster.setFromCamera(ndc, homeMap.open ? homeMap.camera : camera);
   const { origin: o, direction: d } = raycaster.ray;
   const cellAt = (t: number) => ({ x: (o.x + d.x * t) / CELL + half, y: (o.z + d.z * t) / CELL + half });
   const above = (t: number) => {
@@ -114,34 +118,38 @@ function cancelTool() {
   tap = null;
 }
 addEventListener("blur", () => { pressed.clear(); cancelTool(); });
-canvas.addEventListener("lostpointercapture", (e) => {
-  if (pressed.delete(e.pointerId)) cancelTool();
-});
+function bindBrush(surface: HTMLElement) {
+  surface.addEventListener("lostpointercapture", (e) => {
+    if (pressed.delete(e.pointerId)) cancelTool();
+  });
 
-canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-canvas.addEventListener("pointermove", (e) => {
-  Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true });
-  if (pointer.down && Math.hypot(e.clientX - pointer.startX, e.clientY - pointer.startY) > TAP_SLOP) pointer.dragged = true;
-  if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > TAP_SLOP) tap = null;
-});
-canvas.addEventListener("pointerleave", () => { pointer.inside = false; });
-canvas.addEventListener("pointerdown", (e) => {
-  if (!canEdit()) return;
-  pressed.add(e.pointerId);
-  Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true });
-  pointer.down = false;
-  pointer.touch = e.pointerType === "touch";
-  pointer.since = performance.now();
-  pointer.startX = e.clientX;
-  pointer.startY = e.clientY;
-  pointer.dragged = false;
-  tap = null;
-  if (e.button !== 0 || pressed.size > 1) return;
-  canvas.setPointerCapture(e.pointerId);
-  if (tool === "plant") {
-    if (game && game.farms.length < MAX_FARMS) tap = { x: e.clientX, y: e.clientY };
-  } else pointer.down = true;
-});
+  surface.addEventListener("contextmenu", (e) => e.preventDefault());
+  surface.addEventListener("pointermove", (e) => {
+    Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true });
+    if (pointer.down && Math.hypot(e.clientX - pointer.startX, e.clientY - pointer.startY) > TAP_SLOP) pointer.dragged = true;
+    if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > TAP_SLOP) tap = null;
+  });
+  surface.addEventListener("pointerleave", () => { pointer.inside = false; });
+  surface.addEventListener("pointerdown", (e) => {
+    if (surface === canvas ? !canEdit() : !homeMap.brush) return;
+    pressed.add(e.pointerId);
+    Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true });
+    pointer.down = false;
+    pointer.touch = e.pointerType === "touch";
+    pointer.since = performance.now();
+    pointer.startX = e.clientX;
+    pointer.startY = e.clientY;
+    pointer.dragged = false;
+    tap = null;
+    if (e.button !== 0 || pressed.size > 1) return;
+    surface.setPointerCapture(e.pointerId);
+    if (surface === canvas && tool === "plant") {
+      if (game && game.farms.length < MAX_FARMS) tap = { x: e.clientX, y: e.clientY };
+    } else pointer.down = true;
+  });
+  surface.addEventListener("pointerup", release);
+  surface.addEventListener("pointercancel", release);
+}
 function release(e: PointerEvent) {
   pressed.delete(e.pointerId);
   pointer.down = false;
@@ -151,8 +159,6 @@ function release(e: PointerEvent) {
   tap = null;
   if (e.pointerType === "touch") pointer.inside = false; // a finger does not hover
 }
-canvas.addEventListener("pointerup", release);
-canvas.addEventListener("pointercancel", release);
 
 // The left button and one finger use the tool. The right button and two fingers turn the view.
 controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
@@ -186,6 +192,7 @@ function showGame(g: YearState) {
     try { recordResult(localStorage, g.result); } catch { /* session only */ }
   }
   game = g;
+  if (homeMap.open) homeMap.update(g);
   gameReceived = performance.now();
 }
 
@@ -193,7 +200,6 @@ function showGame(g: YearState) {
 function workerSim() {
   const worker = new Worker(new URL("./sim.worker.ts", import.meta.url), { type: "module" });
   const send = (msg: ToWorker, transfer: Transferable[] = []) => worker.postMessage(msg, transfer);
-  let depthData: Float32Array | null = null;
   let depthTex: THREE.DataTexture | null = null;
   worker.onmessage = (e: MessageEvent<FromWorker>) => {
     const msg = e.data;
@@ -215,7 +221,10 @@ function workerSim() {
     } else if (msg.type === "game") {
       showGame(msg.game);
     } else if (msg.type === "notice") {
-      hud.notice(msg.text);
+      if (homeMap.open) homeMap.notice(msg.text);
+      else hud.notice(msg.text);
+    } else if (msg.type === "runoff") {
+      traces = msg.traces;
     } else if (msg.type === "stats") {
       stats = msg.stats;
     }
@@ -236,9 +245,9 @@ const hud = createHud(root, {
   onTool: setTool,
   canEdit,
   onHomes() {
-    if (!canEdit() || !game || !markers || pressed.size) return;
+    if (!game || !markers || pressed.size || (!canEdit() && !game.ended)) return;
     cancelTool();
-    homeMap.show(game, phases, markers.roof);
+    homeMap.show(game, traces, markers.roof);
   },
   onStart() {
     if (!canEdit()) return;
@@ -247,7 +256,13 @@ const hud = createHud(root, {
     act({ type: "start" });
   },
 });
-const homeMap = createHomeMap(root, camera);
+const homeMap = createHomeMap(root, camera, {
+  n: N,
+  height: heightAt,
+  depth: (x, y) => depthData![y * N + x],
+}, cancelTool);
+bindBrush(canvas);
+bindBrush(homeMap.area);
 setTool(tool);
 
 // Keep the playable valley centred as the toolbar changes height.
@@ -285,11 +300,13 @@ renderer.setAnimationLoop(() => {
   last = t0;
   if (!homeMap.open) controls.update();
 
-  const hit = canEdit() && (tool !== "plant" || (game?.farms.length ?? 0) < MAX_FARMS) ? pick() : null;
-  markers?.ring(hit, (tool === "plant" ? FARM_RADIUS + 1 : BRUSH_RADIUS) / CELL);
+  const brush = homeMap.brush ?? tool;
+  const radius = homeMap.open ? DETAIL_RADIUS : BRUSH_RADIUS;
+  const hit = (canEdit() || homeMap.brush) && (brush !== "plant" || (game?.farms.length ?? 0) < MAX_FARMS) ? pick() : null;
+  markers?.ring(hit, (brush === "plant" ? FARM_RADIUS + 1 : radius) / CELL);
   const delay = pointer.dragged ? TOUCH_DRAG_MS : TOUCH_HOLD_MS;
-  if (pointer.down && hit && tool !== "plant" && (!pointer.touch || t0 - pointer.since > delay)) {
-    act({ type: tool, ...hit, radius: BRUSH_RADIUS, amount: BRUSH_RATE * dt });
+  if (pointer.down && hit && brush !== "plant" && (!pointer.touch || t0 - pointer.since > delay)) {
+    act({ type: brush, ...hit, radius, amount: BRUSH_RATE * dt });
   }
 
   if (!landed && game && document.documentElement.dataset.landed === "true") {

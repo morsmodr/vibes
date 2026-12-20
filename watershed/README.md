@@ -20,7 +20,8 @@ npm run dev
 Open the printed URL.
 
 - **Tools:** Dig (1), Fill (2), Plant a field (3). Left drag or one finger uses the tool. Right drag or two fingers turn the view. Scroll or pinch zooms.
-- **Homes:** While planning, tap the safe count to see all five homes. After a flood, tap a roof marked with waves or use the arrow to see what happened and how to protect the remaining homes. Flooded homes stay lost for the year. **Back to valley** or Escape returns to your view.
+- **Homes:** Tap the safe count to see all five homes. Blue arrows follow the strongest local inflow sampled during flooding, or during the last season for a safe home. Tap a roof to look closer. Flooded homes stay lost for the year. Tap the home count again at year-end to review the last flows.
+- **Protect a home:** While planning, open a safe home and choose Fill or Dig. Follow the pink dashes to try a bank or drain with a smaller brush. If there’s no suitable route, you can still draw by hand. Only drawing spends earth. **All homes** returns to the map and **Back to valley** restores your view.
 - **Goal:** the curve at the bottom shows the year's weather: rain rises above the line, drying falls below it. Rain waters every field. In calm and drought a field stays alive only with water nearby, and a flooded field drowns. Harvest grows while fields are damp.
 - **Today's valley:** the plain address opens the valley for today's UTC date, the same for everyone.
 - **Practice** by opening the valley name in the upper left. Choose Alpine or Basin, enter a seed or shuffle it, then select **Open valley**. The same landscape and seed reproduce the same terrain and weather. Select **Today’s valley** to return to the daily challenge. Switching ends the current run.

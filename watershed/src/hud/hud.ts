@@ -55,7 +55,7 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
       <div class="result" id="result">
         <div class="sum">
           <div id="result-title"></div>
-          <strong id="result-line"></strong>
+          <button id="result-line" aria-haspopup="dialog" aria-controls="home-map" title="Show water paths"><span></span>${icon("arrow")}</button>
           <div id="result-score"></div>
           <div class="acts">
             <button class="go" id="copy">Copy result</button>
@@ -148,13 +148,14 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
     if (tool && !e.metaKey && !e.ctrlKey) onTool(tool[0]);
   });
 
+  $("result-line").onclick = onHomes;
   $("again").onclick = () => location.reload();
   function finish(game: YearState, result: Result) {
     // A practice seed can also be a valid calendar date.
     const score = practice ? { ...result, day: "practice", year: 0 } : result;
     const text = formatResult(score);
     write($("result-title"), practice ? "Practice year" : `Watershed, Year ${score.year}`);
-    write($("result-line"), `${score.homesSaved} of 5 homes safe`);
+    write($("result-line").querySelector("span")!, `${score.homesSaved} of 5 homes safe`);
     write($("result-score"), `${Number(score.harvest.toFixed(2))} harvest · ${Number(score.earthUsed.toFixed(2))} earth moved`);
     $("history").replaceChildren(...game.losses.map(loss => {
       const item = document.createElement("li");

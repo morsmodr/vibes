@@ -2,6 +2,8 @@
 // buffer in flight, so a slow renderer never queues frames), sends back only the terrain cells
 // an edit changed, and reports timing.
 //
+import { recordRunoff, type Traces } from "./hud/runoff.ts";
+import { RULE_STEPS } from "./tuning.ts";
 import type { Rect } from "./terrain.ts";
 import type { Phase } from "./weather.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
@@ -26,6 +28,7 @@ export type FromWorker =
   | { type: "patch"; rect: Rect; data: Float32Array }
   | { type: "water"; buffer: ArrayBuffer }
   | { type: "game"; game: YearState }
+  | { type: "runoff"; traces: Traces }
   | { type: "notice"; text: string }
   | { type: "stats"; stats: Stats };
 
@@ -33,6 +36,7 @@ const MAX_STEPS_PER_TICK = 16;
 const STATS_INTERVAL_MS = 500;
 const GAME_INTERVAL_MS = 100;
 
+const runoff = recordRunoff();
 let world: YearRun | null = null;
 let spare: Float32Array<ArrayBuffer> | null = null;
 let stepsDone = 0;
@@ -79,7 +83,14 @@ function tick() {
   if (count > 0) {
     // Time the batch, not single steps: worker timers are coarsened to ~0.1 ms.
     const t0 = performance.now();
-    advanceYear(world, count);
+    // Sample at rule ticks, independent of wall-clock batching. Always stop
+    // at the planning boundary, even if the worker has more steps due.
+    for (let left = count; left > 0 && world.game.mode === "playing";) {
+      const steps = Math.min(left, RULE_STEPS - world.played % RULE_STEPS);
+      advanceYear(world, steps);
+      left -= steps;
+      if (world.played % RULE_STEPS === 0) runoff.sample(world);
+    }
     const ms = performance.now() - t0;
     stepsDone += due; // drop steps we could not afford rather than spiralling
     windowSteps += count;
@@ -90,6 +101,7 @@ function tick() {
   dirty = true;
   flush();
   if (world.game.mode !== "playing") {
+    post({ type: "runoff", traces: runoff.traces() });
     publish();
     return;
   }
@@ -140,6 +152,7 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     if (result.rect) sendPatch(world, result.rect);
     publish();
     if (msg.action.type === "start") {
+      runoff.start();
       // No elapsed planning time belongs to this season.
       startTime = windowStart = performance.now();
       stepsDone = windowSteps = windowMs = 0;

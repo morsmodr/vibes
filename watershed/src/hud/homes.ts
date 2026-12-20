@@ -1,19 +1,13 @@
 // One camera for the map. The player's orbit, zoom and brush stay where they were.
 import * as THREE from "three/webgpu";
 import type { YearState } from "../contract.ts";
-import { phaseAt, type Phase } from "../weather.ts";
+import { SEASON_SECONDS, SEASONS } from "../weather.ts";
+import { suggest, type Ground, type Stroke } from "./earthwork.ts";
+import { drawing } from "./flow.ts";
+import type { Cell, Traces } from "./runoff.ts";
 import { icon } from "./icons.ts";
 
 type Home = YearState["homes"][number];
-
-function advice(game: YearState, phases: Phase[], at: number) {
-  if (game.homes.every(h => h.loss)) return "Flooded homes stay lost this year. Next time, try a low bank uphill of each home.";
-  if (game.earth.limit - game.earth.used < game.earth.limit * .01) return "Almost no earth remains. Next year, save some for banks uphill of the homes.";
-  const weather = phases[phaseAt(phases, at)].kind;
-  return weather === "storm" || weather === "rain"
-    ? "Water pooled for too long. Use Fill to build a low bank uphill of the other homes. Leave the downhill side open."
-    : "Water pooled for too long. If a bank traps water near another home, use Dig to open a path downhill.";
-}
 
 // Fit the actual rooftops between the title and the explanation, including
 // after rotation or a font load. A portrait screen may need a wider view
@@ -42,86 +36,185 @@ function frame(camera: THREE.PerspectiveCamera, roofs: THREE.Vector3[], area: DO
   }
 }
 
-export function createHomeMap(root: HTMLElement, view: THREE.PerspectiveCamera) {
+export function createHomeMap(root: HTMLElement, view: THREE.PerspectiveCamera, ground: Ground, cancel: () => void) {
   const camera = view.clone();
+  const draw = drawing(camera, ground);
   const dialog = document.createElement("dialog");
   dialog.id = "home-map";
-  dialog.setAttribute("aria-labelledby", "home-title");
+  dialog.setAttribute("aria-label", "Homes");
   dialog.innerHTML = `
-    <header><h2 id="home-title"></h2><button autofocus>Back to valley</button></header>
+    <header>
+      <h2 id="home-title"></h2>
+      <button id="all-homes" hidden>${icon("arrow")} All homes</button>
+      <button id="back-valley" autofocus>Back to valley</button>
+    </header>
     <div class="roofs"></div>
-    <footer hidden>
-      <div class="flood-note" aria-live="polite" aria-atomic="true"></div>
-      <button aria-label="Show next flooded home"><span></span>${icon("arrow")}</button>
-    </footer>`;
+    <svg id="paths" aria-hidden="true"></svg>
+    <footer>
+      <div class="flood-note" aria-live="polite"></div>
+      <button id="next-flood" aria-label="Show next flooded home"><span></span>${icon("arrow")}</button>
+    </footer>
+    <div id="home-tools" hidden>
+      <button class="tool" data-stroke="dig" title="Dig a drain">${icon("dig")} Dig</button>
+      <button class="tool" data-stroke="fill" title="Fill a bank">${icon("fill")} Fill</button>
+      <span id="supply"></span>
+    </div>
+    <div id="map-key" role="status" hidden></div>
+    <div id="map-notice" role="status" hidden></div>`;
   root.append(dialog);
   const area = dialog.querySelector<HTMLElement>(".roofs")!;
+  const title = dialog.querySelector("h2")!;
+  const paths = dialog.querySelector<SVGElement>("#paths")!;
   const footer = dialog.querySelector("footer")!;
   const next = footer.querySelector("button")!;
   const note = footer.querySelector<HTMLElement>(".flood-note")!;
-  const close = dialog.querySelector<HTMLButtonElement>("header button")!;
-  close.onclick = () => dialog.close();
-  dialog.onclick = e => { if (e.target === area || e.target === dialog) dialog.close(); };
+  const back = dialog.querySelector<HTMLButtonElement>("#all-homes")!;
+  const close = dialog.querySelector<HTMLButtonElement>("#back-valley")!;
+  const tools = dialog.querySelector<HTMLElement>("#home-tools")!;
+  const buttons = tools.querySelectorAll("button");
+  const supply = tools.querySelector("span")!;
+  const key = dialog.querySelector<HTMLElement>("#map-key")!;
+  const notice = dialog.querySelector<HTMLElement>("#map-notice")!;
+  let roofs: THREE.Vector3[] = [], homes: Home[] = [], flooded: Home[] = [];
+  let traces: Traces = {};
+  let game: YearState;
+  let selected: Home | undefined;
+  let detail: Home | undefined;
+  let tool: Stroke = "fill";
+  let guides: Record<Stroke, Cell[]> = { fill: [], dig: [] };
+  let timer = 0;
 
-  let roofs: THREE.Vector3[] = [];
+  // Pin the proposed stroke while drawing. Reproject it on the changed
+  // ground, but only choose a new route on the next visit to the home.
+  function paint() {
+    if (!dialog.open) return;
+    if (detail) {
+      const path = traces[detail.id]?.path;
+      const guide = !detail.loss && game.earth.limit - game.earth.used >= 1 ? guides[tool] : [];
+      paths.innerHTML = (path ? draw.flow(path) : "") + draw.stroke(guide);
+      const season = path && SEASONS[Math.ceil(traces[detail.id].at / SEASON_SECONDS) - 1];
+      const hint = tools.hidden ? "" : guide.length ? "<span class='guide'>Suggested stroke</span>"
+        : game.earth.limit - game.earth.used < 1 ? "Earth depleted"
+        : tool === "dig" ? "No dry outlet" : "No clear bank";
+      const legend = (season ? `<span>${season} flow</span>` : "") + hint;
+      if (legend !== key.dataset.legend) {
+        key.dataset.legend = legend;
+        key.innerHTML = legend;
+      }
+      key.hidden = !legend;
+    } else {
+      paths.innerHTML = homes.map(h => traces[h.id] ? draw.flow(traces[h.id].path, true) : "").join("");
+      key.hidden = true;
+    }
+  }
+
   function layout() {
     if (!dialog.open) return;
-    const points = frame(camera, roofs, area.getBoundingClientRect());
-    for (const [i, p] of points.entries()) {
-      const pin = area.children[i] as HTMLElement;
-      pin.style.left = p.x + "px";
-      pin.style.top = p.y + "px";
+    const box = area.getBoundingClientRect();
+    if (detail) draw.focus(detail, box);
+    else {
+      const points = frame(camera, roofs, box);
+      for (const [i, p] of points.entries()) {
+        const pin = area.children[i] as HTMLElement;
+        pin.style.left = p.x + "px";
+        pin.style.top = p.y + "px";
+      }
     }
+    paint();
   }
   new ResizeObserver(layout).observe(area);
 
+  function select(home: Home | undefined) {
+    selected = home;
+    const index = home ? flooded.indexOf(home) : -1;
+    note.textContent = home?.loss?.reason ?? (game.ended ? "All homes safe" : "Choose a home to protect");
+    next.hidden = flooded.length < 2 || !!detail;
+    next.querySelector("span")!.textContent = `${index + 1} of ${flooded.length}`;
+    for (const [i, h] of homes.entries()) {
+      if (h.loss) area.children[i].setAttribute("aria-pressed", String(h === home));
+    }
+  }
+
+  function zoom(home?: Home) {
+    cancel();
+    detail = home;
+    notice.hidden = true;
+    back.hidden = !home;
+    title.hidden = !!home;
+    area.classList.toggle("close-up", !!home);
+    tools.hidden = game.ended || !home || !!home.loss;
+    footer.hidden = !tools.hidden;
+    if (home?.loss) select(home);
+    else if (home && game.ended) {
+      next.hidden = true;
+      note.textContent = "Home saved";
+    } else if (home) {
+      guides = suggest(home, traces[home.id], game, ground);
+      choose(guides.fill.length || !guides.dig.length ? "fill" : "dig");
+    } else select(selected);
+    layout();
+    if (home) back.focus({ preventScroll: true });
+    else close.focus({ preventScroll: true });
+  }
+
+  function choose(stroke: Stroke) {
+    cancel();
+    tool = stroke;
+    buttons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.stroke === tool)));
+    paint();
+  }
+  buttons.forEach(b => b.onclick = () => choose(b.dataset.stroke as Stroke));
+  close.onclick = () => { cancel(); dialog.close(); };
+  back.onclick = () => zoom();
+  next.onclick = () => {
+    select(flooded[(flooded.indexOf(selected!) + 1) % flooded.length]);
+    layout();
+  };
+  dialog.oncancel = e => { if (detail) { e.preventDefault(); zoom(); } };
+  dialog.onclose = cancel;
+  dialog.onclick = e => { if (!detail && e.target === area) dialog.close(); };
+  dialog.onkeydown = e => {
+    if (tools.hidden || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === "1" || e.key === "2") choose(e.key === "1" ? "dig" : "fill");
+  };
+  function update(state: YearState) {
+    game = state;
+    const left = 100 * (1 - game.earth.used / game.earth.limit);
+    supply.textContent = `Earth ${left > 0 && left < 1 ? "<1" : Math.floor(left)}%`;
+    if (dialog.open && detail && !tools.hidden) paint();
+  }
+
   return {
     get open() { return dialog.open; },
-    camera,
-    show(game: YearState, phases: Phase[], roof: (id: number) => THREE.Vector3) {
-      const homes = game.homes;
-      const flooded = homes.filter(h => h.loss).sort((a, b) => b.loss!.atSec - a.loss!.atSec);
+    get brush() { return dialog.open && !tools.hidden ? tool : null; },
+    camera, area, update,
+    notice(text: string) {
+      notice.textContent = text;
+      notice.hidden = false;
+      clearTimeout(timer);
+      timer = window.setTimeout(() => notice.hidden = true, 1700);
+    },
+    show(state: YearState, flow: Traces, roof: (id: number) => THREE.Vector3) {
+      detail = undefined;
+      update(state);
+      close.textContent = game.ended ? "Back to results" : "Back to valley";
+      traces = flow;
+      homes = game.homes;
+      flooded = homes.filter(h => h.loss).sort((a, b) => b.loss!.atSec - a.loss!.atSec);
+      selected = flooded[0];
       const safe = homes.length - flooded.length;
-      dialog.querySelector("h2")!.textContent = `${safe} ${safe === 1 ? "home" : "homes"} safe`;
+      title.textContent = `${safe} ${safe === 1 ? "home" : "homes"} safe`;
       roofs = homes.map(h => roof(h.id));
-      footer.hidden = !flooded.length;
-      next.hidden = flooded.length < 2;
-      // Stack the sentences in the same grid cell so the camera stays put
-      // even when the next reason wraps to another line.
-      const reasons = flooded.map(h => {
-        const line = document.createElement("div");
-        const why = document.createElement("strong");
-        why.textContent = h.loss!.reason;
-        line.append(why, advice(game, phases, h.loss!.atSec));
-        return line;
-      });
-      note.replaceChildren(...reasons);
-      function select(home: Home) {
-        const index = flooded.indexOf(home);
-        reasons.forEach((line, i) => line.style.visibility = i === index ? "visible" : "hidden");
-        pins.forEach((pin, i) => {
-          if (homes[i].loss) pin.setAttribute("aria-pressed", String(homes[i] === home));
-        });
-        next.querySelector("span")!.textContent = `${index + 1} of ${flooded.length}`;
-        next.onclick = () => select(flooded[(index + 1) % flooded.length]);
-      }
-      const pins = homes.map(home => {
-        const pin = document.createElement(home.loss ? "button" : "span");
-        pin.className = "home-pin";
-        pin.innerHTML = `<span>${icon(home.loss ? "flood" : "home")}</span>`;
-        if (home.loss) {
-          pin.setAttribute("aria-label", home.loss.reason);
-          pin.onclick = () => select(home);
-        } else {
-          pin.setAttribute("role", "img");
-          pin.setAttribute("aria-label", "Safe home");
-        }
+      area.replaceChildren(...homes.map(h => {
+        const pin = document.createElement("button");
+        pin.className = "home-pin" + (h.loss ? " flooded" : "");
+        pin.innerHTML = `<span>${icon(h.loss ? "flood" : "home")}</span>`;
+        pin.setAttribute("aria-label", h.loss?.reason ?? (game.ended ? "Inspect home " : "Protect home ") + (h.id + 1));
+        pin.onclick = () => zoom(h);
         return pin;
-      });
-      area.replaceChildren(...pins);
-      if (flooded.length) select(flooded[0]);
+      }));
       dialog.showModal();
-      layout();
+      zoom();
     },
   };
 }
