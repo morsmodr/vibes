@@ -29,8 +29,12 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   // Weight each projection by the squared normal. Read the finer rubble
   // from above only, where it settles on benches and in the channel.
   const top = texture(fractures, plane.mul(0.034));
-  const side = texture(fractures, vec2(plane.y, fold.mul(3.37)).mul(0.027));
-  const face = texture(fractures, vec2(plane.x, fold.mul(3.37)).mul(0.027));
+  // Vertical joints through the bedding. Use wider, tilted slabs on
+  // the high divide, narrower, nearly plumb splits in sandstone.
+  const cliff = p.xz.add(valley.mul(5)).add(noise.mul(0.91)).add(p.y.mul(basin ? 0.026 : 0.41));
+  const wall = fold.mul(basin ? 0.0078 : 0.005);
+  const side = texture(fractures, vec2(cliff.y.mul(0.013), wall));
+  const face = texture(fractures, vec2(cliff.x.mul(0.013), wall));
   const slab = top.mul(weights.y).add(side.mul(weights.x)).add(face.mul(weights.z));
   // Sub-cell rubble and grass disappear on the widening outer mesh.
   // Reuse the filtered rock and relief samples there.
@@ -40,7 +44,8 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     .add(patch.mul(smoothstep(0.005, 0.086, n.y.oneMinus()).mul(0.81).add(0.19))))
     .mul(smoothstep(31, 46, p.y).oneMinus()).mul(close.mul(0.65).add(0.35));
   // Uneven bedding with occasional pale ledges, interrupted by vertical joints.
-  const seam = texture(field, vec2(axis.x.mul(basin ? 0.0061 : 0.017).add(grain.mul(0.062)), fold.mul(0.051).add(spur.mul(0.29)))).r;
+  const bedding = texture(field, vec2(axis.x.mul(basin ? 0.0061 : 0.017).add(grain.mul(0.062)), fold.mul(0.051).add(spur.mul(0.29))));
+  const seam = bedding.r;
   const ledge = smoothstep(0.57, 0.69, seam).mul(smoothstep(0.01, 0.47, wash.add(0.28)));
   const mineral = slab.a.mul(basin ? 0.29 : 0.54).add(seam.mul(basin ? 0.78 : 0.53)).add(grain.mul(0.86)).sub(0.13).clamp();
   const beds = mix(basin ? vec3(0.077, 0.034, 0.034) : vec3(0.044, 0.053, 0.063),
@@ -119,15 +124,29 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
       : mix(vec3(0.046, 0.071, 0.097), vec3(0.32, 0.275, 0.224), mineral);
     let bed = mix(land, ridge, exposure.mul(0.81)).mul(outcrop);
     if (!basin) {
-      const frost = p.y.add(gully.mul(47)).add(wash.mul(56)).sub(grade.mul(111));
-      bed = mix(bed, vec3(0.83, 0.9, 1), smoothstep(66, 83, frost));
+      const frost = p.y.add(gully.mul(51)).add(wash.mul(41)).add(slab.b.sub(0.63).mul(48)).sub(grade.mul(83));
+      bed = mix(bed, vec3(0.83, 0.9, 1), smoothstep(53, 67, frost));
     }
     land = mix(land, bed, outer);
     detail = detail.add(vec3(cleft.x, gully, cleft.y).mul(outer.mul(exposure.mul(0.77).add(0.23))));
   }
-  const tangent = detail.sub(n.mul(dot(n, detail)));
+  const scarp = smoothstep(6, 24, p.y).mul(smoothstep(0.05, 0.35, n.y.oneMinus()));
+  const fissure = slab.b.sub(0.63);
+  const ribs = vec3(c.x, b.y.add(c.y).mul(0.61), b.x);
+  detail = detail.add(ribs.mul(scarp.mul(basin ? 2.25 : 3.2)));
+  land = land.mul(fissure.mul(basin ? 1.68 : 2.17).clamp(-0.59, 0.58).mul(scarp).add(1));
+  if (basin) {
+    const layers = bedding.a.sub(0.5);
+    land = land.mul(layers.mul(scarp).mul(0.94).add(1));
+    detail = detail.add(vec3(0, bedding.b.sub(0.5).mul(scarp).mul(0.74), 0));
+  }
+  // Flatten exposed benches and steepen the lip below them without
+  // changing any positions, including where the two meshes meet.
+  const lip = smoothstep(11, 37, p.y).mul(smoothstep(0.59, 0.94, n.y).sub(0.43));
+  const normal = basin ? normalize(n.add(vec3(0, lip.mul(0.53), 0))) : n;
+  const tangent = detail.sub(normal.mul(dot(normal, detail)));
   const material = new THREE.MeshPhongNodeMaterial({ shininess: 23 });
-  material.normalNode = transformNormalToView(normalize(n.add(tangent)));
+  material.normalNode = transformNormalToView(normalize(normal.add(tangent)));
   material.colorNode = land.mul(basin ? groundLight.mul(vec3(0.81, 0.96, 1.13)) : groundLight).mul(wet.max(stain).mul(-0.47).add(1));
   material.specularNode = vec3(wet.max(stain).max(rock.mul(storm)).mul(0.063).add(0.002));
   return material;
