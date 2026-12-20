@@ -1,5 +1,6 @@
 import { balance, bearing, warmth } from "./light.ts";
-import { basin } from "./place.ts";
+import { seededRandom } from "../random.ts";
+import { basin, key } from "./place.ts";
 import { positionWorld, smoothstep, texture } from "three/tsl";
 import { ground } from "./ground.ts";
 import * as THREE from "three/webgpu";
@@ -14,12 +15,20 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   for (let i = n - 1; i > 0; i--) edge.push((n - 1) * n + i);
   for (let i = n - 1; i > 0; i--) edge.push(i * n);
   const width = edge.length;
-  const rings = [0];
-  while (rings.at(-1)! < 1250) rings.push(rings.at(-1)! * 1.055 + cell);
-  const count = rings.length * width;
+  // As a ring widens, keep its perimeter spacing close to its radial
+  // step. This avoids long spokes at high zoom and saves distant vertices.
+  const rings: { d: number; side: number; start: number }[] = [];
+  let count = 0;
+  for (let d = 0; ; d += cell + 0.035 * d) {
+    const detail = THREE.MathUtils.smoothstep(d, 90, 200) * (1 - THREE.MathUtils.smoothstep(d, 290, 460));
+    const side = Math.round(2 * (half + d) * (1 + detail * 0.66) / (cell + 0.035 * d));
+    rings.push({ d, side, start: count });
+    count += 4 * side;
+    if (d >= 1250) break;
+  }
   const pos = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
   const colors = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
-  const indices = new Uint32Array((count - width) * 6);
+  const indices = new Uint32Array(3 * (2 * count - width - 4 * rings.at(-1)!.side));
   const geometry = new THREE.BufferGeometry();
   const color = new THREE.Color();
   const grass = new THREE.Color(basin ? "#b6703e" : "#738d61"), rock = new THREE.Color(basin ? "#a95f45" : "#586e6c");
@@ -33,39 +42,50 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   const left = pass - 162 + 44 * shift, right = pass + 176 + 33 * Math.cos(phase);
   const ice = new THREE.Color(basin ? "#fdba64" : "#fff8ed"), slate = new THREE.Color(basin ? "#b96332" : "#465d67");
 
+  // Subcell sampling avoids steps where the widening rings no longer
+  // coincide with the simulation grid.
+  function read(data: Float32Array, stride: number, channel: number, x: number, z: number) {
+    const u = Math.min(n - 2, Math.floor(x)), v = Math.min(n - 2, Math.floor(z));
+    const a = (v * n + u) * stride + channel, b = a + n * stride;
+    const { lerp } = THREE.MathUtils;
+    return lerp(lerp(data[a], data[a + stride], x - u), lerp(data[b], data[b + stride], x - u), z - v);
+  }
   function build() {
-    for (let k = 0; k < rings.length; k++) {
-      const d = rings[k];
-      for (let j = 0; j < width; j++) {
-        const src = edge[j], index = k * width + j;
-        const x = ((src % n) * cell - half) * (1 + d / half);
-        const z = (Math.floor(src / n) * cell - half) * (1 + d / half);
-        const offset = Math.min(half, d * 0.8);
-        const px = Math.round((x * (half - offset) / (half + d) + half) / cell);
-        const pz = Math.round((z * (half - offset) / (half + d) + half) / cell);
-        const mirror = pz * n + px;
-        const blend = THREE.MathUtils.smoothstep(d, 0, 52);
-        const h = THREE.MathUtils.lerp(heights[mirror], ridgeHeight(x, z, d, phase, left, right), blend);
+    let at = 0;
+    for (const [k, { d, side, start }] of rings.entries()) {
+      const extent = half + d;
+      for (let j = 0; j < 4 * side; j++) {
+        const index = start + j;
+        const along = extent * (2 * (j % side) / side - 1);
+        const x = j < side ? along : j < 2 * side ? extent : j < 3 * side ? -along : -extent;
+        const z = j < side ? -extent : j < 2 * side ? along : j < 3 * side ? extent : -along;
+        const warp = noise(x * 0.029, z * 0.029);
+        const scale = (half - Math.min(half, d * (0.73 + 0.34 * warp))) / (half + d);
+        const px = THREE.MathUtils.clamp((x * scale + half) / cell, 0, n - 1);
+        const pz = THREE.MathUtils.clamp((z * scale + half) / cell, 0, n - 1);
+        const blend = THREE.MathUtils.smoothstep(d, 0, 43 + 17 * warp);
+        const h = THREE.MathUtils.lerp(read(heights, 1, 0, px, pz), ridgeHeight(x, z, d, phase, left, right), blend);
         pos.setXYZ(index, x, h, z);
         color.copy(grass).lerp(rock, THREE.MathUtils.smoothstep(d, 0, 220));
         const high = THREE.MathUtils.smoothstep(h, 48, 92);
         color.lerp(slate, high);
-        const snowLine = 88 + 9 * Math.sin(x * 0.08 + z * 0.13) + 5 * Math.sin(x * 0.34);
+        const snowLine = 88 + 11 * warp + 5 * noise(x * 0.081, z * 0.072);
         color.lerp(ice, THREE.MathUtils.smoothstep(h, snowLine - 10, snowLine + 12));
         colors.setXYZ(index,
-          THREE.MathUtils.lerp(inner[mirror * 3], color.r, blend),
-          THREE.MathUtils.lerp(inner[mirror * 3 + 1], color.g, blend),
-          THREE.MathUtils.lerp(inner[mirror * 3 + 2], color.b, blend));
-        if (k) {
-          const next = k * width + (j + 1) % width;
-          const at = 6 * (index - width);
-          indices[at] = index;
-          indices[at + 1] = index - width;
-          indices[at + 2] = next;
-          indices[at + 3] = next;
-          indices[at + 4] = index - width;
-          indices[at + 5] = next - width;
-        }
+          THREE.MathUtils.lerp(read(inner, 3, 0, px, pz), color.r, blend),
+          THREE.MathUtils.lerp(read(inner, 3, 1, px, pz), color.g, blend),
+          THREE.MathUtils.lerp(read(inner, 3, 2, px, pz), color.b, blend));
+      }
+      if (!k) continue;
+      // Walk both perimeters in order. Whichever edge ends first supplies
+      // the next triangle. Adjacent rings always share their corner vertices.
+      const previous = rings[k - 1];
+      const a = 4 * previous.side, b = 4 * side;
+      for (let i = 0, j = 0; i < a || j < b;) {
+        indices[at++] = start + j % b;
+        indices[at++] = previous.start + i % a;
+        if ((j + 1) * a <= (i + 1) * b) indices[at++] = start + ++j % b;
+        else indices[at++] = previous.start + ++i % a;
       }
     }
     pos.needsUpdate = colors.needsUpdate = true;
@@ -100,11 +120,21 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   return { mesh, patch };
 }
 
+// Independent, seeded variations of relief across the distant folds.
+const lattice = Float32Array.from({ length: 256 * 256 }, seededRandom(key ^ 0x427ac));
+function noise(x: number, z: number) {
+  const a = Math.floor(x), b = Math.floor(z);
+  const l = a & 255, r = (a + 1) & 255, t = (b & 255) * 256, d = ((b + 1) & 255) * 256;
+  const { smoothstep, lerp } = THREE.MathUtils;
+  const u = smoothstep(x - a, 0, 1), v = smoothstep(z - b, 0, 1);
+  return 2 * lerp(lerp(lattice[t + l], lattice[t + r], u), lerp(lattice[d + l], lattice[d + r], u), v) - 1;
+}
+
 // Broken ridgelines rise in successive folds, well behind the playable foothills.
 function ridgeHeight(x: number, z: number, distance: number, phase: number, left: number, right: number) {
   const shift = Math.sin(phase);
   const range = THREE.MathUtils.smoothstep(distance, 35, 670);
-  const fold = 0.5 + 0.5 * Math.sin(0.025 * Math.hypot(x, z) + 1.6 * Math.sin(x * 0.014 - z * 0.009));
+  const fold = 0.5 + 0.5 * noise(x * 0.0051, z * 0.0069);
   // The main divide splits around a low, sunlit pass. Offset the subsidiary
   // peaks along the ridge so they separate as the camera orbits.
   const ridge = (cx: number, cz: number, width: number, height: number) =>
@@ -115,11 +145,13 @@ function ridgeHeight(x: number, z: number, distance: number, phase: number, left
     ridge(right, -388, 141 - 23 * shift, 87 - 32 * balance),
     ridge(right + 91, -442, 141, 63 - 20 * shift),
   ) : 0;
-  const bench = 13 * Math.sin(x * 0.017 + phase + z * 0.008);
-  let u = x + phase * 2, w = z;
+  const bench = 16 * noise(x * 0.009, z * 0.0068 + 37);
+  let u = x + phase * 2 + 56 * fold, w = z + bench;
   let v = 0;
   for (let i = 0, a = 0.5; i < 5; i++, a *= 0.53) {
-    v += a * (1 - Math.abs(Math.sin(u * 0.012 + Math.cos(w * 0.015)) * Math.cos(w * 0.015 - u * 0.006)));
+    const footprint = distance * (1 << i);
+    const resolved = 1 - THREE.MathUtils.smoothstep(footprint, 1200, 3100);
+    v += a * (0.61 + resolved * (0.39 - Math.abs(noise(u * 0.0102, w * 0.0117))));
     const next = u * 1.63 - w * 1.17;
     w = w * 1.63 + u * 1.17;
     u = next;
@@ -131,8 +163,8 @@ function ridgeHeight(x: number, z: number, distance: number, phase: number, left
     const pillar = (cx: number, cz: number, r: number) => {
       const t = Math.hypot(x - cx, z - cz) / r;
       // Weathered buttresses beneath a narrower band of resistant rock.
-      const flutes = 0.057 * Math.sin(x * 0.32) + 0.11 * Math.sin(x * 0.13 + phase);
-      const face = t + flutes + 0.34 * (v - 0.6);
+      const flutes = 0.086 * noise(x * 0.114, z * 0.036) + 0.155 * noise(x * 0.044, z * 0.018);
+      const face = t + flutes + 0.39 * (v - 0.6);
       return 0.43 * (1 - THREE.MathUtils.smoothstep(face, 0.37, 1.42))
         + 0.36 * (1 - THREE.MathUtils.smoothstep(face, 0.53, 0.86))
         + 0.21 * (1 - THREE.MathUtils.smoothstep(face, 0.31, 0.55));
@@ -142,8 +174,11 @@ function ridgeHeight(x: number, z: number, distance: number, phase: number, left
     // Widen the transition across distant, coarser rings to suppress needles.
     const extent = divide * 0.78 + folds + bench;
     const blur = 44 * THREE.MathUtils.smoothstep(distance, 260, 660);
-    return 4 + folds * 0.45 + Math.max(towers, 32 * THREE.MathUtils.smoothstep(extent, 51 - blur, 64 + blur)
+    return 4 + folds * 0.45 + Math.max(towers * (0.98 + 0.055 * noise(x * 0.058, z * 0.014)), 32 * THREE.MathUtils.smoothstep(extent, 51 - blur, 64 + blur)
       + 37 * THREE.MathUtils.smoothstep(extent, 87 - blur, 96 + blur));
   }
-  return 4 + folds + divide * (0.64 + 0.69 * v);
+  // Steep ravines descend from a broken crest. Keep the strongest cuts
+  // on the main divide where the camera can resolve their silhouettes.
+  const ravine = Math.abs(noise(x * 0.038 + fold * 1.8, (z + 0.42 * x) * 0.012));
+  return 4 + folds + divide * (0.63 + 0.89 * v - ravine * 0.29);
 }

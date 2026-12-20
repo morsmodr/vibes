@@ -23,12 +23,12 @@ function gridTexture(n: number, data: Float32Array) {
   return t;
 }
 
-const meadow = new THREE.Color(basin ? "#daae70" : "#abb96b");
-const reeds = new THREE.Color(basin ? "#c8884d" : "#60984e");
-const forest = new THREE.Color(basin ? "#a34d2b" : "#195639");
-const stone = new THREE.Color(basin ? "#964628" : "#677777");
-const scree = new THREE.Color(basin ? "#e89149" : "#98968c");
-const snow = new THREE.Color(basin ? "#ffcd83" : "#fff9dc");
+const meadow = new THREE.Color(basin ? "#b0a18a" : "#abb96b");
+const reeds = new THREE.Color(basin ? "#a88b76" : "#60984e");
+const forest = new THREE.Color(basin ? "#85514a" : "#195639");
+const stone = new THREE.Color(basin ? "#865352" : "#677777");
+const scree = new THREE.Color(basin ? "#be8370" : "#98968c");
+const snow = new THREE.Color(basin ? "#dcaf90" : "#fff9dc");
 const { smoothstep } = THREE.MathUtils;
 
 /** A continuous mix from valley grasses to steep, exposed rock. */
@@ -68,7 +68,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     if (!waterDepth?.some(d => d > 0.3)) return;
     stones = talus(n, cell, heights, waterDepth);
     // The mature vegetation follows the initial river, even after a diversion.
-    floodplain = nearestWater(n, heights, waterDepth, basin ? 8 : 21);
+    floodplain = nearestWater(n, heights, waterDepth, basin ? 18 : 21);
     const { distance, surface } = floodplain;
     const stand = groves(n, cell, heights, waterDepth, distance, surface);
     trees = stand;
@@ -79,7 +79,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     }
     col.needsUpdate = true;
     ranges.patch();
-    scene.add(stones.mesh, trees.mesh);
+    scene.add(stones.mesh, trees.mesh, trees.brush);
     // Homes and fields enter as groups after the first depth upload.
     // Clear their immediate surroundings once, after placement.
     let seen = 0;
@@ -107,15 +107,15 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const col = new THREE.BufferAttribute(colors, 3);
   const normal = geometry.attributes.normal as THREE.BufferAttribute;
   geometry.setAttribute("color", col);
-  const grass = new THREE.Color("#deb85c"), moss = new THREE.Color(basin ? "#826128" : "#11644a");
+  const grass = new THREE.Color(basin ? "#c5a17f" : "#ceb768"), moss = new THREE.Color(basin ? "#826128" : "#11644a");
   const c = new THREE.Color(), v = new THREE.Vector3();
-  const sedge = new THREE.Color(basin ? "#729045" : "#29704b");
+  const sedge = new THREE.Color(basin ? "#465f44" : "#29704b");
   function riparian(i: number, color: THREE.Color) {
     if (!floodplain) return;
     const { distance, surface } = floodplain;
-    const reach = 1 - smoothstep(distance[i], 1, basin ? 8 : 11);
+    const reach = 1 - smoothstep(distance[i], 1, 11);
     const damp = 1 - smoothstep(heights[i] - surface[i], 0.5, 3.2);
-    color.lerp(sedge, reach * damp * (basin ? 0.94 : 0.69));
+    color.lerp(sedge, reach * damp * (basin ? 0.82 : 0.69));
   }
   let soakedVersion = -1;
   function update(rect: Rect) {
@@ -136,7 +136,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
         const broadZ = (nw + 3 * north + ne - sw - 3 * south - se) / (30 * cell);
         const fineX = (heights[i - (x > 0 ? 1 : 0)] - heights[i + (x < n - 1 ? 1 : 0)]) / (2 * cell);
         const fineZ = (heights[i - (y > 0 ? n : 0)] - heights[i + (y < n - 1 ? n : 0)]) / (2 * cell);
-        const fine = 0.12 + 0.88 * smoothstep(fineX * fineX + fineZ * fineZ, 0.22, 0.97);
+        const fine = 0.19 + 0.81 * smoothstep(fineX * fineX + fineZ * fineZ, 0.12, 0.83);
         const dx = THREE.MathUtils.lerp(broadX, fineX, fine);
         const dz = THREE.MathUtils.lerp(broadZ, fineZ, fine);
         const hollow = (nw + ne + sw + se + 2 * (west + east + north + south) - 12 * h) / (19 * cell);
