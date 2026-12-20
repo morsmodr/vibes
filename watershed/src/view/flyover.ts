@@ -92,10 +92,20 @@ export function descent(land: (progress: number, eye: ReturnType<typeof eyeAt>) 
   const lead = 200, duration = 1800;
   let previous: number | undefined;
   let elapsed = 0;
+  let step = 1000 / 60;
   let settling = false;
-  const eye = () => eyeAt(1 + magnification * Number(zoom?.effect?.getComputedTiming().progress ?? 0));
+  let scale = 0;
+  function eye() {
+    const current = 1 + magnification * Number(zoom?.effect?.getComputedTiming().progress ?? 0);
+    // Match the map exactly at handoff. If a frame is lost, cap the
+    // remaining zoom at its initial (fastest) rate as the map fades.
+    scale = scale ? Math.min(current, scale + step * 0.0001) : current;
+    return eyeAt(scale);
+  }
   return () => {
-    const now = performance.now();
+    // Use the same frame timestamp as the composited clouds. A busy
+    // callback can start late even when the display cadence is steady.
+    const now = Number(document.timeline.currentTime ?? performance.now());
     if (previous === undefined && !dismissed) {
       previous = now;
       performance.mark("watershed-flight");
@@ -105,7 +115,11 @@ export function descent(land: (progress: number, eye: ReturnType<typeof eyeAt>) 
       revealing = true;
       preview.reveal();
     }
-    elapsed += Math.min(50, now - (previous ?? now));
+    // Spread a missed frame across the next few positions instead of
+    // lurching ahead. Track sustained 30 Hz and 120 Hz at their own pace.
+    const delta = Math.min(50, now - (previous ?? now));
+    step += (delta - step) * 0.16;
+    elapsed += step;
     previous = now;
     if (dismissed || reduce.matches || elapsed >= lead + duration) {
       dismissed = true;

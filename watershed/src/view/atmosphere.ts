@@ -1,45 +1,11 @@
+import { tiles } from "./tiles.ts";
 import { basin } from "./place.ts";
 import { bearing, elevation, pitch, warmth, wind as drift } from "./light.ts";
 import * as THREE from "three/webgpu";
 import { cameraPosition, cameraProjectionMatrix, modelViewMatrix, vec4, varying, float, fog, length, mix, normalize, positionLocal, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
 
-// A seamless bank of cloud, built once. Each octave wraps across both edges.
-function cloudMap() {
+function cloudMap(data: Uint8Array<ArrayBuffer>) {
   const size = 256;
-  const sum = new Float32Array(size * size);
-  // Keep the short wavelengths separately. Ground and water can reuse
-  // the same sample without inheriting the four large cloud shapes.
-  const fine = new Float32Array(size * size);
-  let seed = 31;
-  const ease = (v: number) => v * v * (3 - 2 * v);
-  for (let period = 4, weight = 0.46; period <= 128; period *= 2, weight *= 0.56) {
-    const grid = Float32Array.from({ length: period ** 2 }, () => {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      return seed / 4294967296;
-    });
-    const at = (x: number, y: number) => grid[(y % period) * period + x % period];
-    const { lerp } = THREE.MathUtils;
-    for (let i = 0; i < sum.length; i++) {
-      const u = (i % size) * period / size, v = Math.floor(i / size) * period / size;
-      const x = Math.floor(u), y = Math.floor(v), f = ease(u - x);
-      const octave = weight * lerp(lerp(at(x, y), at(x + 1, y), f),
-        lerp(at(x, y + 1), at(x + 1, y + 1), f), ease(v - y));
-      sum[i] += octave;
-      if (period >= 16) fine[i] += octave - weight * 0.5;
-    }
-  }
-  // Pack the periodic gradients alongside the height. The river samples
-  // these at a much shorter wavelength to perturb both reflection axes.
-  const data = new Uint8Array(size * size * 4);
-  for (let i = 0; i < sum.length; i++) {
-    const x = i % size;
-    const dx = sum[x ? i - 1 : i + size - 1] - sum[x < size - 1 ? i + 1 : i - size + 1];
-    const dy = sum[(i + sum.length - size) % sum.length] - sum[(i + size) % sum.length];
-    data[4 * i] = sum[i] * 255;
-    data[4 * i + 1] = THREE.MathUtils.clamp(128 + 3100 * dx, 0, 255);
-    data[4 * i + 2] = THREE.MathUtils.clamp(128 + 3100 * dy, 0, 255);
-    data[4 * i + 3] = THREE.MathUtils.clamp(128 + fine[i] * 800, 0, 255);
-  }
   const t = new THREE.DataTexture(data, size, size);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.generateMipmaps = true;
@@ -49,7 +15,7 @@ function cloudMap() {
   return t;
 }
 
-export const field = cloudMap();
+export const field = cloudMap((await tiles()).cloud);
 export const clock = uniform(0);
 export const storm = uniform(0);
 export const clearing = uniform(0);

@@ -1,5 +1,5 @@
 import { bearing, pitch } from "./light.ts";
-import { basin } from "./place.ts";
+import { basin, study } from "./place.ts";
 // The ground: a mesh of the heightfield, its colours, and the texture the water shader reads.
 
 import { nearestWater } from "../houses.ts";
@@ -13,8 +13,37 @@ import { valleyFocus, type Rect } from "../terrain.ts";
 
 /** An n×n vertex grid in the XZ plane, centred, cell world units apart; vertex i = row * n + col. */
 export function gridGeometry(n: number, cell: number) {
-  const g = new THREE.PlaneGeometry((n - 1) * cell, (n - 1) * cell, n - 1, n - 1);
-  g.rotateX(-Math.PI / 2);
+  // Both water and land used to grow four JS arrays, copy them to the
+  // GPU layout and rotate every vertex. Write straight into the final grid.
+  const last = n - 1, half = last * cell / 2;
+  const positions = new Float32Array(n * n * 3);
+  const normals = new Float32Array(positions.length);
+  const uv = new Float32Array(n * n * 2);
+  const Index = n * n > 65535 ? Uint32Array : Uint16Array;
+  const indices = new Index(last * last * 6);
+  let k = 0;
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      positions[3 * i] = x * cell - half;
+      positions[3 * i + 2] = y * cell - half;
+      normals[3 * i + 1] = 1;
+      uv[2 * i] = x / last;
+      uv[2 * i + 1] = 1 - y / last;
+      if (x === last || y === last) continue;
+      indices[k++] = i;
+      indices[k++] = i + n;
+      indices[k++] = i + 1;
+      indices[k++] = i + n;
+      indices[k++] = i + n + 1;
+      indices[k++] = i + 1;
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setIndex(new THREE.BufferAttribute(indices, 1));
+  g.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  g.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+  g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
   return g;
 }
 
@@ -113,14 +142,24 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   let stones: ReturnType<typeof talus> | undefined;
   let floodplain: ReturnType<typeof nearestWater> | undefined;
   let trees: ReturnType<typeof groves> | undefined;
-  scene.userData.firstWater = () => {
-    if (!waterDepth?.some(d => d > 0.3)) return;
+  // Keep the clouds moving and input responsive through the expensive
+  // first pass. Finish all geometry before compiling any part of the scene.
+  function* prepare(waterDepth: Float32Array) {
+    const all = { x0: 0, y0: 0, w: n, h: n };
+    update(all);
+    yield;
+    refreshLight(all);
+    yield* ranges.build();
+    yield;
     stones = talus(n, cell, heights, waterDepth);
+    yield;
     // The mature vegetation follows the initial river, even after a diversion.
     floodplain = nearestWater(n, heights, waterDepth, basin ? 18 : 21);
     const { distance, surface } = floodplain;
+    yield;
     const stand = groves(n, cell, heights, waterDepth, distance, surface);
     trees = stand;
+    yield;
     for (let i = 0; i < heights.length; i++) {
       c.fromBufferAttribute(col, i);
       riparian(i, c);
@@ -148,7 +187,23 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       if (cost < best) { best = cost; target = i; }
     }
     if (target >= 0) aim(target % n, Math.floor(target / n));
-    delete scene.userData.firstWater;
+  }
+  let preparing = false;
+  scene.userData.firstWater = () => {
+    if (preparing || !waterDepth) return;
+    preparing = true;
+    const work = prepare(waterDepth);
+    function advance() {
+      const until = performance.now() + 8;
+      while (!work.next().done) {
+        if (!study && performance.now() >= until) {
+          setTimeout(advance, 0);
+          return;
+        }
+      }
+      delete scene.userData.firstWater;
+    }
+    advance();
   };
   const geometry = gridGeometry(n, cell);
   const pos = geometry.attributes.position as THREE.BufferAttribute;
@@ -205,7 +260,6 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       attribute.needsUpdate = true;
     }
   }
-  update({ x0: 0, y0: 0, w: n, h: n });
   // sample the same CPU depth as the surface, but interpolate the soil response
   const moisture = new Uint8Array(2 * n * n);
   const wet = new THREE.DataTexture(moisture, n, n, THREE.RGFormat);
@@ -214,7 +268,6 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const wetness = sample(wet, vec2(uv().x, float(1).sub(uv().y)).mul((n - 1) / n).add(0.5 / n));
   const material = ground(wetness.r, wetness.g);
   const refreshLight = ridgeLight(n, cell, heights, geometry);
-  refreshLight({ x0: 0, y0: 0, w: n, h: n });
   const penumbra = attribute("penumbra", "vec2");
   // Three passes the filtered shadow here even though its type declares a zero-argument callback.
   Object.assign(material, {

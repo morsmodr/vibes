@@ -50,9 +50,10 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
     const { lerp } = THREE.MathUtils;
     return lerp(lerp(data[a], data[a + stride], x - u), lerp(data[b], data[b + stride], x - u), z - v);
   }
-  function build() {
+  function* build() {
     let at = 0;
     for (const [k, { d, side, start }] of rings.entries()) {
+      if (k % 4 === 0) yield;
       const extent = half + d;
       for (let j = 0; j < 4 * side; j++) {
         const index = start + j;
@@ -97,6 +98,7 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
     // spacing makes this a wider filter farther from the playable rim.
     // Weigh neighbours by horizontal distance so the long diagonals
     // across rings don't pull a bluff out into a point.
+    yield;
     const sums = new Float32Array(count), weights = new Float32Array(count);
     for (let t = 0; t < indices.length; t += 3) {
       for (let e = 0; e < 3; e++) {
@@ -115,12 +117,13 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
       }
     }
     pos.needsUpdate = colors.needsUpdate = true;
+    yield;
     geometry.computeVertexNormals();
+    patch();
   }
   geometry.setAttribute("position", pos);
   geometry.setAttribute("color", colors);
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-  build();
   // Only the shared row follows editing. Copy its normals too so grazing
   // light cannot trace a square, and leave the rest of the range untouched.
   function patch() {
@@ -136,14 +139,13 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
       attr.needsUpdate = true;
     }
   }
-  patch();
   // Carry the same wet soil a short distance past the simulated edge.
   // The clamped sampler repeats the final row under the outlet.
   const p = positionWorld.xz;
   const beyond = p.x.abs().max(p.y.abs()).sub(half);
   const damp = texture(soil, p.div(n * cell).add(0.5)).rg.mul(smoothstep(0, 9, beyond).oneMinus());
   const mesh = new THREE.Mesh(geometry, ground(damp.r, damp.g, beyond));
-  return { mesh, patch };
+  return { mesh, patch, build };
 }
 
 // Independent, seeded variations of relief across the distant folds.

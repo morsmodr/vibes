@@ -182,6 +182,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     },
     render() {
       scene.userData.firstWater?.();
+      if (scene.userData.firstWater) return;
       scene.userData.clearSites?.();
       refit?.();
       if (groundAt) {
@@ -196,8 +197,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       // Kick off pipeline compilation once, with the real homes and trees
       // in place. Do not submit a queue of frames behind the first draw.
       if (startup === "warming") return;
-      if (startup === "idle" && fly && !scene.userData.firstWater) return void prepare();
-      if (!scene.userData.firstWater) fly?.();
+      if (startup === "idle" && fly) return void prepare();
+      fly?.();
       renderer.render(scene, camera);
     },
   };
