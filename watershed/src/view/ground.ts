@@ -5,7 +5,7 @@ import { field, groundLight, storm } from "./atmosphere.ts";
 import { fractures } from "./stone.ts";
 
 // Shading only. The surface used for picking and flow stays at the simulated height.
-export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">) {
+export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">) {
   const p = positionWorld, n = normalWorldGeometry;
   const close = smoothstep(145, 520, length(p.sub(cameraPosition))).oneMinus();
   const turf = attribute("color", "vec3");
@@ -19,7 +19,8 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">) {
     texture(field, p.xz.mul(0.0031)).level(float(0)).r).sub(0.5));
   const wash = valley.x, spur = valley.y;
   const reach = p.xz.add(valley.mul(17));
-  const noise = texture(field, reach.mul(0.0127).add(p.y.mul(0.009))).r.sub(0.5);
+  const reliefMap = texture(field, reach.mul(0.0127).add(p.y.mul(0.009)));
+  const noise = reliefMap.r.sub(0.5);
   const plane = reach.add(vec2(noise, noise.mul(-0.71)).mul(2.42));
   const grain = texture(field, plane.mul(0.0161).add(p.y.mul(0.009))).a.sub(0.5);
   const weights = n.mul(n);
@@ -31,6 +32,8 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">) {
   const side = texture(fractures, vec2(plane.y, fold.mul(3.37)).mul(0.027));
   const face = texture(fractures, vec2(plane.x, fold.mul(3.37)).mul(0.027));
   const slab = top.mul(weights.y).add(side.mul(weights.x)).add(face.mul(weights.z));
+  // Sub-cell rubble and grass disappear on the widening outer mesh.
+  // Reuse the filtered rock and relief samples there.
   const chip = texture(fractures, axis.add(valley.mul(9.4)).mul(0.163).add(noise.mul(0.18)));
   const patch = noise.mul(0.44).add(grain.mul(0.26)).add(slab.a.sub(0.5).mul(0.09));
   const rock = smoothstep(0.048, 0.145, n.y.oneMinus()
@@ -48,7 +51,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">) {
 
   // Grain size varies across the bank. Blend small stones and silt
   // through the larger cobbles instead of tiling every wet cell alike.
-  const sand = texture(fractures, plane.mul(vec2(0.481, 0.633)).add(noise.mul(0.69)));
+  const sand = beyond ? chip : texture(fractures, plane.mul(vec2(0.481, 0.633)).add(noise.mul(0.69)));
   const coarse = smoothstep(-0.11, 0.19, noise.add(grain).add(slab.a.sub(0.5).mul(0.3)));
   const deposit = smoothstep(-0.13, 0.18, wash.sub(spur.mul(0.63)).add(noise).add(grain.mul(0.63)));
   const bar = smoothstep(0.095, 0.81, shore.add(grain.mul(0.49)).add(sand.a.sub(0.5).mul(0.19)))
@@ -61,7 +64,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">) {
   const tint = mix(vec3(0.51, 0.705, 0.82), vec3(1.13, 1.02, 0.88), sheltered);
   // Let the finer texture follow soil exposure. Keep the cellular
   // pattern of the pebbles out of the continuous turf.
-  const blades = texture(field, axis.mul(vec2(0.036, 0.051)).add(valley.mul(0.53)).add(noise.mul(0.17)));
+  const blades = beyond ? reliefMap : texture(field, axis.mul(vec2(0.036, 0.051)).add(valley.mul(0.53)).add(noise.mul(0.17)));
   const flecks = blades.a.sub(0.5).mul(0.76).add(grain.mul(0.59)).add(sand.b.sub(0.631).mul(0.84));
   const grass = turf.mul(mix(vec3(1), tint.mul(flecks.add(1)), close));
   // Uneven sandy washes and raised gravel benches. Meander with the
@@ -78,7 +81,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">) {
   }
   const mud = wet.mul(bar.oneMinus()).mul(0.73);
   const soil = mix(bank, vec3(0.11, 0.071, 0.046), mud);
-  const land = mix(mix(soil, gritColor, bar), stone, rock);
+  let land = mix(mix(soil, gritColor, bar), stone, rock);
 
   // Project the slopes of the blended layers onto the local tangent plane.
   const a = top.rg.sub(0.5).mul(weights.y);
@@ -92,9 +95,29 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">) {
   const facet = vec3(chip.r, chip.b, chip.g).sub(vec3(0.5, 0.631, 0.5));
   const gradient = joint.mul(rock.mul(2.46)).add(facet.mul(rock.mul(0.98)))
     .add(vec3(fine.x, 0, fine.y));
-  const tangent = gradient.sub(n.mul(dot(n, gradient)));
+  let detail = gradient.mul(close);
+  if (beyond) {
+    // As scree disappears into the distance, keep rock faces readable
+    // with wider erosional cuts. Reuse the broad map's filtered slopes.
+    const outer = smoothstep(3, 57, beyond);
+    const grade = n.y.oneMinus();
+    const exposure = smoothstep(0.04, 0.41, grade.add(grain.mul(0.27)));
+    const gully = reliefMap.a.sub(0.5);
+    const cleft = reliefMap.gb.sub(0.5);
+    const outcrop = exposure.mul(0.64).add(gully.mul(1.35)).add(0.65);
+    const ridge = basin ? mix(vec3(0.19, 0.054, 0.033), vec3(0.57, 0.238, 0.117), seam)
+      : mix(vec3(0.07, 0.087, 0.126), vec3(0.39, 0.35, 0.29), mineral);
+    let bed = mix(land, ridge, exposure.mul(0.81)).mul(outcrop);
+    if (!basin) {
+      const frost = p.y.add(gully.mul(37)).add(wash.mul(67)).sub(grade.mul(60));
+      bed = mix(bed, vec3(0.91, 0.94, 1), smoothstep(73, 91, frost));
+    }
+    land = mix(land, bed, outer);
+    detail = detail.add(vec3(cleft.x, gully, cleft.y).mul(outer.mul(exposure.mul(0.77).add(0.23))));
+  }
+  const tangent = detail.sub(n.mul(dot(n, detail)));
   const material = new THREE.MeshPhongNodeMaterial({ shininess: 23 });
-  material.normalNode = transformNormalToView(normalize(n.add(tangent.mul(close))));
+  material.normalNode = transformNormalToView(normalize(n.add(tangent)));
   material.colorNode = land.mul(basin ? groundLight.mul(vec3(0.81, 0.96, 1.13)) : groundLight).mul(wet.mul(-0.44).add(1));
   material.specularNode = vec3(wet.max(rock.mul(storm)).mul(0.048).add(0.002));
   return material;

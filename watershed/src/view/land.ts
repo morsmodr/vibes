@@ -1,3 +1,4 @@
+import { bearing, pitch } from "./light.ts";
 import { basin } from "./place.ts";
 // The ground: a mesh of the heightfield, its colours, and the texture the water shader reads.
 
@@ -6,7 +7,7 @@ import { groves } from "./groves.ts";
 import { talus } from "./stone.ts";
 import { ground } from "./ground.ts";
 import { createRanges } from "./ranges.ts";
-import { float, texture as sample, uv, vec2 } from "three/tsl";
+import { attribute, float, texture as sample, uv, vec2 } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { valleyFocus, type Rect } from "../terrain.ts";
 
@@ -50,6 +51,54 @@ export function floatTexture(n: number, data: Float32Array) {
   waterDepth = data;
   depthTexture = gridTexture(n, data);
   return depthTexture;
+}
+
+// Sweep two sun elevations down the grid. The separation grows behind
+// a distant ridge and collapses at contact. Leave the regular shadow
+// map in charge of small casters and the ground immediately under them.
+function ridgeLight(n: number, cell: number, heights: Float32Array, geometry: THREE.BufferGeometry) {
+  const light = new Uint8Array(n * n * 2);
+  const ramp = new THREE.BufferAttribute(light, 2, true);
+  geometry.setAttribute("penumbra", ramp);
+  const lo = new Float32Array(n * n), hi = new Float32Array(n * n);
+  const reach = Math.abs(bearing);
+  const step = bearing < 0 ? -1 : 1;
+  const fall = pitch * cell, spread = 0.06 * cell;
+  return ({ x0, y0, w, h }: Rect) => {
+    let y = y0;
+    if (y === 0) {
+      lo.set(heights.subarray(0, n));
+      hi.set(heights.subarray(0, n));
+      y++;
+    }
+    // A stroke can affect cells downstream of its rectangle. Stop at
+    // the first unchanged horizon beyond it and upload just those rows.
+    for (; y < n; y++) {
+      let changed = false;
+      // Each row can carry a change one column farther from the sun.
+      const first = step > 0 ? Math.max(0, x0 - (y - y0)) : x0;
+      const end = step < 0 ? Math.min(n, x0 + w + y - y0) : x0 + w;
+      for (let x = first; x < end; x++) {
+        const i = y * n + x, prev = i - n;
+        const side = x + step < 0 || x + step >= n ? prev : prev + step;
+        const bottom = lo[prev] + reach * (lo[side] - lo[prev]) - fall - spread;
+        const top = hi[prev] + reach * (hi[side] - hi[prev]) - fall + spread;
+        const oldLo = lo[i], oldHi = hi[i];
+        lo[i] = Math.max(heights[i], bottom);
+        hi[i] = Math.max(heights[i], top);
+        if (lo[i] !== oldLo || hi[i] !== oldHi) changed = true;
+        const width = top - bottom;
+        const weight = Math.min(1, Math.max(0, (width / cell - 0.36) * 0.96));
+        const sun = Math.min(1, Math.max(0, (heights[i] - bottom) / width));
+        // Premultiply so the interpolated edge mixes cleanly with contact shadows.
+        light[i * 2] = weight * 255;
+        light[i * 2 + 1] = weight * sun * 255;
+      }
+      if (!changed && y >= y0 + h) break;
+    }
+    ramp.addUpdateRange(2 * n * y0, 2 * n * (Math.min(n, y + 1) - y0));
+    ramp.needsUpdate = true;
+  };
 }
 
 /** Adds the ground to the scene. heights is shared, not copied: edit it, then call patch. */
@@ -163,6 +212,13 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   wet.needsUpdate = true;
   const wetness = sample(wet, vec2(uv().x, float(1).sub(uv().y)).mul((n - 1) / n).add(0.5 / n));
   const material = ground(wetness.r, wetness.g);
+  const refreshLight = ridgeLight(n, cell, heights, geometry);
+  refreshLight({ x0: 0, y0: 0, w: n, h: n });
+  const penumbra = attribute("penumbra", "vec2");
+  // Three passes the filtered shadow here even though its type declares a zero-argument callback.
+  Object.assign(material, {
+    receivedShadowNode: (shadow: THREE.Node<"float">) => shadow.mul(penumbra.x.oneMinus()).add(penumbra.y),
+  });
   const mesh = new THREE.Mesh(geometry, material);
   const neighbors = [-n, n, -1, 1, -n - 1, -n + 1, n - 1, n + 1];
   // Soil dries over seconds. Let the river animate at full rate and
@@ -214,6 +270,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     /** Shows the cells of rect after their heights changed. */
     patch(rect: Rect) {
       update(rect);
+      refreshLight(rect);
       stones?.patch(rect);
       trees?.patch(rect);
       scene.userData.invalidateShadows?.();
