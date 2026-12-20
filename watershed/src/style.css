@@ -426,22 +426,30 @@ button.home-pin:hover span { outline: 2px solid var(--paper); }
 #field-outline.invalid path:nth-child(2) { stroke: currentColor; stroke-dasharray: 5 3; }
 #planting {
   position: fixed; left: 0; top: 0; pointer-events: none;
-  display: flex; align-items: center; gap: 10px; width: 314px; max-width: calc(100vw - 24px);
-  padding: 12px 14px; background: #102923f5; color: var(--paper); border-radius: 12px;
-  box-shadow: 0 4px 16px #071d1b36; font-size: 14px; line-height: 1.38;
+  display: flex; align-items: center; gap: 5px; width: 268px; max-width: calc(100vw - 24px);
+  padding: 7px 10px; background: #102923f5; color: var(--paper); border-radius: 9px;
+  box-shadow: 0 3px 12px #071d1b36; font-size: 13px; line-height: 1.25;
 }
-#planting.pinned { width: 426px; }
+#planting.pinned { width: 362px; padding-right: 4px; }
+#planting.invalid { width: fit-content; max-width: min(304px, 100vw - 24px); }
 #planting > div { flex: 1; }
-#planting strong { display: block; font-size: 16px; font-weight: 600; }
-#planting small { color: #c6d7c9; font-size: 13px; }
+#planting strong { display: block; font-size: 15px; font-weight: 600; }
+#planting small { color: #c6d7c9; font-size: 12px; }
 #planting.invalid strong { color: #ffac96; }
 #planting button:not([hidden]) { display: grid; place-items: center; min-width: 44px; min-height: 44px; pointer-events: auto; }
-#planting button:last-child { margin: 0 -10px; }
-#planting .plant-confirm { padding: 0 15px; background: var(--paper); color: var(--peat); font-weight: 700; border-radius: 8px; }
+#planting button:last-child { margin-left: -4px; }
+#planting button svg { width: 18px; height: 18px; }
+#planting .plant-confirm { padding: 0 12px; background: var(--paper); color: var(--peat); font-size: 14px; font-weight: 700; border-radius: 7px; }
 #planting .plant-confirm:hover { background: var(--melt); }
-#hud:has(#plant-preview:not([inert])) #hint { visibility: hidden; }
-@media (max-width: 500px) {
-  #planting { gap: 7px; padding: 11px 12px; font-size: 13px; }
-  #planting strong { font-size: 15px; }
-  #planting .plant-confirm { padding: 0 12px; }
+#planting .plant-confirm:disabled { opacity: .75; }
+#planting .plant-confirm[aria-busy] { background: #a8ffea; cursor: progress; }
+#plant-preview.planted #planting { width: max-content; padding: 7px 11px; border-radius: 20px; }
+#plant-preview.planted strong { display: flex; align-items: center; gap: 5px; font-size: 14px; }
+#plant-preview.planted strong svg { color: #a8ffea; width: 17px; height: 17px; stroke-width: 2.5; }
+#plant-preview.planted #field-outline { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  #plant-preview.planted #field-outline { transition: opacity 240ms ease-out; }
+  #plant-preview.planted strong { animation: settle 160ms ease-out; }
+  #planting .plant-confirm:active { transform: scale(.96); }
 }
+#hud:has(#plant-preview:not([inert])) #hint { visibility: hidden; }

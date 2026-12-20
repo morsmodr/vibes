@@ -17,6 +17,44 @@ const palette = {
 };
 type Vertex = [number, number, number];
 
+function cropMaterial() {
+  const material = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide, alphaTest: .5 });
+  // Every crop has the same vertex layout. Reuse the compiled graph while
+  // binding the health, stress and water of this particular field per draw.
+  const state = uniform(new THREE.Vector3()).onObjectUpdate(({ object }) => object!.userData.cropState);
+  const growth = state.x, stress = state.y, wet = state.z;
+  const cover = attribute("canopy", "vec3");
+  material.positionNode = positionLocal.add(vec3(0, cover.y.mul(growth.sub(1)), 0));
+  const base = attribute("color", "vec3");
+  const tint = mix(base, vec3(.31,.145,.048), cover.x.mul(stress));
+  // A mipmapped grain breaks up the soil and feathers its last few
+  // inches back to the native ground. Leave flood coverage to the water.
+  const grit = texture(field, positionLocal.xz.mul(.31));
+  const surface = tint.mul(grit.g.mul(.88).add(grit.a.mul(.62)).add(.25)).mul(wet.mul(-.55).add(1));
+  material.opacityNode = cover.z.add(grit.b.sub(.5).mul(.86));
+  material.colorNode = surface.mul(groundLight.mul(.41).add(.58));
+  material.emissiveNode = surface.mul(cover.x.mul(.14).add(.055));
+  return material;
+}
+const material = cropMaterial();
+
+// Let the valley's initial compile pass include the shared field shader.
+// Match the attribute layout without drawing a field or building any rows.
+export function primeCrops(scene: THREE.Scene) {
+  const geometry = new THREE.BufferGeometry();
+  for (const name of ["position", "normal", "color", "canopy"]) {
+    geometry.setAttribute(name, new THREE.Float32BufferAttribute([0, 0, 0], 3));
+  }
+  geometry.setIndex([0]);
+  geometry.setDrawRange(0, 0);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.userData.cropState = new THREE.Vector3();
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  mesh.onAfterRender = () => { mesh.visible = false; };
+  scene.add(mesh);
+}
+
 export function cropMesh(plot: Plot, elevation: (x: number, y: number) => number) {
   const { crop } = plot;
   const random = seededRandom(plot.seed);
@@ -162,20 +200,9 @@ export function cropMesh(plot: Plot, elevation: (x: number, y: number) => number
   geometry.setAttribute("position", position);
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geometry.setAttribute("canopy", new THREE.Float32BufferAttribute(canopy, 3));
-  const material = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide, alphaTest: .5 });
-  const growth = uniform(.6), stress = uniform(0), wet = uniform(0);
-  const cover = attribute("canopy", "vec3");
-  material.positionNode = positionLocal.add(vec3(0, cover.y.mul(growth.sub(1)), 0));
-  const base = attribute("color", "vec3");
-  const tint = mix(base, vec3(.31,.145,.048), cover.x.mul(stress));
-  // A mipmapped grain breaks up the soil and feathers its last few
-  // inches back to the native ground. Leave flood coverage to the water.
-  const grit = texture(field, positionLocal.xz.mul(.31));
-  const surface = tint.mul(grit.g.mul(.88).add(grit.a.mul(.62)).add(.25)).mul(wet.mul(-.55).add(1));
-  material.opacityNode = cover.z.add(grit.b.sub(.5).mul(.86));
-  material.colorNode = surface.mul(groundLight.mul(.41).add(.58));
-  material.emissiveNode = surface.mul(cover.x.mul(.14).add(.055));
   const mesh = new THREE.Mesh(geometry, material);
+  const state = new THREE.Vector3(.6, 0, 0);
+  mesh.userData.cropState = state;
   mesh.name = crop;
   mesh.receiveShadow = true;
   function seat() {
@@ -186,9 +213,9 @@ export function cropMesh(plot: Plot, elevation: (x: number, y: number) => number
   }
   function update(farm: Farm, ease: number, depth: number) {
     const flooded = farm.state === "flooded", dead = farm.state === "dead";
-    growth.value += ((dead ? .11 : (.24 + .76*farm.health) * (flooded ? .64 : 1)) - growth.value) * ease;
-    stress.value += ((dead ? 1 : (1-farm.health) * (farm.state === "dry" ? .92 : .35)) - stress.value) * ease;
-    wet.value += ((flooded ? 1 : Math.min(1,depth*3)) - wet.value) * ease;
+    state.x += ((dead ? .11 : (.24 + .76*farm.health) * (flooded ? .64 : 1)) - state.x) * ease;
+    state.y += ((dead ? 1 : (1-farm.health) * (farm.state === "dry" ? .92 : .35)) - state.y) * ease;
+    state.z += ((flooded ? 1 : Math.min(1,depth*3)) - state.z) * ease;
   }
   return { mesh, seat, update };
 }

@@ -80,7 +80,7 @@ function heightAt(x: number, y: number) {
 function applyPatch(rect: Rect) {
   if (!terrain || !land) return;
   edits++;
-  planting.clear();
+  planting.terrainChanged();
   land.patch(rect);
   markers?.reseat(rect);
 }
@@ -278,6 +278,11 @@ function showGame(g: YearState) {
     sites.update(g, 0);
     frameHomes(g.homes.map(h => sites.roof(h.id)));
   }
+  if (game && g.farms.length > game.farms.length) {
+    planting.planted(g.farms[g.farms.length - 1]);
+    // Removing the button must not open a new quote under a resting mouse.
+    pointer.inside = false;
+  }
   game = g;
   if (homeMap.open) homeMap.update(g);
   gameReceived = performance.now();
@@ -316,6 +321,7 @@ function workerSim() {
       if (msg.record) record = msg.record;
       showGame(msg.game);
     } else if (msg.type === "notice") {
+      planting.rejected();
       if (homeMap.open) homeMap.notice(msg.text);
       else hud.notice(msg.text);
     } else if (msg.type === "runoff") {
@@ -408,7 +414,7 @@ window.addEventListener("watershed-settling", revealHud, { once: true });
 
 const send = workerSim();
 const price = createPrice(send);
-const planting = createPlanting(root, camera, half, heightAt, send, canEdit);
+const planting = createPlanting(root, camera, half, heightAt, send, canEdit, field => markers?.prepareField(field));
 const act = (action: Action) => send({ type: "action", action });
 compareValley();
 window.addEventListener("pagehide", e => {
@@ -495,7 +501,7 @@ renderer.setAnimationLoop(() => {
     performance.mark("watershed-input");
   }
   // Project with the final camera for this frame, including the orbit and zoom.
-  planting.update(canEdit() && brush === "plant" && !!game && game.farms.length < MAX_FARMS, pointer.touch || (pressed.size && !tap) ? null : hit, dt);
+  planting.update(canEdit() && brush === "plant", pointer.touch || (pressed.size && !tap) ? null : hit, dt);
   guides.paint(edits);
   price.update(homeMap.open ? homeMap : guides, brush, edits, pointer.down);
   if (game?.mode === "playing" && markers) {

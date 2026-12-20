@@ -1,4 +1,5 @@
 import { Matrix4, Vector3, type Camera } from "three/webgpu";
+import type { Proposal } from "../planting.ts";
 import type { ToWorker, FromWorker } from "../sim.worker.ts";
 import { crops, layout } from "../view/plot.ts";
 import { icon } from "./icons.ts";
@@ -13,7 +14,7 @@ function cell({ x, y }: Cell) {
 // Hover inspects a site. A press pins the result so moving to the button
 // can't change the price. Touch starts with the same pinned proposal.
 export function createPlanting(root: HTMLElement, camera: Camera, half: number, height: (x: number, y: number) => number,
-  send: (request: ToWorker) => void, canEdit: () => boolean) {
+  send: (request: ToWorker) => void, canEdit: () => boolean, prepare: (field: Proposal) => void) {
   const overlay = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   overlay.id = "field-outline";
   overlay.setAttribute("aria-hidden", "true");
@@ -38,6 +39,7 @@ export function createPlanting(root: HTMLElement, camera: Camera, half: number, 
   let cooldown = 0, side = -1;
   let center: Cell | undefined;
   let angle = 0;
+  let sending = false, plantedTime = 0;
   const resize = new ResizeObserver(() => { dirty = true; });
   for (const element of [card, bank, ...headers]) resize.observe(element);
   const view = new Matrix4(), lens = new Matrix4(), screen = new Vector3();
@@ -45,7 +47,8 @@ export function createPlanting(root: HTMLElement, camera: Camera, half: number, 
   function clear() {
     if (site) id--;
     site = answer = undefined;
-    pinned = false;
+    sending = pinned = false;
+    plantedTime = 0;
     center = undefined;
     cooldown = 0;
     side = -1;
@@ -54,9 +57,11 @@ export function createPlanting(root: HTMLElement, camera: Camera, half: number, 
   cancel.onclick = clear;
   window.addEventListener("keydown", e => { if (e.key === "Escape") clear(); });
   confirm.onclick = () => {
-    if (!pinned || !site || answer?.id !== id || typeof answer.cost !== "number" || !canEdit()) return;
+    if (sending || plantedTime || !pinned || !site || answer?.id !== id || typeof answer.cost !== "number" || !canEdit()) return;
+    sending = true;
+    confirm.disabled = cancel.disabled = true;
+    confirm.setAttribute("aria-busy", "true");
     send({ type: "action", action: { type: "plant", ...site } });
-    clear();
   };
 
   function show() {
@@ -65,7 +70,18 @@ export function createPlanting(root: HTMLElement, camera: Camera, half: number, 
     const crop = crops[field.plot.crop];
     const cost = answer.cost;
     const valid = typeof cost === "number";
-    confirm.disabled = false;
+    if (valid && pinned) {
+      // Let the card paint before preparing a possible field. A new pin,
+      // dismissal or quick confirmation supersedes this idle task.
+      const warm = () => {
+        if (answer?.field === field && pinned && !sending && !plantedTime) prepare(field);
+      };
+      if (window.requestIdleCallback) window.requestIdleCallback(warm, { timeout: 150 });
+      else setTimeout(warm, 32);
+    }
+    preview.classList.remove("planted");
+    confirm.removeAttribute("aria-busy");
+    confirm.disabled = cancel.disabled = false;
     card.classList.toggle("pinned", pinned);
     card.classList.toggle("invalid", !valid);
     confirm.hidden = !valid || !pinned;
@@ -73,7 +89,7 @@ export function createPlanting(root: HTMLElement, camera: Camera, half: number, 
     title.textContent = crop.name + (valid ? " · " + Number(cost.toFixed(1)) + " earth" : " · Cannot plant");
     const bonus = Number(((field.fertility - 1) * 100).toFixed(1));
     terms.textContent = valid ? (field.watered ? "Water in reach" : "Beyond water reach") + " · +" + bonus + "% yield when damp" : cost;
-    outlook.textContent = valid ? field.outlook : "Choose another spot";
+    outlook.textContent = valid ? field.outlook : "";
     overlay.style.color = valid ? crop.color : "#ff907c";
     overlay.classList.toggle("invalid", !valid);
     dirty = true;
@@ -98,7 +114,7 @@ export function createPlanting(root: HTMLElement, camera: Camera, half: number, 
   // stops fitting, including when a row of text wraps or the camera pans.
   function position(left: number, top: number, right: number, bottom: number) {
     const { width, height } = card.getBoundingClientRect();
-    const gap = 14, pad = 12;
+    const gap = 10, pad = 10;
     const floor = bank.getBoundingClientRect().top - pad - height;
     const obstacles = headers.map(h => h.getBoundingClientRect());
     const cx = (left + right - width) / 2, cy = (top + bottom - height) / 2;
@@ -179,7 +195,28 @@ export function createPlanting(root: HTMLElement, camera: Camera, half: number, 
     if (preview.inert) preview.inert = false;
   }
   return {
-    pin(at: Cell) { inspect(cell(at), true); },
+    pin(at: Cell) {
+      if (sending) return;
+      if (plantedTime) clear();
+      inspect(cell(at), true);
+    },
+    terrainChanged() {
+      if (!sending) clear();
+    },
+    rejected() {
+      if (sending) clear();
+    },
+    planted(at: Cell) {
+      if (!sending || !site || site.x !== at.x || site.y !== at.y || !answer?.field) return;
+      sending = false;
+      plantedTime = .9;
+      preview.classList.add("planted");
+      title.innerHTML = icon("check");
+      title.append(crops[answer.field.plot.crop].name + " planted");
+      terms.textContent = outlook.textContent = "";
+      confirm.hidden = cancel.hidden = true;
+      dirty = true;
+    },
     quoted(msg: Answer) {
       if (msg.id !== id || !site) return;
       if (!msg.field) { clear(); return; }
@@ -187,6 +224,11 @@ export function createPlanting(root: HTMLElement, camera: Camera, half: number, 
       show();
     },
     update(active: boolean, hover: Cell | null, dt: number) {
+      // Count displayed frames so a slow first draw cannot eat the receipt.
+      if (plantedTime > 0) {
+        plantedTime -= dt;
+        if (plantedTime <= 0) { clear(); return; }
+      }
       if (!active || (!pinned && !hover)) { if (site) clear(); return; }
       cooldown -= dt;
       const target = !pinned && hover ? cell(hover) : site;

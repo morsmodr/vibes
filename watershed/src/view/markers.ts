@@ -2,7 +2,8 @@ import type { Loss, YearState } from "../contract.ts";
 import * as THREE from "three/webgpu";
 import { attribute, positionLocal, smoothstep, texture, uniform, uv, vec3 } from "three/tsl";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { cropMesh } from "./crops.ts";
+import type { Proposal } from "../planting.ts";
+import { cropMesh, primeCrops } from "./crops.ts";
 import { FARM_RADIUS, type Farm } from "../farms.ts";
 import type { Rect } from "../terrain.ts";
 import { HOME } from "../tuning.ts";
@@ -136,6 +137,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   ring.frustumCulled = false; // its points move every frame
   ring.visible = false;
   scene.add(ring);
+  primeCrops(scene);
 
   const cottage = village(key, basin), finishes = houseTexture(), bags = bagRing();
   // Match gridGeometry's diagonal even on a freshly moved bank.
@@ -145,19 +147,32 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     if (a + b <= 1) return heightAt(i, j) * (1 - a - b) + right * a + back * b;
     return heightAt(i + 1, j + 1) * (a + b - 1) + right * (1 - b) + back * (1 - a);
   }
-  function addField(f: Farm) {
+  function buildField({ x, y, plot }: Proposal | Farm) {
     const group = new THREE.Group(), sign = locator();
-    const { x, y } = f;
-    const plot = f.plot ?? { crop: basin ? "chile" : "rye", seed: key, angle: 0 };
+    plot ??= { crop: basin ? "chile" : "rye", seed: key, angle: 0 };
     const bed = cropMesh(plot, (u, v) => surface(x + u/cell, y + v/cell) - group.position.y);
     group.add(bed.mesh, sign);
     function seat() {
       group.position.set((x - half) * cell, heightAt(x, y), (y - half) * cell);
       bed.seat();
     }
-    seat();
-    scene.add(group);
-    return { x, y, group, sign, seat, update: bed.update };
+    sign.material.map = symbol("crop");
+    return { x, y, plot, group, sign, seat, update: bed.update, geometry: bed.mesh.geometry };
+  }
+
+  // Keep at most one detached candidate. Its rows can be built while the
+  // player reviews the price, but the graded heights arrive with the commit.
+  let candidate: ReturnType<typeof buildField> | undefined;
+  function matches(f: Proposal | Farm) {
+    return candidate && candidate.x === f.x && candidate.y === f.y &&
+      candidate.plot.seed === f.plot?.seed && candidate.plot.crop === f.plot.crop && candidate.plot.angle === f.plot.angle;
+  }
+  function addField(f: Farm) {
+    const site = matches(f) ? candidate! : buildField(f);
+    if (site === candidate) candidate = undefined;
+    site.seat();
+    scene.add(site.group);
+    return site;
   }
 
   // Prefer a dry approach with a small step down to the path. Preserve
@@ -329,6 +344,12 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   }
   return {
     homeAt,
+    prepareField(f: Proposal) {
+      if (fields.some(site => site.x === f.x && site.y === f.y) || matches(f)) return;
+      candidate?.geometry.dispose();
+      candidate?.sign.material.dispose();
+      candidate = buildField(f);
+    },
     update({ farms, homes: houses, mode }: YearState, dt: number, rescued?: ReadonlyMap<number, Loss>) {
       const ease = still.matches ? 1 : 1 - Math.exp(-dt * 5);
       smoke ??= chimneySmoke(scene, houses.length);

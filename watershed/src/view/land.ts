@@ -88,8 +88,11 @@ export function floatTexture(n: number, data: Float32Array) {
 // a distant ridge and collapses at contact. Leave the regular shadow
 // map in charge of small casters and the ground immediately under them.
 function ridgeLight(n: number, cell: number, heights: Float32Array, geometry: THREE.BufferGeometry) {
-  const light = new Uint8Array(n * n * 2);
-  const ramp = new THREE.BufferAttribute(light, 2, true);
+  // WebGPU requires a four-byte stride. Padding here lets a field edit
+  // upload just its changed rows without Three repacking every vertex.
+  const stride = 4;
+  const light = new Uint8Array(n * n * stride);
+  const ramp = new THREE.BufferAttribute(light, stride, true);
   geometry.setAttribute("penumbra", ramp);
   const lo = new Float32Array(n * n), hi = new Float32Array(n * n);
   const reach = Math.abs(bearing);
@@ -122,12 +125,12 @@ function ridgeLight(n: number, cell: number, heights: Float32Array, geometry: TH
         const weight = Math.min(1, Math.max(0, (width / cell - 0.36) * 0.96));
         const sun = Math.min(1, Math.max(0, (heights[i] - bottom) / width));
         // Premultiply so the interpolated edge mixes cleanly with contact shadows.
-        light[i * 2] = weight * 255;
-        light[i * 2 + 1] = weight * sun * 255;
+        light[i * stride] = weight * 255;
+        light[i * stride + 1] = weight * sun * 255;
       }
       if (!changed && y >= y0 + h) break;
     }
-    ramp.addUpdateRange(2 * n * y0, 2 * n * (Math.min(n, y + 1) - y0));
+    ramp.addUpdateRange(stride * n * y0, stride * n * (Math.min(n, y + 1) - y0));
     ramp.needsUpdate = true;
   };
 }
@@ -305,7 +308,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const contact = sample(footprints.map, soilUV).r;
   const material = ground(wetness.r, wetness.g, undefined, contact);
   const refreshLight = ridgeLight(n, cell, heights, geometry);
-  const penumbra = attribute("penumbra", "vec2");
+  const penumbra = attribute("penumbra", "vec4");
   // Three passes the filtered shadow here even though its type declares a zero-argument callback.
   Object.assign(material, {
     receivedShadowNode: (shadow: THREE.Node<"float">) => shadow.mul(penumbra.x.oneMinus()).add(penumbra.y),
