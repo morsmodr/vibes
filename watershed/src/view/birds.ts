@@ -9,7 +9,7 @@ import { featherMaterial, plumage, type Species } from "./plumage.ts";
 const { sin, cos, PI, abs } = Math;
 const { smoothstep, clamp } = THREE.MathUtils;
 const tau = PI * 2;
-const capacity = 9;
+const capacity = 11;
 const gravity = 9.81 * .41; // .41 world units per metre
 type Ground = (x: number, z: number) => number;
 
@@ -23,24 +23,47 @@ const species = {
   vulture: { span: .384, hz: 2.6,  lift: 36, speed: 5.2, seconds: 21, group: [1,3], orbit: 23 },
   dove:    { span: .106, hz: 6.3,  lift: 12, speed: 7.3, seconds: 11, group: [3,7], orbit: 0 },
 };
-const order: Species[] = basin ? ["hawk","dove","vulture"] : ["eagle","chough","swallow"];
+// Alternate a travelling flock with local flights. The doves also feed
+// low in the canyon, where a player looking closer can see their shadows.
+const travellers = basin ? "dove" : "chough";
+const local: Species[] = basin ? ["hawk","vulture","dove"] : ["eagle","swallow"];
+const kinds = [...new Set<Species>([travellers, ...local])];
 
-function route(kind: Species, x: number, z: number, ground: Ground, random: () => number) {
-  const { seconds, group, lift, speed, orbit } = species[kind];
-  const count = group[0] + Math.floor(random() * (group[1] - group[0] + 1));
+type Crossing = { eye: THREE.Vector3; forward: THREE.Vector3; slope: number };
+
+function route(kind: Species, x: number, z: number, ground: Ground, random: () => number, crossing?: Crossing) {
+  const { group, lift, speed, orbit } = species[kind];
+  const seconds = crossing ? 10 : species[kind].seconds;
+  const count = crossing ? 7 + Math.floor(random() * 5)
+    : group[0] + Math.floor(random() * (group[1] - group[0] + 1));
   const turn = random() < .5 ? 1 : -1;
   const phase = random()*tau;
   const wind = airVelocity(clock.value, storm.value, new THREE.Vector2());
   const forward = Math.sign(wind.x);
   const center = clamp(x + (random()-.5)*32,-54,54);
-  const low = kind === "swallow" || kind === "dove";
+  const low = !crossing && (kind === "swallow" || kind === "dove");
   const near = low ? clamp(z+random()*12,-66,70) : clamp(z+60+random()*12,36,93);
   const radius = orbit*(.84+random()*.32);
   const points: THREE.Vector3[] = [];
+  const distance = (basin ? 18 : 23) + random()*4;
+  const altitude = .164 + random()*.026;
+  const direction = random() < .5 ? 1 : -1;
   // Sample the whole pass before takeoff. Spread climbs ahead of ridges
   // and descents beyond them instead of bobbing over individual trees.
   for (let i = 0; i <= seconds*4; i++) {
     const t = i/3, u = t-seconds/2;
+    if (crossing) {
+      // A curved traverse of the sunlit pass. Pick a corridor once from
+      // the arrival bearing. Orbiting later never drags the birds along.
+      const { eye, forward: axis, slope } = crossing;
+      const along = distance + turn*1.6*u + 2.65*sin(.83*u+phase);
+      const across = direction*speed*.82*u;
+      const px = eye.x + axis.x*along - axis.z*across - wind.x*seconds/2;
+      const pz = eye.z + axis.z*along + axis.x*across - wind.y*seconds/2;
+      const height = eye.y + along*(altitude-slope) + .65*sin(.47*u+phase);
+      points.push(new THREE.Vector3(px, Math.max(height,ground(px+wind.x*t,pz+wind.y*t)+10), pz));
+      continue;
+    }
     const a = phase + turn*u*speed/(radius || 1);
     const sweep = kind === "swallow" ? 3.5*sin(u*1.38+phase) : kind === "dove" ? 1.8*sin(u*.6+phase) : 7*sin(u*.52+phase);
     const px = center - wind.x*seconds/2 + (orbit ? radius*sin(a) : forward*speed*u);
@@ -57,11 +80,11 @@ function route(kind: Species, x: number, z: number, ground: Ground, random: () =
   for (let i = points.length-2; i >= 0; i--) points[i].y = Math.max(points[i].y,points[i+1].y-.45);
   const path = new THREE.CatmullRomCurve3(points, false, "catmullrom");
   const flock = Array.from({ length: count }, (_, i) => ({
-    offset: (i%2 ? 1 : -1)*Math.ceil(i/2)*(low ? .68 : kind === "vulture" ? 4 : 1.12), lag: random()*.6+i*.08,
-    level: (random()-.5)*3, phase: random()*tau, scale: .94+random()*.12,
+    offset: (i%2 ? 1 : -1)*Math.ceil(i/2)*(low ? .68 : kind === "vulture" ? 4 : 1.12), lag: random()*.4+i*(crossing ? .097 : .08),
+    level: (random()-.5)*(crossing ? 2.3 : 3), phase: random()*tau, scale: .94+random()*.12,
     progress: 0, height: points[0].y, climb: 0, speed: 1, effort: 0, cycle: random()*tau,
   }));
-  return { kind, path, flock, seconds, drift: new THREE.Vector2() };
+  return { kind, path, flock, seconds, low, drift: new THREE.Vector2() };
 }
 
 // The spline guides the heading. Integrate airspeed and altitude instead
@@ -113,15 +136,15 @@ export function createBirds(scene: THREE.Scene, camera: THREE.Camera, focus: THR
   const material = featherMaterial();
   const slot = () => new THREE.InstancedBufferAttribute(new Float32Array(capacity*4),4).setUsage(THREE.DynamicDrawUsage);
   const pose = slot(), attitude = slot(), beat = slot(), shade = slot();
-  const shapes = order.map(kind => {
+  const shapes = new Map(kinds.map(kind => {
     const geometry = plumage(kind);
     geometry.setAttribute("pose",pose);
     geometry.setAttribute("attitude",attitude);
     geometry.setAttribute("beat",beat);
     geometry.setAttribute("shade",shade);
-    return geometry;
-  });
-  const mesh = new THREE.Mesh(shapes[0],material);
+    return [kind,geometry] as const;
+  }));
+  const mesh = new THREE.Mesh(shapes.get(travellers),material);
   mesh.name = "Valley birds";
   mesh.renderOrder = 4; // in front of transparent water, behind home symbols
   mesh.layers.set(1); // omit from the overhead home map
@@ -129,9 +152,13 @@ export function createBirds(scene: THREE.Scene, camera: THREE.Camera, focus: THR
   mesh.visible = false;
   scene.add(mesh);
   const x = focus.x, z = focus.z;
+  const eye = camera.position.clone();
+  const forward = focus.clone().sub(eye).setY(0);
+  const slope = (eye.y-focus.y)/Math.max(1,forward.length());
+  const crossing = { eye, forward: forward.normalize(), slope };
   const air = new THREE.Vector2();
   const here = new THREE.Vector3(), before = here.clone(), after = here.clone();
-  let pass: ReturnType<typeof route> | undefined, next = 0, age = -2;
+  let pass: ReturnType<typeof route> | undefined, next = 0, age = -.75;
   return (dt: number) => {
     mesh.visible = false;
     if (still.matches) return;
@@ -139,16 +166,19 @@ export function createBirds(scene: THREE.Scene, camera: THREE.Camera, focus: THR
     if (age < 0) return;
     if (!pass) {
       if (storm.value > .45) { age = -2; return; }
-      mesh.geometry = shapes[next];
-      pass = route(order[next],x,z,ground,random);
-      next = (next+1)%order.length;
+      const traverse = next % 2 === 0;
+      const kind = traverse ? travellers : local[(next-1)/2];
+      mesh.geometry = shapes.get(kind)!;
+      pass = route(kind,x,z,ground,random,traverse ? crossing : undefined);
+      next = (next+1) % (2*local.length);
     }
     const { path, kind, flock, seconds } = pass;
     const { span, orbit } = species[kind];
     const alpha = smoothstep(age,0,1.5)*smoothstep(seconds-age,0,1.5)*(1-smoothstep(storm.value,.35,.82));
     if (age >= seconds || storm.value >= .82) {
       pass = undefined;
-      age = -6-random()*9;
+      age = -3-random()*4;
+      if (storm.value >= .82) next -= next % 2;
       return;
     }
     airVelocity(clock.value, storm.value, air);
@@ -190,7 +220,8 @@ export function createBirds(scene: THREE.Scene, camera: THREE.Camera, focus: THR
       const rock = kind === "vulture" ? .19*sin(t*2.5+p) : .065*sin(t*2.1+p);
       attitude.setXYZW(count,yaw,pitch+.045,bank+rock,opacity);
       beat.setXYZW(count,shoulder,wrist,fold,abs(bank)+effort*.22);
-      if (kind === "swallow" || kind === "dove") shadowAt(shade,count,ground,here,floor);
+      if (pass.low) shadowAt(shade,count,ground,here,floor);
+      else if (kind === "dove") shade.setXYZW(count,0,0,0,0);
       count++;
     }
     if (count) {
