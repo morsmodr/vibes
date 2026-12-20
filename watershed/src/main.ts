@@ -37,6 +37,7 @@ let phases: Phase[] = [];
 let stats: Stats | null = null;
 let game: GameState | null = null;
 let gameReceived = 0;
+let edits = 0; // terrain patches shown, for headless checks
 
 /** Ground height at a fractional cell, bilinear. */
 function heightAt(x: number, y: number) {
@@ -50,6 +51,7 @@ function heightAt(x: number, y: number) {
 /** Shows terrain cells that changed in rect (terrain already holds the new heights). */
 function applyPatch(rect: Rect) {
   if (!terrain || !land) return;
+  edits++;
   land.patch(rect);
   markers?.reseat();
 }
@@ -60,10 +62,11 @@ let tool: Tool = "dig";
 const BRUSH_RADIUS = 6;
 const BRUSH_RATE = 14; // height units per second at the brush centre
 const TAP_SLOP = 10; // pixels a press may wander and still plant a field
+const TOUCH_HOLD_MS = 90; // a finger digs only after this long alone, so the first finger of a pinch leaves no dent
 
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
-const pointer = { x: 0, y: 0, inside: false, down: false };
+const pointer = { x: 0, y: 0, inside: false, down: false, touch: false, since: 0 };
 const pressed = new Set<number>(); // pointers on the canvas: a second finger turns the view, so the tool lets go
 let tap: { x: number; y: number } | null = null; // where a press began, while it can still plant a field
 
@@ -106,6 +109,8 @@ canvas.addEventListener("pointerdown", (e) => {
   pressed.add(e.pointerId);
   Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true });
   pointer.down = false;
+  pointer.touch = e.pointerType === "touch";
+  pointer.since = performance.now();
   tap = null;
   if (e.button !== 0 || pressed.size > 1) return;
   canvas.setPointerCapture(e.pointerId);
@@ -224,6 +229,8 @@ const timing = { frameMs: 0 }; // exposed for headless measurement
   get phases() { return phases; },
   backend: "cpu", // where the water runs
   renderer: WEBGPU ? "webgpu" : "webgl2",
+  get edits() { return edits; },
+  get view() { return { azimuth: controls.getAzimuthalAngle(), polar: controls.getPolarAngle(), distance: controls.getDistance() }; },
   seed: SEED,
   n: N,
 };
@@ -236,7 +243,7 @@ renderer.setAnimationLoop(() => {
 
   const hit = pick();
   markers?.ring(hit, (tool === "plant" ? FARM_RADIUS + 1 : BRUSH_RADIUS) / CELL);
-  if (pointer.down && hit) sim.brush(hit.x, hit.y, (tool === "fill" ? 1 : -1) * BRUSH_RATE * dt);
+  if (pointer.down && hit && (!pointer.touch || t0 - pointer.since > TOUCH_HOLD_MS)) sim.brush(hit.x, hit.y, (tool === "fill" ? 1 : -1) * BRUSH_RATE * dt);
 
   if (game) {
     // Extrapolate between the worker's updates so the playhead glides.
