@@ -10,7 +10,8 @@ import { createWorld, DT } from "./game.ts";
 import { phaseAt, SEASON_SECONDS, WEATHER } from "./weather.ts";
 import { FARM_RADIUS, placementProblem, updateFarms } from "./farms.ts";
 import type { Action, Outcome, Year, YearState } from "./contract.ts";
-import { RULE_STEPS, SEASON_STEPS } from "./tuning.ts";
+import { earthCost, patch, trySpend } from "./earthworks.ts";
+import { EARTH_LIMIT, RULE_STEPS, SEASON_STEPS } from "./tuning.ts";
 
 export const N = 256; // every game runs the 256×256 CPU simulation
 export const STEPS_PER_RUN_SECOND = SEASON_STEPS / SEASON_SECONDS;
@@ -27,7 +28,7 @@ export function createYear(seed: number): YearRun {
   const game: YearState = {
     time: 0, harvest: 0, farms: [], ended: false,
     mode: "planning", season: 0,
-    earth: { limit: Infinity, used: 0 },
+    earth: { limit: EARTH_LIMIT, used: 0 },
     homes: [], losses: [], result: null,
   };
   return { ...world, game, seed, played: 0 };
@@ -48,18 +49,29 @@ export function act(year: Year, action: Action): Outcome {
   if (!inMap(action.x, action.y)) return { problem: "Outside the valley" };
 
   const { sim } = y;
+  const before = sim.terrain.slice();
   let rect: Rect;
+  let x = action.x, yy = action.y;
   if (action.type === "plant") {
-    const x = Math.round(action.x), yy = Math.round(action.y);
+    x = Math.round(x);
+    yy = Math.round(yy);
     const problem = placementProblem(sim, g.farms, x, yy);
     if (problem) return { problem };
     rect = flatten(sim.terrain, N, x, yy, FARM_RADIUS + 1, FARM_RADIUS + 4);
-    g.farms.push({ x, y: yy, health: 0.6, state: "dry" });
   } else {
     const { radius, amount } = action;
     if (!(radius > 0 && radius <= 32) || !Number.isFinite(amount)) return { problem: "That brush can't be used" };
-    rect = brush(sim.terrain, N, action.x, action.y, radius, action.type === "fill" ? Math.abs(amount) : -Math.abs(amount));
+    rect = brush(sim.terrain, N, x, yy, radius, action.type === "fill" ? Math.abs(amount) : -Math.abs(amount));
   }
+
+  // Pay for the ground that moved, or put it back.
+  const earth = trySpend(g.earth, earthCost(patch(before, N, rect), patch(sim.terrain, N, rect)));
+  if (!earth) {
+    sim.terrain.set(before);
+    return { problem: action.type === "plant" ? "Not enough earth left to level a field" : "Not enough earth left" };
+  }
+  g.earth = earth;
+  if (action.type === "plant") g.farms.push({ x, y: yy, health: 0.6, state: "dry" });
   sim.terrainChanged?.(rect);
   return { rect };
 }

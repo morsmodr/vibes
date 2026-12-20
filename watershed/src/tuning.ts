@@ -10,3 +10,6 @@ export const SEASON_STEPS = 4800;
 
 /** The rules (fields, homes, weather) update every this many steps, whatever batch size the caller uses. */
 export const RULE_STEPS = 4;
+
+/** Earth the player may move in a year: the sum of height changes over cells at 256². */
+export const EARTH_LIMIT = 3000;
