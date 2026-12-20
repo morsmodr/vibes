@@ -13,6 +13,9 @@ const phone = process.env.PHONE === "1";
 // still run at real speed. DELAY_MS is additional latency, not total time.
 const delay = Number(process.env.DELAY_MS ?? 0);
 if (!Number.isFinite(delay) || delay < 0) throw Error("Invalid DELAY_MS");
+// CSS viewport and drawing-buffer density are independent variables.
+const dpr = Number(process.env.DPR ?? 1);
+if (!Number.isFinite(dpr) || dpr <= 0) throw Error("Invalid DPR");
 const cases = ["webgpu", "webgl2", "webgpu-record", "webgl2-record"];
 const results = [];
 
@@ -46,7 +49,24 @@ async function trial(mode) {
     args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-webgpu"],
   });
   try {
-    const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 } });
+    const page = await browser.newPage({ deviceScaleFactor: dpr, viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 } });
+    // The title can be composited between game frames. Record actual
+    // changes to camera distance separately from page presentations.
+    await page.addInitScript(() => {
+      const steps = window.cameraSteps = [];
+      addEventListener("watershed-settling", () => {
+        let last;
+        function sample() {
+          const distance = window.watershed?.view.distance;
+          if (distance !== undefined && distance !== last) {
+            steps.push([performance.now(), document.querySelector("#view").width]);
+            last = distance;
+          }
+          if (!document.documentElement.dataset.landed) requestAnimationFrame(sample);
+        }
+        requestAnimationFrame(sample);
+      }, { once: true });
+    });
     let held = false;
     if (delay) await page.route(/\/assets\/three\.webgpu-.*\.js$/, async route => {
       held = true;
@@ -78,7 +98,8 @@ async function trial(mode) {
     const cpu = mode.startsWith("webgl2") ? "&cpu" : "";
     await page.goto(server.resolvedUrls.local[0] + (phone ? "?seed=5" : "?seed=777&landscape=basin") + cpu, { timeout: 90000 });
     await page.waitForFunction(() => document.documentElement.dataset.landed, null, { timeout: 90000 });
-    const { start, marks, renderer, paint } = await page.evaluate(() => ({
+    const { start, marks, renderer, paint, steps } = await page.evaluate(() => ({
+      steps: window.cameraSteps,
       paint: performance.getEntriesByName("first-paint")[0]?.startTime,
       start: performance.timeOrigin, renderer: window.watershed.renderer,
       marks: Object.fromEntries(performance.getEntriesByType("mark")
@@ -118,6 +139,9 @@ async function trial(mode) {
       const intervals = gaps.filter((_, i) => displayed[i+1] >= from && displayed[i] <= to);
       return intervals.length ? Math.round(Math.max(...intervals)) : null;
     }
+    const camera = steps.filter(([t]) => t >= marks.flight && t <= marks.landed);
+    const framesInGlide = [marks.flight, ...camera.map(([t]) => t), marks.landed];
+    const intervals = framesInGlide.slice(1).map((t,i) => t - framesInGlide[i]);
     const arrivalRaster = raster.filter(e => e.t < origin + marks.flight + 400 &&
       e.t + e.duration > origin + marks.flight);
     const capture = frames.filter(f => f.time >= start + marks.sky && f.time <= start + marks.landed);
@@ -131,7 +155,11 @@ async function trial(mode) {
       motionGap: moving.length ? Math.round(Math.max(...moving)) : null,
       cloudRaster: raster.length && marks.clouds ? +Math.max(0, ...afterTransfer.map(e => e.duration)).toFixed(2) : null,
       delay, approachGap: peak(marks.river, marks.submitting),
-      glideGap: peak(marks.flight, marks.landed),
+      dpr, glideGap: peak(marks.flight, marks.landed),
+      cameraHz: Math.round(1000 * camera.length / (marks.landed - marks.flight)),
+      cameraGap: Math.round(Math.max(...intervals)),
+      glideResizes: camera.slice(1).filter(([, width], i) => width !== camera[i][1]).length,
+      probeMs: marks.paced ? Math.round(marks.paced - marks.submitting) : 0,
       arrivalRaster: raster.length ? +Math.max(0, ...arrivalRaster.map(e => e.duration)).toFixed(2) : null,
       firstDrawWait: Math.round(marks.live - marks.submitted),
       firstDrawGap: firstGaps.length ? Math.round(Math.max(...firstGaps)) : null,

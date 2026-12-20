@@ -1,4 +1,4 @@
-import { compileShadows, compileOutput } from "./warmup.ts";
+import { compileShadows, compileOutput, pacePipelines, waitForDraw } from "./warmup.ts";
 import { bearing, pitch, warmth } from "./light.ts";
 import { fallingRain } from "./rain.ts";
 import { landing } from "./landing.ts";
@@ -201,7 +201,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     try {
       if (groundPass) await groundPass;
       else if (output) await output;
-      performance.mark("watershed-compiling");
+      const compileStart = performance.mark("watershed-compiling").startTime;
       await renderer.compileAsync(scene, camera);
       performance.mark("watershed-shadows");
       await compileShadows(renderer, scene, sun);
@@ -209,6 +209,16 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       await yieldTask();
       const context = renderer.getContext() as GPUCanvasContext | WebGL2RenderingContext;
       performance.mark("watershed-submitting");
+      // Fast links generally have their native pipelines cached. A long
+      // link can precede a whole second of uninterruptible GL work.
+      if ("fenceSync" in context && performance.now() - compileStart > 450) {
+        try {
+          await pacePipelines(renderer, scene, camera, context);
+          performance.mark("watershed-paced");
+        } catch (error) {
+          console.warn("WebGL warm-up unavailable, drawing directly", error);
+        }
+      }
       if ("fenceSync" in context) {
         // A linked program can still be specialized on its first draw.
         // Submit each material as it becomes available during warmup.
@@ -229,14 +239,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       if ("getConfiguration" in context) {
         await context.getConfiguration()?.device.queue.onSubmittedWorkDone();
       } else if ("fenceSync" in context) {
-        // Poll without a blocking readback on WebGL2.
-        const fence = context.fenceSync(context.SYNC_GPU_COMMANDS_COMPLETE, 0);
-        if (!fence) return;
-        context.flush();
-        while (context.clientWaitSync(fence, 0, 0) === context.TIMEOUT_EXPIRED) {
-          await new Promise(requestAnimationFrame);
-        }
-        context.deleteSync(fence);
+        await waitForDraw(context);
       }
     } catch (error) {
       console.warn("Falling back to first-frame compilation", error);
@@ -292,7 +295,9 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       if (startup === "warming") return;
       if (startup === "idle" && fly) return void prepare();
       fly?.();
-      budget?.sample(performance.now());
+      // The overlap is temporary. Sampling it as gameplay pressure
+      // resizes the backing store right as the title passes overhead.
+      if (!fly) budget?.sample(performance.now());
       renderer.render(scene, camera);
       return true;
     },

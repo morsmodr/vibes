@@ -69,3 +69,63 @@ export async function compileOutput(renderer: THREE.WebGPURenderer) {
   }
   return () => { material.dispose(); pixel.dispose(); };
 }
+
+// A linked WebGL program may still need a native pipeline at first use.
+// On a slow link, avoid queuing every such draw ahead of the compositor.
+// Keep the full mesh intact. The first draw can nest a cached shadow
+// pass, which must see every triangle even on a two-pixel target.
+export async function pacePipelines(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera,
+    gl: WebGL2RenderingContext) {
+  const target = new THREE.RenderTarget(2, 2, {
+    samples: renderer.samples, type: renderer.getOutputBufferType(), resolveDepthBuffer: false,
+  });
+  const seen = new Set<THREE.Material>();
+  const original = renderer.getRenderObjectFunction();
+  const previous = renderer.getRenderTarget();
+  try {
+    let longestGap = 0;
+    let remaining = true;
+    while (remaining && !gl.isContextLost()) {
+      remaining = false;
+      let submitted = false;
+      renderer.setRenderTarget(target);
+      renderer.setRenderObjectFunction((...args) => {
+        const material = args[4];
+        if (seen.has(material)) return;
+        if (submitted) { remaining = true; return; }
+        seen.add(material);
+        renderer.renderObject(...args);
+        submitted = true;
+      });
+      try { renderer.render(scene, camera); }
+      finally {
+        renderer.setRenderObjectFunction(original);
+        renderer.setRenderTarget(previous);
+      }
+      longestGap = Math.max(longestGap, await waitForDraw(gl, true));
+      // Slow setup alone can reflect CPU pressure. Leave the fast path
+      // only if the initial draws actually interrupt animation. Later
+      // cheap draws (e.g. repeated houses) tell us little about the river.
+      if (seen.size === 2 && longestGap < 90) break;
+    }
+  } finally { target.dispose(); }
+}
+
+export async function waitForDraw(gl: WebGL2RenderingContext, probe = false) {
+  const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!fence) return 0;
+  let previous = performance.now(), longest = 0;
+  gl.flush();
+  try {
+    // Yield a browser task before polling the tiny probe. A cached draw
+    // can complete in that turn without spending an entire refresh.
+    if (probe) await new Promise(resolve => setTimeout(resolve, 0));
+    while (true) {
+      const now = performance.now();
+      longest = Math.max(longest, now - previous);
+      previous = now;
+      if (gl.clientWaitSync(fence, 0, 0) !== gl.TIMEOUT_EXPIRED) return longest;
+      await new Promise(requestAnimationFrame);
+    }
+  } finally { gl.deleteSync(fence); }
+}
