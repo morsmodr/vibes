@@ -1,178 +1,109 @@
-html,
-body {
-  margin: 0;
-  height: 100%;
-  overflow: hidden;
-  background: #cfe3ea;
-  font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif;
-  color: #26343a;
+/* The land carries the colour. The interface is ink on cloud, plus one pink for the player's hand.
+   Target: design/target-frame.html. */
+
+@font-face {
+  font-family: "National Park";
+  src: url("./hud/fonts/national-park.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Newsreader";
+  src: url("./hud/fonts/newsreader-italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
 }
 
-#view {
-  display: block;
-  width: 100%;
-  height: 100%;
-  touch-action: none;
+:root {
+  --mist: #e3eaeb; /* cloud and haze: the surface the interface is written on */
+  --peat: #1d2a27; /* ink */
+  --melt: #5fa9b3; /* water arriving */
+  --wheat: #d7b24a; /* water leaving, dry ground */
+  --flag: #ff4f93; /* survey-flag pink: everything the player does */
+  --sign: "National Park", "Avenir Next", "Trebuchet MS", sans-serif; /* things people made */
+  --water: "Newsreader", "Iowan Old Style", Georgia, serif; /* water and weather, italic as on a map */
+  --bank: 148px; /* height of the cloud bank */
+  --pad: 28px;
 }
 
-#hud {
-  position: fixed;
-  top: 12px;
-  left: 12px;
-  display: grid;
-  gap: 8px;
-  pointer-events: none;
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { overflow: hidden; background: var(--mist); color: var(--peat); font-family: var(--sign); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--flag); outline-offset: 4px; }
+
+#view { display: block; width: 100%; height: 100%; touch-action: none; }
+#hud { pointer-events: none; user-select: none; -webkit-user-select: none; }
+
+/* Top line: when on the left, what is at stake on the right. It sits on open sky. */
+.top { position: fixed; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: flex-start; padding: 22px var(--pad); }
+.day { font-size: 13px; font-weight: 600; letter-spacing: 0.01em; }
+.season { font-family: var(--water); font-style: italic; font-size: 32px; line-height: 1.1; margin-top: 2px; }
+.harvest { display: flex; align-items: baseline; gap: 7px; font-variant-numeric: tabular-nums; }
+.harvest b { font-size: 30px; font-weight: 600; line-height: 1; }
+.harvest span { font-size: 13px; font-weight: 500; }
+.top .harvest { transition: opacity 0.5s ease; }
+[data-screen="result"] .top .harvest { opacity: 0; } /* the result says it larger */
+
+/* The cloud bank: a flat band of cloud along the bottom edge. Tools and the year sit on it. */
+.bank { position: fixed; left: 0; right: 0; bottom: 0; height: var(--bank); background: var(--mist); pointer-events: auto; transition: height 0.9s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.bank-edge { position: absolute; left: 0; right: 0; bottom: calc(100% - 26px); width: 100%; height: 120px; pointer-events: none; }
+.bank-edge ellipse { fill: var(--mist); }
+
+.controls { position: absolute; left: var(--pad); right: var(--pad); top: 6px; display: flex; align-items: center; gap: 34px; height: 44px; transition: opacity 0.4s ease; }
+.tools { display: flex; gap: 26px; }
+.tool { position: relative; font-size: 16px; font-weight: 600; padding: 10px 0 10px 16px; opacity: 0.62; white-space: nowrap; transition: opacity 0.18s ease-out; }
+.tool:hover, .tool[aria-pressed="true"] { opacity: 1; }
+.tool::before { content: ""; position: absolute; left: 0; top: 50%; margin-top: -6px; border-left: 9px solid var(--flag); border-top: 6px solid transparent; border-bottom: 6px solid transparent; transform: scaleX(0); transform-origin: left; transition: transform 0.18s ease-out; }
+.tool[aria-pressed="true"]::before { transform: scaleX(1); }
+.tool span { margin-left: 3px; font-weight: 500; font-variant-numeric: tabular-nums; opacity: 0.6; }
+.tool.spent { opacity: 0.3; }
+.notice { margin-left: auto; font-family: var(--water); font-style: italic; font-size: 18px; white-space: nowrap; opacity: 0; transform: translateY(4px); transition: opacity 0.25s ease, transform 0.25s ease; }
+.notice.show { opacity: 1; transform: none; }
+[data-screen="result"] .controls { opacity: 0; pointer-events: none; }
+
+/* The year: one curve of water arriving (above the line) and water leaving (below it). */
+.year { position: absolute; left: var(--pad); right: var(--pad); bottom: 14px; height: 78px; }
+.year .names { position: absolute; left: 0; right: 0; top: 0; height: 18px; font-family: var(--water); font-style: italic; font-size: 14px; }
+.year .names span { position: absolute; top: 0; }
+.year svg { position: absolute; left: 0; bottom: 0; width: 100%; height: 58px; display: block; overflow: visible; }
+#wet { fill: var(--melt); }
+#dry { fill: var(--wheat); }
+.year .line { fill: var(--peat); opacity: 0.4; }
+.year .past { position: absolute; top: 18px; bottom: 0; left: 0; right: 0; background: var(--mist); opacity: 0.66; transform: scaleX(0); transform-origin: left; will-change: transform; }
+.year .now { position: absolute; top: 12px; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: var(--flag); will-change: transform; }
+.year .now::before { content: ""; position: absolute; left: 2px; top: 0; border-left: 10px solid var(--flag); border-top: 6px solid transparent; border-bottom: 6px solid transparent; }
+
+/* Result: the cloud rises over the valley and the year is read back on it. */
+[data-screen="result"] { --bank: 392px; }
+.go { background: var(--flag); font-size: 16px; font-weight: 700; padding: 11px 20px; transition: transform 0.12s ease-out; }
+.go:active { transform: translateY(1px); }
+.quiet { font-size: 16px; font-weight: 600; padding: 10px 0 6px; border-bottom: 2px solid var(--peat); }
+.result { position: absolute; left: var(--pad); right: var(--pad); top: 30px; bottom: 112px; display: flex; flex-direction: column; gap: 26px; opacity: 0; pointer-events: none; transition: opacity 0.5s ease; }
+[data-screen="result"] .result { opacity: 1; pointer-events: auto; transition-delay: 0.5s; }
+.result .sum b { display: block; font-size: 88px; font-weight: 600; line-height: 0.9; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.result .sum span { display: block; font-size: 16px; font-weight: 500; margin-top: 10px; }
+.result .acts { display: flex; flex-wrap: wrap; gap: 14px 26px; align-items: center; }
+
+/* Only with ?debug in the address. */
+.debug { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0.7; }
+
+@media (max-width: 640px) {
+  :root { --pad: 18px; --bank: 140px; }
+  .top { padding-top: 16px; }
+  .season { font-size: 27px; }
+  .harvest b { font-size: 25px; }
+  .controls { top: 2px; }
+  .tools { gap: 20px; }
+  .notice { position: absolute; right: 0; bottom: 100%; font-size: 17px; }
+  .year { height: 70px; bottom: 12px; }
+  .year svg { height: 50px; }
+  [data-screen="result"] { --bank: 56vh; }
+  .result { top: 22px; bottom: 92px; gap: 18px; }
+  .result .sum b { font-size: 68px; }
 }
 
-#hud .row {
-  display: flex;
-  gap: 6px;
-}
-
-#hud button {
-  pointer-events: auto;
-  font: inherit;
-  color: inherit;
-  padding: 5px 12px;
-  border: 1px solid rgb(38 52 58 / 0.25);
-  border-radius: 6px;
-  background: rgb(255 255 255 / 0.55);
-  cursor: pointer;
-  transition: background-color 160ms ease, border-color 160ms ease;
-}
-
-#hud button:hover {
-  background: rgb(255 255 255 / 0.8);
-}
-
-#hud button[aria-pressed="true"] {
-  background: #2f6f8f;
-  border-color: #2f6f8f;
-  color: #fff;
-}
-
-#readout {
-  position: fixed;
-  left: 12px;
-  bottom: 12px;
-  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.75;
-}
-
-#forecast {
-  position: fixed;
-  top: 12px;
-  left: 50%;
-  width: min(460px, 46vw);
-  transform: translateX(-50%);
-  display: grid;
-  gap: 5px;
-  pointer-events: none;
-}
-
-#phase {
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-#bar {
-  position: relative;
-  height: 8px;
-  border-radius: 4px;
-  overflow: hidden;
-  background: rgb(255 255 255 / 0.4);
-}
-
-#segments .seg {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-}
-
-.seg.calm { background: rgb(255 255 255 / 0.55); }
-.seg.rain { background: #7fb3c8; }
-.seg.storm { background: #2f5a75; }
-.seg.drought { background: #d9a85b; }
-
-#playhead {
-  position: absolute;
-  top: -2px;
-  bottom: -2px;
-  left: -1px;
-  width: 2px;
-  background: #26343a;
-  will-change: transform;
-}
-
-#seasons {
-  display: flex;
-  font-size: 11px;
-  opacity: 0.7;
-}
-
-#seasons span {
-  text-align: center;
-}
-
-#score {
-  position: fixed;
-  top: 12px;
-  right: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-#notice {
-  position: fixed;
-  bottom: 24px;
-  left: 50%;
-  transform: translate(-50%, 6px);
-  padding: 6px 12px;
-  border-radius: 6px;
-  background: rgb(38 52 58 / 0.85);
-  color: #fff;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 200ms ease, transform 200ms ease;
-}
-
-#notice.show {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
-
-#end {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  max-width: 340px;
-  padding: 16px 18px;
-  border-radius: 8px;
-  background: rgb(255 255 255 / 0.85);
-  display: grid;
-  gap: 10px;
-}
-
-#end[hidden] {
-  display: none;
-}
-
-#end p {
-  margin: 0;
-}
-
-#end .row {
-  display: flex;
-  gap: 6px;
-}
-
-#end button {
-  font: inherit;
-  color: inherit;
-  padding: 5px 12px;
-  border: 1px solid rgb(38 52 58 / 0.25);
-  border-radius: 6px;
-  background: rgb(255 255 255 / 0.55);
-  cursor: pointer;
+@media (prefers-reduced-motion: reduce) {
+  * { transition-duration: 0.01s !important; transition-delay: 0s !important; }
 }

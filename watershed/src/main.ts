@@ -2,32 +2,40 @@ import * as THREE from "three/webgpu";
 import { ivec2, textureLoad } from "three/tsl";
 import type { FromWorker, GameState, Stats, ToWorker } from "./sim.worker.ts";
 import { MAX_HEIGHT, type Rect } from "./terrain.ts";
-import { phaseAt, RUN_SECONDS, SEASON_SECONDS, SEASONS, WEATHER, type Phase } from "./weather.ts";
-import { FARM_RADIUS, MAX_FARMS, type Farm } from "./farms.ts";
+import { phaseAt, RUN_SECONDS, WEATHER, type Phase } from "./weather.ts";
+import { FARM_RADIUS } from "./farms.ts";
 import { advance, brushAt, createWorld, placeFarm, STEPS_PER_SECOND, type World } from "./game.ts";
+import { challengeAt } from "./daily.ts";
 import { GpuWater } from "./gpu/water.ts";
 import { createStage, SIZE } from "./view/stage.ts";
 import { createLand, floatTexture, type Land } from "./view/land.ts";
 import { createWater, type DepthAt } from "./view/water.ts";
+import { createMarkers, type Markers } from "./view/markers.ts";
+import { createHud, type Tool } from "./hud/hud.ts";
 
-// With WebGPU the water runs on the GPU at 512² and the rules on this thread; without it, a
-// worker runs everything at 256² on the CPU. ?cpu forces the fallback; ?n= sets the grid.
+// Today's valley is the same for everyone: the seed comes from the UTC date, and the water runs
+// in a worker at 256² on the CPU on every device. ?seed= opens a practice valley instead, where
+// the water runs on the GPU at 512² if WebGPU is there. ?cpu draws with WebGL2 and runs the
+// worker, as on a device without WebGPU. ?n= sets a practice valley's grid. ?debug shows timings.
 const params = new URLSearchParams(location.search);
-const GPU = !params.has("cpu") && !!(await navigator.gpu?.requestAdapter().catch(() => null));
-const N = Number(params.get("n")) || (GPU ? 512 : 256);
-const SEED = Number(params.get("seed")) || Math.floor(Math.random() * 1e6);
+const challenge = challengeAt(Date.now());
+const PRACTICE = params.has("seed");
+const SEED = PRACTICE ? Number(params.get("seed")) || Math.floor(Math.random() * 1e6) : challenge.seed;
+const WEBGPU = !params.has("cpu") && !!(await navigator.gpu?.requestAdapter().catch(() => null));
+const GPU = WEBGPU && PRACTICE; // the water runs on the GPU
+const N = PRACTICE ? Number(params.get("n")) || (GPU ? 512 : 256) : challenge.n;
 const CELL = SIZE / N; // world units per cell
 
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
-const hud = document.querySelector<HTMLDivElement>("#hud")!;
 
-const { renderer, scene, camera, controls, setRain, render } = await createStage(canvas, GPU);
+const { renderer, scene, camera, controls, setRain, render } = await createStage(canvas, WEBGPU);
 
 // --- World state: the GPU path's own world, or a copy of the worker's ---
 
 const half = (N - 1) / 2;
 let terrain: Float32Array | null = null; // for picking
 let land: Land | null = null;
+let markers: Markers | null = null;
 let phases: Phase[] = [];
 let stats: Stats | null = null;
 let game: GameState | null = null;
@@ -46,62 +54,21 @@ function heightAt(x: number, y: number) {
 function applyPatch(rect: Rect) {
   if (!terrain || !land) return;
   land.patch(rect);
-  for (const f of farmViews) f.group.position.y = terrain[f.y * N + f.x];
-}
-
-// --- Farms ---
-
-const FIELD_COLORS = {
-  healthy: new THREE.Color("#6f9a3a"),
-  dry: new THREE.Color("#d2b24c"),
-  dead: new THREE.Color("#6e5f4f"),
-};
-const fieldGeo = new THREE.CylinderGeometry(FARM_RADIUS, FARM_RADIUS + 0.6, 1, 12).translate(0, -0.3, 0);
-const houseGeo = new THREE.BoxGeometry(2, 1.8, 2).translate(0, 1.1, 0);
-const roofGeo = new THREE.ConeGeometry(1.8, 1.4, 4).rotateY(Math.PI / 4).translate(0, 2.7, 0);
-const houseMat = new THREE.MeshStandardMaterial({ color: "#efe6d6", flatShading: true, roughness: 0.9 });
-const roofMat = new THREE.MeshStandardMaterial({ color: "#a4553d", flatShading: true, roughness: 0.9 });
-
-interface FarmView { x: number; y: number; group: THREE.Group; field: THREE.MeshStandardMaterial }
-const farmViews: FarmView[] = [];
-
-function addFarmView(f: Farm) {
-  const field = new THREE.MeshStandardMaterial({ color: FIELD_COLORS.dry.clone(), flatShading: true, roughness: 1 });
-  const group = new THREE.Group();
-  const meshes = [new THREE.Mesh(fieldGeo, field), new THREE.Mesh(houseGeo, houseMat), new THREE.Mesh(roofGeo, roofMat)];
-  for (const m of meshes) { m.castShadow = m.receiveShadow = true; group.add(m); }
-  meshes[1].position.set(FARM_RADIUS * 0.45, 0, -FARM_RADIUS * 0.3);
-  meshes[2].position.copy(meshes[1].position);
-  group.position.set((f.x - half) * CELL, terrain![f.y * N + f.x], (f.y - half) * CELL);
-  group.scale.setScalar(0.01);
-  scene.add(group);
-  farmViews.push({ x: f.x, y: f.y, group, field });
-}
-
-const targetColor = new THREE.Color();
-function updateFarmViews(dt: number) {
-  if (!game) return;
-  const ease = 1 - Math.exp(-dt * 4);
-  game.farms.forEach((f, i) => {
-    const v = farmViews[i];
-    if (f.state === "dead") targetColor.copy(FIELD_COLORS.dead);
-    else targetColor.copy(FIELD_COLORS.dry).lerp(FIELD_COLORS.healthy, f.health);
-    v.field.color.lerp(targetColor, ease);
-    const s = v.group.scale.x;
-    v.group.scale.setScalar(s + (1 - s) * (1 - Math.exp(-dt * 8))); // grows in when placed
-  });
+  markers?.reseat();
 }
 
 // --- Tools ---
 
-type Tool = "look" | "raise" | "lower" | "farm";
-let tool: Tool = "raise";
+let tool: Tool = "dig";
 const BRUSH_RADIUS = 6;
 const BRUSH_RATE = 14; // height units per second at the brush centre
+const TAP_SLOP = 10; // pixels a press may wander and still plant a field
 
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 const pointer = { x: 0, y: 0, inside: false, down: false };
+const pressed = new Set<number>(); // pointers on the canvas: a second finger turns the view, so the tool lets go
+let tap: { x: number; y: number } | null = null; // where a press began, while it can still plant a field
 
 /** The cell (fractional) under the pointer: march the view ray over the heightfield, then refine by bisection. */
 function pick(): { x: number; y: number } | null {
@@ -132,50 +99,40 @@ function pick(): { x: number; y: number } | null {
   return null;
 }
 
-// A ring that hugs the ground under the pointer.
-const CURSOR_POINTS = 48;
-const cursorGeo = new THREE.BufferGeometry();
-cursorGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array((CURSOR_POINTS + 1) * 3), 3)); // closed: last point repeats the first
-const cursorMat = new THREE.LineBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.85, depthTest: false });
-const cursor = new THREE.Line(cursorGeo, cursorMat);
-cursor.renderOrder = 10;
-cursor.visible = false;
-scene.add(cursor);
-const CURSOR_COLORS: Record<Tool, string> = { look: "#ffffff", raise: "#fff4d6", lower: "#3b2f26", farm: "#e9f5c8" };
-
-function updateCursor(hit: { x: number; y: number } | null) {
-  cursor.visible = !!hit && tool !== "look";
-  if (!cursor.visible || !hit) return;
-  const r = (tool === "farm" ? FARM_RADIUS + 1 : BRUSH_RADIUS) / CELL;
-  const pos = cursorGeo.attributes.position as THREE.BufferAttribute;
-  for (let k = 0; k <= CURSOR_POINTS; k++) {
-    const a = (k / CURSOR_POINTS) * Math.PI * 2;
-    const x = hit.x + Math.cos(a) * r, y = hit.y + Math.sin(a) * r;
-    pos.setXYZ(k, (x - half) * CELL, heightAt(x, y) + 0.4, (y - half) * CELL);
-  }
-  pos.needsUpdate = true;
-  cursorMat.color.set(CURSOR_COLORS[tool]);
-}
-
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-canvas.addEventListener("pointermove", (e) => Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true }));
+canvas.addEventListener("pointermove", (e) => {
+  Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true });
+  if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > TAP_SLOP) tap = null;
+});
 canvas.addEventListener("pointerleave", () => { pointer.inside = false; });
 canvas.addEventListener("pointerdown", (e) => {
+  pressed.add(e.pointerId);
   Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true });
-  if (e.button !== 0 || tool === "look") return;
+  pointer.down = false;
+  tap = null;
+  if (e.button !== 0 || pressed.size > 1) return;
   canvas.setPointerCapture(e.pointerId);
-  if (tool === "farm") {
-    const hit = pick();
-    if (hit) sim.farm(hit.x, hit.y);
-  } else pointer.down = true;
+  if (tool === "plant") tap = { x: e.clientX, y: e.clientY };
+  else pointer.down = true;
 });
-canvas.addEventListener("pointerup", () => { pointer.down = false; });
+function release(e: PointerEvent) {
+  pressed.delete(e.pointerId);
+  pointer.down = false;
+  const hit = tap && e.type === "pointerup" ? pick() : null;
+  if (hit) sim.farm(hit.x, hit.y);
+  tap = null;
+  if (e.pointerType === "touch") pointer.inside = false; // a finger does not hover
+}
+canvas.addEventListener("pointerup", release);
+canvas.addEventListener("pointercancel", release);
+
+// The left button and one finger use the tool. The right button and two fingers turn the view.
+controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+controls.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
 
 function setTool(t: Tool) {
   tool = t;
-  // Left drag uses the tool; right drag always orbits.
-  controls.mouseButtons = { LEFT: t === "look" ? THREE.MOUSE.ROTATE : (null as unknown as THREE.MOUSE), MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
-  for (const b of toolButtons) b.setAttribute("aria-pressed", String(b.dataset.tool === t));
+  hud.setTool(t);
 }
 
 // --- Wiring: both paths feed the same views ---
@@ -184,15 +141,14 @@ function showWorld(n: number, h: Float32Array, p: Phase[], depthAt: DepthAt) {
   terrain = h;
   land = createLand(scene, n, CELL, terrain);
   scene.add(createWater(n, CELL, land.texture, depthAt));
+  markers = createMarkers(scene, camera, n, CELL, heightAt);
   phases = p;
-  drawForecast();
+  hud.setYear(p);
 }
 
 function showGame(g: GameState) {
   game = g;
   gameReceived = performance.now();
-  while (farmViews.length < game.farms.length) addFarmView(game.farms[farmViews.length]);
-  updateScore();
 }
 
 interface Sim {
@@ -215,7 +171,7 @@ function gpuSim(): Sim {
     brush(x, y, amount) { applyPatch(brushAt(world, x, y, BRUSH_RADIUS, amount)); },
     farm(x, y) {
       const result = placeFarm(world, x, y);
-      if ("problem" in result) return showNotice(result.problem);
+      if ("problem" in result) return hud.notice(result.problem);
       applyPatch(result.rect);
       showGame(world.game);
     },
@@ -266,7 +222,7 @@ function workerSim(): Sim {
     } else if (msg.type === "game") {
       showGame(msg.game);
     } else if (msg.type === "notice") {
-      showNotice(msg.text);
+      hud.notice(msg.text);
     } else if (msg.type === "stats") {
       stats = msg.stats;
     }
@@ -279,74 +235,24 @@ function workerSim(): Sim {
   };
 }
 
-// --- HUD ---
+// --- The screen ---
 
-hud.innerHTML = `
-  <div class="row">
-    <button data-tool="look" title="Look around (1)">Look</button>
-    <button data-tool="raise" title="Raise ground (2)">Raise</button>
-    <button data-tool="lower" title="Lower ground (3)">Lower</button>
-    <button data-tool="farm" title="Place a farm (4)">Farm <span id="farms-left">${MAX_FARMS}</span></button>
-  </div>
-  <div id="readout"></div>`;
-document.body.insertAdjacentHTML("beforeend", `
-  <div id="forecast"><div id="phase"></div><div id="bar"><div id="segments"></div><div id="playhead"></div></div><div id="seasons"></div></div>
-  <div id="score"></div>
-  <div id="notice" role="status"></div>
-  <div id="end" hidden><p id="end-text"></p><div class="row"><button id="again">Play again</button><button id="new">New map</button></div></div>`);
-const toolButtons = [...hud.querySelectorAll<HTMLButtonElement>("[data-tool]")];
-for (const b of toolButtons) b.onclick = () => setTool(b.dataset.tool as Tool);
-addEventListener("keydown", (e: KeyboardEvent) => {
-  const t = (["look", "raise", "lower", "farm"] as Tool[])[Number(e.key) - 1];
-  if (t) setTool(t);
+const day = new Date(`${challenge.day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+const hud = createHud(document.querySelector<HTMLDivElement>("#hud")!, {
+  title: PRACTICE ? `Practice valley ${SEED}` : day,
+  practice: PRACTICE,
+  debug: params.has("debug"),
+  onTool: setTool,
 });
 setTool(tool);
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const readout = $<HTMLDivElement>("readout");
-$<HTMLButtonElement>("again").onclick = () => location.reload();
-$<HTMLButtonElement>("new").onclick = () => {
-  params.set("seed", String(Math.floor(Math.random() * 1e6)));
-  location.search = params.toString();
-};
 
-function drawForecast() {
-  $("segments").innerHTML = phases
-    .map((p) => `<div class="seg ${p.kind}" style="left:${(p.start / RUN_SECONDS) * 100}%;width:${((p.end - p.start) / RUN_SECONDS) * 100}%" title="${WEATHER[p.kind].label}"></div>`)
-    .join("");
-  $("seasons").innerHTML = SEASONS.map((s) => `<span style="width:${(SEASON_SECONDS / RUN_SECONDS) * 100}%">${s}</span>`).join("");
+// The cloud bank covers the bottom of the canvas, so centre the view in what is left above it.
+const bank = hud.bankHeight();
+function frameView() {
+  camera.setViewOffset(innerWidth, innerHeight, 0, bank / 2, innerWidth, innerHeight);
 }
-
-function updateForecast(time: number) {
-  if (!phases.length) return;
-  $("playhead").style.transform = `translateX(${(time / RUN_SECONDS) * $("bar").clientWidth}px)`;
-  const i = phaseAt(phases, time);
-  const next = phases[i + 1];
-  const label = WEATHER[phases[i].kind].label;
-  $("phase").textContent = game?.ended
-    ? "Run over"
-    : next ? `${label} · ${WEATHER[next.kind].label} in ${Math.ceil(next.start - time)} s` : `${label} · ends in ${Math.ceil(RUN_SECONDS - time)} s`;
-}
-
-function updateScore() {
-  if (!game) return;
-  const alive = game.farms.filter((f) => f.state !== "dead").length;
-  $("farms-left").textContent = String(MAX_FARMS - game.farms.length);
-  $("score").textContent = `Harvest ${Math.floor(game.harvest)}` + (game.farms.length ? ` · ${alive} of ${game.farms.length} farms alive` : "");
-  const end = $("end");
-  if (game.ended && end.hidden) {
-    $("end-text").textContent = `The year is over. Harvest ${Math.floor(game.harvest)}, with ${alive} of ${game.farms.length} farms still standing. Seed ${SEED}.`;
-    end.hidden = false;
-  }
-}
-
-let noticeTimer = 0;
-function showNotice(text: string) {
-  const el = $("notice");
-  el.textContent = text;
-  el.classList.add("show");
-  clearTimeout(noticeTimer);
-  noticeTimer = window.setTimeout(() => el.classList.remove("show"), 1800);
-}
+addEventListener("resize", frameView); // after the stage's own listener, which resets the projection
+frameView();
 
 // --- Frame loop ---
 
@@ -361,6 +267,7 @@ const timing = { frameMs: 0 }; // exposed for headless measurement
   get game() { return game; },
   get phases() { return phases; },
   backend: GPU ? "webgpu" : "cpu",
+  seed: SEED,
   n: N,
 };
 
@@ -372,20 +279,17 @@ renderer.setAnimationLoop(() => {
   sim.tick(t0);
 
   const hit = pick();
-  updateCursor(hit);
-  if (pointer.down && hit && (tool === "raise" || tool === "lower")) {
-    const amount = (tool === "raise" ? 1 : -1) * BRUSH_RATE * dt;
-    sim.brush(hit.x, hit.y, amount);
-  }
+  markers?.ring(hit, (tool === "plant" ? FARM_RADIUS + 1 : BRUSH_RADIUS) / CELL);
+  if (pointer.down && hit) sim.brush(hit.x, hit.y, (tool === "fill" ? 1 : -1) * BRUSH_RATE * dt);
 
   if (game) {
     // Extrapolate between the worker's updates so the playhead glides.
     const time = game.ended ? game.time : Math.min(RUN_SECONDS, game.time + Math.min(0.2, (t0 - gameReceived) / 1000));
-    updateForecast(time);
+    hud.update(time, game);
     const rain = WEATHER[game.ended ? "calm" : phases[phaseAt(phases, time)].kind].rain / WEATHER.storm.rain;
     setRain(rain, dt);
+    markers?.update(game.farms, dt);
   }
-  updateFarmViews(dt);
 
   render();
   timing.frameMs = performance.now() - t0;
@@ -396,8 +300,6 @@ renderer.setAnimationLoop(() => {
     frames = 0;
     fpsStart = now;
     const where = GPU ? "GPU" : `CPU ${stats ? stats.msPerStep.toFixed(2) : "…"} ms/step`;
-    readout.textContent = stats
-      ? `${N}×${N} · seed ${SEED} · ${where} · ${Math.round(stats.stepsPerSecond)} steps/s · ${Math.round(fps)} fps`
-      : `${N}×${N} · seed ${SEED} · generating terrain…`;
+    hud.debug(stats ? `${N}×${N}, seed ${SEED}, ${where}, ${Math.round(stats.stepsPerSecond)} steps/s, ${Math.round(fps)} fps` : `${N}×${N}, seed ${SEED}, generating terrain`);
   }
 });
