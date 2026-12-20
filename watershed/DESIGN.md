@@ -159,6 +159,7 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 - **Untended homes**, nobody acting, seeds 1, 2, 3, 5, 8, 42, 777 and 20261220: 13 of 40 lost (0 to 3 per seed). A player can save homes, and some valleys threaten more than others.
 - **Fertile floodplains count.** `createYear` keeps `fertilityMap` from `src/fertility.ts` (1 to 1.5, highest on the low banks of the water after warm-up) as `year.fertility`, and a field harvests its centre cell's multiplier for the whole year. Levelling ground does not move it. It must show on the land (rule 2): the view can draw `year.fertility`.
 - **The result.** When autumn ends, `year.game.result` holds homes saved, harvest, earth moved and one symbol a season (🟢 nothing lost, 🟡 a field lost, 🔴 a home lost). `Challenge` has `year` (1 on 2026-12-20 UTC), and `challengeOfSeed` tells a daily seed (YYYYMMDD from Year 1 on) from a practice one. The share text starts "Watershed, Year N", or "Watershed, practice valley 42", and says nothing about where things are or what the weather was.
+- **Replay.** `year.record` is the seed and every accepted action with the water step it happened at. It is plain JSON. `replayYear(record)` plays it again and gets the identical year, bit for bit, whatever batch sizes either run used (tested on seed 20261220 with 3 seasons of random edits). It throws rather than diverge if an action doesn't fit.
 
 ### Stream 2: view
 

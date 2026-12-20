@@ -20,13 +20,19 @@ export const N = 256; // every game runs the 256×256 CPU simulation
 export const STEPS_PER_RUN_SECOND = SEASON_STEPS / SEASON_SECONDS;
 const EDIT_NEAR = 24; // cells: an edit this close to a loss in calm weather is named as its cause
 
+/** A year as the seed and every accepted action, each with the water step it happened at. */
+export interface YearRecord {
+  seed: number;
+  actions: { step: number; action: Action }[];
+}
+
 /** A year as createYear makes it: the contract's Year, plus what the rules keep for themselves. */
 export interface YearRun extends Year {
   game: YearState & { homes: Home[] };
   seed: number;
   played: number; // water steps played this year, not counting planning
   fertility: Float32Array; // N×N harvest multipliers, 1 to 1.5, highest on the low banks of the water at the start
-  edits: { x: number; y: number; type: "dig" | "fill" | "plant" }[]; // where the player moved earth
+  record: YearRecord; // every action the year accepted, so it can be replayed
 }
 
 export function createYear(seed: number): YearRun {
@@ -39,7 +45,7 @@ export function createYear(seed: number): YearRun {
     losses: [], result: null,
   };
   const fertility = fertilityMap(N, world.sim.terrain, world.sim.depth);
-  return { ...world, game, seed, played: 0, edits: [], fertility };
+  return { ...world, game, seed, played: 0, record: { seed, actions: [] }, fertility };
 }
 
 const inMap = (x: number, y: number) => Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x <= N - 1 && y <= N - 1;
@@ -52,6 +58,7 @@ export function act(year: Year, action: Action): Outcome {
 
   if (action.type === "start") {
     g.mode = "playing";
+    y.record.actions.push({ step: y.played, action: { ...action } });
     return { rect: null };
   }
   if (!inMap(action.x, action.y)) return { problem: "Outside the valley" };
@@ -80,7 +87,7 @@ export function act(year: Year, action: Action): Outcome {
     return { problem: action.type === "plant" ? "Not enough earth left to level a field" : "Not enough earth left" };
   }
   g.earth = earth;
-  y.edits.push({ x, y: yy, type: action.type });
+  y.record.actions.push({ step: y.played, action: { ...action } });
   if (action.type === "plant") g.farms.push({ x, y: yy, health: 0.6, state: "dry", name: fieldName(y, x, yy), fertility: farmYield(1, y.fertility, N, x, yy) });
   sim.terrainChanged?.(rect);
   return { rect };
@@ -118,6 +125,23 @@ export function advanceYear(year: Year, count: number): void {
     }
     if (y.played === (g.season + 1) * SEASON_STEPS) endSeason(y);
   }
+}
+
+/**
+ * Plays a recorded year again from its seed. Same seed and same actions give the same year, bit
+ * for bit. Plays on to the end of the last season the record started. Throws if the record
+ * doesn't fit the year, for example an action the year refuses.
+ */
+export function replayYear(record: YearRecord): YearRun {
+  const y = createYear(record.seed);
+  record.actions.forEach(({ step, action }, k) => {
+    advanceYear(y, step - y.played);
+    if (y.played !== step) throw new Error(`Replay: action ${k} is at step ${step}, but the year is at ${y.played}`);
+    const outcome = act(y, action);
+    if ("problem" in outcome) throw new Error(`Replay: action ${k} was refused: ${outcome.problem}`);
+  });
+  advanceYear(y, Infinity);
+  return y;
 }
 
 function endSeason(y: YearRun): void {
@@ -171,11 +195,12 @@ function because(y: YearRun, subject: string, x: number, yy: number, verb: "floo
     return `${subject} in the ${nth}${season} ${kind}.`;
   }
   if (verb === "withered") return `${subject}, too far from water in the calm ${season}.`;
-  let near: YearRun["edits"][number] | null = null, best = EDIT_NEAR;
-  for (const e of y.edits) {
-    const d = Math.hypot(e.x - x, e.y - yy);
-    if (d <= best) { best = d; near = e; }
+  let near: Action["type"] | null = null, best = EDIT_NEAR;
+  for (const { action: a } of y.record.actions) {
+    if (a.type === "start") continue;
+    const d = Math.hypot(a.x - x, a.y - yy);
+    if (d <= best) { best = d; near = a.type; }
   }
-  if (near) return `${subject} after ${{ dig: "the ground beside it was dug", fill: "earth was piled beside it", plant: "a field was levelled beside it" }[near.type]}.`;
+  if (near) return `${subject} after ${{ dig: "the ground beside it was dug", fill: "earth was piled beside it", plant: "a field was levelled beside it" }[near]}.`;
   return `${subject} when the river rose in the ${kind === "calm" ? `calm ${season}` : `${season} drought`}.`;
 }
