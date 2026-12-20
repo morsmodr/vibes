@@ -22,11 +22,13 @@ const [rock, soil] = await Promise.all([
 
 // Align the hard beds across faces and outcrops. Resolve splits along the
 // two horizontal axes, cutting over sharply to avoid soft double images.
-export function rockSurface() {
+export function rockSurface(drift: THREE.Node<"vec2">) {
   const p = positionWorld;
   const n = normalWorldGeometry;
-  const u = p.x.add(p.z.mul(0.17)), v = p.z.sub(p.x.mul(0.17));
-  const height = p.y.add(p.x.mul(basin ? 0.046 : -0.24)).sub(p.z.mul(0.054));
+  // Deform across the rock face more than vertically so beds stay level.
+  const u = p.x.add(p.z.mul(0.17)).add(drift.x.mul(12));
+  const v = p.z.sub(p.x.mul(0.17)).add(drift.y.mul(12));
+  const height = p.y.add(drift.y.mul(3)).add(p.x.mul(basin ? 0.046 : -0.24)).sub(p.z.mul(0.054));
   const scale = basin ? 0.044 : 0.032;
   const x = texture(rock, vec2(u.add(height.mul(basin ? 0.025 : 0.28)), height).mul(scale));
   const z = texture(rock, vec2(v, height).mul(scale).add(0.32));
@@ -41,7 +43,21 @@ export function rockSurface() {
   };
 }
 
-export function debris(scale = 1) {
-  const p = positionWorld;
-  return texture(soil, p.xz.mul((basin ? 0.066 : 0.052) * scale)).sub(0.5);
+// Two differently scaled projections drift in opposite directions. The
+// blend follows the valley, so moving the camera never moves the gravel.
+export function debris(drift: THREE.Node<"vec2">) {
+  const rate = basin ? 0.066 : 0.052;
+  const p = positionWorld.xz;
+  const base = texture(soil, p.add(drift.mul(17)).mul(rate)).sub(0.5);
+  const q = p.sub(drift.yx.mul(8));
+  const rotated = vec2(q.x.mul(0.8).add(q.y.mul(0.6)), q.y.mul(0.8).sub(q.x.mul(0.6)));
+  function sample(scale: number) {
+    const t = texture(soil, rotated.mul(rate * scale)).sub(0.5);
+    // Rotate the packed slopes back into world space before blending.
+    return vec3(t.x.mul(0.8).sub(t.y.mul(0.6)), t.y.mul(0.8).add(t.x.mul(0.6)), t.b);
+  }
+  const weight = drift.x.sub(drift.y).smoothstep(-0.23, 0.23).mul(0.68).add(0.16);
+  // Restore contrast lost when averaging independent samples.
+  const dirt = mix(base.rgb, sample(1.31), weight).mul(1.29);
+  return { dirt, fineGrain: sample(3.21) };
 }

@@ -14,10 +14,10 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   // finer layers independently so their repeat axes never line up.
   const axis = vec2(p.x.mul(0.8).sub(p.z.mul(0.6)), p.x.mul(0.6).add(p.z.mul(0.8)));
   const basinUV = axis.mul(0.0024).add(vec2((key % 97) / 97, (key % 31) / 31));
-  // Both wavelengths span many cells. Interpolate the displacement
-  // across a triangle instead of chaining these reads per fragment.
-  const valley = varying(vec2(texture(field, basinUV).level(float(0)).r,
-    texture(field, p.xz.mul(0.0031)).level(float(0)).r).sub(0.5));
+  // Filter out cell-scale jitter before interpolating the warp. The same
+  // two world-space samples drive the broad tint, soil grain and rock.
+  const valley = varying(vec2(texture(field, basinUV).level(float(1)).r,
+    texture(field, p.xz.mul(0.0031)).level(float(1)).r).sub(0.5));
   const wash = valley.x, spur = valley.y;
   const reach = p.xz.add(valley.mul(17));
   const reliefMap = texture(field, reach.mul(0.0127).add(p.y.mul(0.009)));
@@ -143,8 +143,8 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     land = land.mul(layers.mul(scarp).mul(0.94).add(1));
     detail = detail.add(vec3(0, bedding.b.sub(0.5).mul(scarp).mul(0.74), 0));
   }
-  const bedrock = rockSurface();
-  const dirt = debris();
+  const bedrock = rockSurface(valley);
+  const { dirt, fineGrain } = debris(valley);
   const rocky = smoothstep(0.06, 0.36, n.y.oneMinus().add(noise.mul(0.44)).add(bedrock.tone.mul(0.39)));
   const bare = rocky.max(smoothstep(15, 36, p.y).mul(basin ? 0.78 : 0.46));
   const rugged = bedrock.tone.mul(2.14).add(1.05).clamp(0.23, 1.65);
@@ -158,7 +158,6 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   land = mix(land, barRock.mul(rugged), bankRock.mul(0.63));
   const striation = smoothstep(0.18, 0.62, n.y.oneMinus()).mul(smoothstep(5, 17, p.y));
   const joints = mix(float(1), rugged, striation.mul(0.91));
-  const fineGrain = debris(3.21);
   const soilDetail = bare.oneMinus().mul(smoothstep(47, 153, length(p.sub(cameraPosition))).oneMinus());
   land = land.mul(joints).mul(fineGrain.b.mul(1.43).add(1).clamp(0.46, 1.65).sub(1).mul(soilDetail).add(1));
   detail = detail.mul(0.54).add(mix(pebble, bedrock.slope, bare));
