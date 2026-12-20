@@ -2,8 +2,8 @@ import { compileShadows, compileOutput } from "./warmup.ts";
 import { bearing, pitch, warmth } from "./light.ts";
 import { fallingRain } from "./rain.ts";
 import { landing } from "./landing.ts";
-import { eyeAt, overscan, course } from "./approach.ts";
-import { descent, firstPaint, showSummits, matchEye } from "./flyover.ts";
+import { course } from "./approach.ts";
+import { descent, firstPaint, matchEye } from "./flyover.ts";
 import { basin, study } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
 
@@ -179,29 +179,13 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   // Start the output transform before the worker even delivers the grid.
   const output = !study ? compileOutput(renderer).catch(() => undefined) : undefined;
   let groundPass: Promise<void> | undefined;
-  scene.userData.primeGround = (dry: () => boolean) => {
+  scene.userData.primeGround = () => {
     if (startup !== "idle") return;
     performance.mark("watershed-ground-compiling");
-    const compiled = Promise.resolve(output).then(() => renderer.compileAsync(scene, camera));
-    groundPass = compiled
-      .then(async () => {
-        performance.mark("watershed-ground-shaders");
-        if (!dry() || startup !== "idle" || fallback || still.matches || !globalThis.createImageBitmap) return;
-        // Render the real ranges through the same lens as the dry grid.
-        // Nothing here changes the fitted orbit or waits for the readback.
-        // The early survey also casts shadows and runs output conversion.
-        await compileShadows(renderer, scene, sun);
-        if (!dry() || startup !== "idle") return;
-        const survey = camera.clone();
-        const eye = eyeAt(0);
-        survey.position.set(eye.x, eye.y, eye.z);
-        survey.lookAt(0, 12, 0);
-        survey.projectionMatrix.elements[0] /= overscan;
-        survey.projectionMatrix.elements[5] /= overscan;
-        survey.projectionMatrixInverse.copy(survey.projectionMatrix).invert();
-        renderer.render(scene, survey);
-        void createImageBitmap(canvas).then(showSummits).catch(() => {});
-      })
+    // Compile the real ground in parallel. An early bitmap taken from
+    // the default camera disagrees with the fitted river bearing.
+    groundPass = Promise.resolve(output).then(() => renderer.compileAsync(scene, camera))
+      .then(() => { performance.mark("watershed-ground-shaders"); })
       .catch(() => { /* The full scene pass below also covers the ground. */ });
   };
   async function prepare() {
@@ -218,10 +202,25 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       await compileShadows(renderer, scene, sun);
       performance.mark("watershed-compiled");
       await yieldTask();
-      performance.mark("watershed-submitting");
-      renderer.render(scene, camera);
-      performance.mark("watershed-submitted");
       const context = renderer.getContext() as GPUCanvasContext | WebGL2RenderingContext;
+      performance.mark("watershed-submitting");
+      if ("fenceSync" in context) {
+        // A linked program can still be specialized on its first draw.
+        // Submit each material as it becomes available during warmup.
+        const previous = renderer.getRenderObjectFunction();
+        const seen = new Set<THREE.Material>();
+        renderer.setRenderObjectFunction((...args) => {
+          renderer.renderObject(...args);
+          const material = args[4];
+          if (!seen.has(material)) {
+            context.flush();
+            seen.add(material);
+          }
+        });
+        try { renderer.render(scene, camera); }
+        finally { renderer.setRenderObjectFunction(previous); }
+      } else renderer.render(scene, camera);
+      performance.mark("watershed-submitted");
       if ("getConfiguration" in context) {
         await context.getConfiguration()?.device.queue.onSubmittedWorkDone();
       } else if ("fenceSync" in context) {

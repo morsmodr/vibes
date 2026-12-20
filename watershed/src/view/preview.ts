@@ -1,12 +1,29 @@
-import { lightPalette, optics, soilPalette } from "./materials.ts";
+import { Vector3 } from "three/src/math/Vector3.js";
+import { riverCell } from "./framing.ts";
+import { fitHomes } from "./landing.ts";
+import { lightPalette, optics, soilPalette, sandstonePixels, sectionHeight } from "./materials.ts";
 import { silhouettes } from "./woodland.ts";
 import { horizon } from "./horizon.ts";
 import { seededRandom } from "../random.ts";
 
-import { eyeAt, overscan, type Course, type Frame, type Surface, type Valley } from "./approach.ts";
+import { course, eyeAt, type Course, type Frame, type Surface, type Valley } from "./approach.ts";
 
 const border = 36;
 type Canvas = HTMLCanvasElement | OffscreenCanvas;
+
+export function survey({ heights, homes, frame }: Surface & { frame: Frame }, depth: Float32Array, focus: { x: number; y: number }) {
+  const n = Math.sqrt(heights.length), cell = 256 / n, half = (n - 1) / 2;
+  const index = (x: number) => Math.max(0, Math.min(n - 1, Math.round(x / cell + half)));
+  const ground = (x: number, z: number) => heights[index(z) * n + index(x)];
+  const at = riverCell(n, focus.x, depth);
+  const x = at >= 0 ? at % n : focus.x, y = at >= 0 ? Math.floor(at / n) : focus.y;
+  const river = new Vector3((x - half) * cell, 29, (y - half) * cell);
+  const roofs = (homes ?? []).map(h => new Vector3((h.x - half) * cell,
+    heights[h.y * n + h.x] + 1.8, (h.y - half) * cell));
+  const { eye, target } = fitHomes(river, roofs, ground, frame.cssWidth, frame.cssHeight,
+    1 / Math.tan(27 * Math.PI / 180), -frame.inset);
+  return course(eye, target);
+}
 
 // Submit the survey shaders after the cloud bake, while the simulation
 // is still carving the valley. No seed-specific source or synchronous query.
@@ -82,7 +99,9 @@ export function prepareApproach(canvas: Canvas) {
     uniform sampler2D terrain, ranges;
     uniform vec3 eye, sun;
     uniform float age, elevation, detailAge;
-    uniform sampler2D banks, soilTable;
+    uniform sampler2D banks, soilTable, fractures, field, section;
+    uniform float mappedAt;
+    uniform vec2 basinOffset;
     uniform vec3 shadeLight, directLight, deepWater, shallows, cliff, foliage;
     uniform float extinction;
     in float finish;
@@ -107,11 +126,17 @@ export function prepareApproach(canvas: Canvas) {
         vec3 zenith = basin ? vec3(.418,.445,.524) : vec3(.27,.49,.705);
         vec2 cloud = ray.xz / (.19+max(0.,ray.y)) * .051 + vec2(age*.00036,0.);
         float cloudLight = bank(cloud) + .35*bank(cloud*4.3);
+        vec2 high = ray.xz / (.1+max(0.,ray.y)) * .21 + basinOffset + vec2(age*.0005,0.);
+        float density = texture(field,high).r + .21*(texture(field,high*2.9).r-.5);
+        float cover = smoothstep(.44,.61,density)*smoothstep(.03,.23,ray.y)*smoothstep(0.,1.,age-mappedAt);
         vec3 sky = mix(horizon,zenith,smoothstep(-.035,.38,ray.y));
         sky = mix(sky,vec3(.98,.871,.76),smoothstep(.015,.34,cloudLight)*smoothstep(.001,.16,ray.y)*.57);
         sky += vec3(.35,.228,.086)*pow(toward,112.) + vec3(.42,.56,.31)*pow(toward,4800.);
         sky *= 1.-.24*smoothstep(.09,.24,ray.y)*smoothstep(.052,.24,cloudLight);
         if (basin) sky *= 1.-vec3(.18,.15,.10)*smoothstep(.044,.23,ray.y)*(.47+cloudLight);
+        sky = mix(sky,basin ? vec3(.59,.44,.46) : vec3(.55,.64,.78),cover*.79);
+        float wisps = smoothstep(.015,.27,cloudLight)*smoothstep(.053,.19,ray.y);
+        sky = mix(sky,vec3(1.,.886,.754),wisps*.57);
         color=vec4(sky,1.);
         return;
       }
@@ -155,6 +180,27 @@ export function prepareApproach(canvas: Canvas) {
       // The plain is much quieter than the headwall. Break up the
       // lighting of long rows of cells with patches of sand and meadow.
       float patchLight = bank(p*.063 + .019*fleck);
+      // Same world axes, seeded drift and fracture projections as ground.ts.
+      // Resolve the vertical joints before the last cloud has passed.
+      float mapped = smoothstep(.0,.78,age-mappedAt);
+      vec2 axis = mat2(.8,.6,-.6,.8)*world.xz;
+      vec2 valley = vec2(textureLod(field,axis*.0024+basinOffset,1.).r,
+        textureLod(field,world.xz*.0031,1.).r)-.5;
+      vec2 reach = world.xz + valley*17.;
+      float noise = texture(field,reach*.0127+world.y*.009).r-.5;
+      vec2 plane = reach+vec2(noise,-.71*noise)*2.42;
+      float grit = texture(field,plane*.0161+world.y*.009).a-.5;
+      float fold = world.y + dot(world.xz,vec2(.086,-.033)) + valley.x*3.4 + noise*.87 + grit*.22;
+      vec2 cliffUV = world.xz + valley*5. + noise*.91 + world.y*(basin?.026:.41);
+      float wall = fold*(basin?.0078:.005);
+      vec3 weights = normalize(faceNormal);
+      weights *= weights;
+      vec4 slab = texture(fractures,plane*.034)*weights.y
+        + texture(fractures,vec2(cliffUV.y*.013,wall))*weights.x
+        + texture(fractures,vec2(cliffUV.x*.013,wall))*weights.z;
+      float bare = smoothstep(.09,.63,slope)*mapped;
+      float split = dot(slab.rg-.5,vec2(sun.x,-.87))+(slab.b-.56);
+      float facet = clamp(1.+bare*(split*1.1+(slab.a-.5)*.53),.52,1.48);
       float steep = smoothstep(.027,.19,height + patchLight*.077);
       float face = mix(.54 + patchLight*.45,soil.b + .44*relief,steep);
       float shine = smoothstep(.13,.97,face + gullies*.46 + fleck*.11);
@@ -166,11 +212,22 @@ export function prepareApproach(canvas: Canvas) {
       // Bedding breaks along gullies and erodes into scree. Avoid
       // contour bands that repeat at equal intervals up every mesa.
       float exposure = smoothstep(7.,26.,world.y)*(1.-smoothstep(45.,115.,world.y));
-      float bed = world.y*.036 + dot(p,vec2(.34,-.17)) + .31*patchLight + .23*fleck;
-      float ledge = smoothstep(.04,.3,grain(vec2(bed*.08,p.y*.025)+fleck*.003)+.26*detail);
+      float seam = texture(field,vec2(axis.x*.0061+grit*.062,fold*.051+valley.y*.29)).r;
+      float ledge = smoothstep(.57,.69,seam)*smoothstep(.01,.47,valley.x+.28);
       if (basin) {
-        ground *= vec3(1.05,.94,.91);
-        ground += vec3(.21,.105,.045)*exposure*(.35+shine)*(.31+ledge+detail);
+        // Same geological contacts as the playable stone. Reuse the
+        // warped elevation rather than painting stripes in screen space.
+        float bed = world.y + dot(world.xz,vec2(.051,-.024)) + dot(valley,vec2(1.1,.8)) + noise*.93 + grit*.34;
+        vec4 layer = texture(section,vec2(bed/${sectionHeight}.0,.5));
+        // Deep joints interrupt the lip. In shade the contact is
+        // mostly a colour change, with little direct grazing light.
+        float crack = dot(valley,vec2(.69,.85)) + .49*(slab.a-.5) + noise*.31;
+        float cut = smoothstep(.016,.157,abs(crack))*(.72+.45*grit);
+        float ridgeLight = (layer.a-.502)*(.46+.96*shine);
+        vec3 sandstone = sqrt(layer.rgb*lightField)*(.83+.22*shine+ridgeLight+.24*grit);
+        ground = mix(ground,sandstone,bare*smoothstep(6.,13.,world.y)*(.26+.66*cut));
+        ground *= 1.-bare*.24*(1.-cut);
+        ground += vec3(.17,.09,.044)*exposure*(.35+shine)*(.34+ledge+detail);
       }
       float shore = max(soil.g,edge.a*1.35) + .044*detail;
       float bankLine = edge.b * (1.-smoothstep(.08,.55,shore));
@@ -205,7 +262,11 @@ export function prepareApproach(canvas: Canvas) {
       // are independent composited layers above this one draw.
       vec2 shadow = (world.xz + sun.xz*((169.-world.y)/sun.y))*.00026;
       float veil = smoothstep(-.04,.33,bank(shadow+vec2(.0021,.00048)*age) - height*.18);
-      ground *= mix(vec3(1.03,.98,.95),vec3(.58,.72,.86),veil);
+      vec2 cloudUV = (world.xz + lowSun.xz*((95.-world.y)/sun.y))/360.
+        + vec2(.145-sun.x*.37,(95./sun.y-108.)/360.-.26);
+      float shelter = smoothstep(.403,.538,texture(field,cloudUV).r);
+      veil = mix(veil,shelter,.84*mapped);
+      ground *= mix(vec3(1.11,1.02,.96),vec3(.49,.65,.83),veil);
       vec3 haze = basin ? vec3(.81,.537,.364) : vec3(.56,.665,.79);
       // Filter the distant normals over two samples to soften the
       // coarse survey mesh. Keep the live sun direction across the seam.
@@ -228,7 +289,7 @@ export function prepareApproach(canvas: Canvas) {
       float distanceFog = smoothstep(.8,1.51,margin);
       haze = mix(haze,horizon,distanceFog);
       float opening = smoothstep(.16,.43,-ray.y);
-      float breakLight = 1.-smoothstep(.02,.48,length(p*vec2(1.3,1.))+patchLight*.18);
+      float breakLight = 1.-smoothstep(.055,.53,length(p*vec2(1.18,.86))+patchLight*.18);
       // Light a break in the cloud above the valley floor. Let the
       // low sun scatter across backlit ridges in the distance.
       float slit = dot(ray.xz,vec2(-lowSun.z,lowSun.x)) + .006*age + .27*ray.y;
@@ -243,13 +304,23 @@ export function prepareApproach(canvas: Canvas) {
       float cap = smoothstep(52.,98.,world.y+11.*patchLight);
       if (basin) {
         ground *= 1.-.22*exposure;
-        ground += vec3(.22,.084,.022)*exposure*(.15+ledge+.83*fleck);
+        ground += vec3(.24,.097,.026)*exposure*(.15+ledge+.83*fleck);
+        ground += vec3(.24,.16,.095)*bare*shine*(.4+grit)*smoothstep(12.,36.,world.y);
       } else {
         ground += vec3(.31,.32,.32)*cap*(.45+lit+fleck*.5);
       }
+      ground *= facet;
       ground *= 1.-edge.r*grow*.52;
       float cold = smoothstep(.21,.51,-ray.y)*(1.-pool)*(1.-channel);
-      ground = mix(ground,vec3(.12,.174,.21)+.045*fleck,cold*(basin?.68:.35));
+      // Keep the step from talus to cliff readable in shade.
+      vec3 cool = ground*vec3(.43,.66,.94) + vec3(.022,.047,.073)*(.6+fleck+grit);
+      ground = mix(ground,cool,cold*(basin?.82:.39));
+      ground *= 1. + mapped*(.42*grit+.26*noise-.35*bare*cold);
+      if (basin) {
+        float slant = smoothstep(.3,.82,shine)*smoothstep(.07,.48,-ray.y);
+        ground += vec3(.20,.086,.018)*slant*(1.-veil)*(1.-channel);
+        fog += .11*surround*(1.-lit);
+      }
       // Carry the sun down the pass instead of brightening every summit.
       float breakInCloud = pow(toward,64.)*smoothstep(.59,.94,1.+ray.y);
       ground += vec3(.33,.195,.062)*breakInCloud*(.44+shaft);
@@ -364,16 +435,47 @@ export function approach(canvas: Canvas, frame: Frame, valley: Valley, { heights
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.uniform1i(uniform("soilTable"), 3);
+  const strata = sandstonePixels();
+  gl.activeTexture(gl.TEXTURE6);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, strata.length/4, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, strata);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.uniform1i(uniform("section"), 6);
+  const mappedAt = uniform("mappedAt");
+  gl.uniform1f(mappedAt, 1e6);
+  gl.uniform2f(uniform("basinOffset"), (key%97)/97, (key%31)/31);
+  const maps = ["field", "fractures"].map((name, i) => {
+    gl.activeTexture(gl.TEXTURE4+i);
+    const map = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, map);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4).fill(128));
+    gl.uniform1i(uniform(name), 4+i);
+    return map;
+  });
+  function detail({ cloud, rock }: { cloud: Uint8Array; rock: Uint8Array }) {
+    for (const [i, data] of [cloud, rock].entries()) {
+      gl.activeTexture(gl.TEXTURE4+i);
+      gl.bindTexture(gl.TEXTURE_2D, maps[i]);
+      const size = Math.sqrt(data.length/4);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1f(mappedAt, (performance.timeOrigin + performance.now() - start)/1000);
+  }
   gl.activeTexture(gl.TEXTURE0);
   const sites = gl.createVertexArray();
   const populated = uniform("drawingSites"), elapsed = uniform("detailAge");
   let countSites = 0, wetAt = 0;
   const position = uniform("eye"), aim = uniform("aim"), clock = uniform("age");
   const side = n + 2 * border;
-  let route: Course | undefined;
+  let route: Course;
   const start = frame.start;
   function draw(camera?: ReturnType<typeof eyeAt>) {
-    const age = route ? performance.timeOrigin + performance.now() - start : 0;
+    const age = performance.timeOrigin + performance.now() - start;
     const eye = camera ?? eyeAt(age, route);
     gl.uniform1f(clock, age / 1000);
     gl.uniform1f(elapsed, (age-wetAt) / 1000);
@@ -382,7 +484,7 @@ export function approach(canvas: Canvas, frame: Frame, valley: Valley, { heights
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const count = 2 * side * (side - 1);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, count);
-    if (route) gl.drawArrays(gl.TRIANGLES, count, 3);
+    gl.drawArrays(gl.TRIANGLES, count, 3);
     if (countSites && age > wetAt + 50) {
       gl.bindVertexArray(sites);
       gl.uniform1i(populated, 1);
@@ -403,7 +505,7 @@ export function approach(canvas: Canvas, frame: Frame, valley: Valley, { heights
     if (canvas.height !== height) canvas.height = height;
     gl.viewport(0, 0, width, height);
     gl.uniform2f(uniform("frame"), width / height, inset);
-    gl.uniform1f(uniform("lens"), 1.9626 / (route ? 1 : overscan));
+    gl.uniform1f(uniform("lens"), 1.9626);
     draw();
   }
   // The river changes two channels only. Keep the grid, ridge shadows,
@@ -430,6 +532,6 @@ export function approach(canvas: Canvas, frame: Frame, valley: Valley, { heights
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, n, n, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(pixels.buffer));
     resize(frame);
   }
-  resize(frame);
-  return { resize, wet, draw, stop: () => gl.getExtension("WEBGL_lose_context")?.loseContext() };
+
+  return { resize, wet, draw, detail, stop: () => gl.getExtension("WEBGL_lose_context")?.loseContext() };
 }

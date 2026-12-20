@@ -10,16 +10,17 @@ export async function compileShadows(renderer: THREE.WebGPURenderer, scene: THRE
   const target = renderer.getRenderTarget();
   const original = scene.overrideMaterial;
   const hidden = new Map<THREE.Object3D, number>();
+  const casters = new Map<THREE.Object3D, THREE.NodeMaterial["positionNode"]>();
   let opaque = true;
   try {
     shadow.updateMatrices(sun);
     scene.traverseVisible(object => {
       if (!(object instanceof THREE.Mesh || object instanceof THREE.Sprite)) return;
-      if (!object.castShadow) {
-        hidden.set(object, object.layers.mask);
-        object.layers.disableAll();
-      } else {
+      hidden.set(object, object.layers.mask);
+      object.layers.disableAll();
+      if (object.castShadow) {
         const m = object.material;
+        casters.set(object, m instanceof THREE.NodeMaterial ? m.positionNode : null);
         if (Array.isArray(m) || m.transparent || m.map || m.castShadowNode || m.maskNode || m.maskShadowNode) opaque = false;
       }
     });
@@ -29,7 +30,19 @@ export async function compileShadows(renderer: THREE.WebGPURenderer, scene: THRE
     if (opaque) depth.fragmentNode = vec4(0, 0, 0, 1);
     scene.overrideMaterial = depth;
     renderer.setRenderTarget(shadow.map);
-    await renderer.compileAsync(scene, shadow.camera);
+    // Three queues the override by reference, then restores its position
+    // before compiling. Keep a single vertex graph active per batch so
+    // wind-bent trees compile their own silhouette alongside static rock.
+    const originalPosition = depth.positionNode;
+    try {
+      for (const position of new Set(casters.values())) {
+        for (const [object, graph] of casters)
+          object.layers.mask = graph === position ? hidden.get(object)! : 0;
+        depth.positionNode = position;
+        depth.needsUpdate = true;
+        await renderer.compileAsync(scene, shadow.camera);
+      }
+    } finally { depth.positionNode = originalPosition; }
   } finally {
     renderer.setRenderTarget(target);
     scene.overrideMaterial = original;

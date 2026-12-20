@@ -6,6 +6,9 @@ import { preview } from "vite";
 const count = Number(process.argv[2] ?? 20);
 if (!Number.isInteger(count) || count < 1) throw Error("Use a positive number of rounds");
 const server = await preview({ logLevel: "error", preview: { host: "127.0.0.1", port: 0 } });
+// Reproduce the narrow WebGL2 case with PHONE=1. This changes only
+// the viewport and seed, and cannot predict a physical phone's GPU.
+const phone = process.env.PHONE === "1";
 const cases = ["webgpu", "webgl2", "webgpu-record", "webgl2-record"];
 const results = [];
 
@@ -39,7 +42,7 @@ async function trial(mode) {
     args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-webgpu"],
   });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 } });
     const session = await page.context().newCDPSession(page);
     await session.send("Network.enable");
     await session.send("Network.setCacheDisabled", { cacheDisabled: true });
@@ -63,7 +66,7 @@ async function trial(mode) {
       await session.send("Page.startScreencast", { format: "jpeg", quality: 88, maxWidth: 896 });
     }
     const cpu = mode.startsWith("webgl2") ? "&cpu" : "";
-    await page.goto(server.resolvedUrls.local[0] + "?seed=777&landscape=basin" + cpu, { timeout: 90000 });
+    await page.goto(server.resolvedUrls.local[0] + (phone ? "?seed=5" : "?seed=777&landscape=basin") + cpu, { timeout: 90000 });
     await page.waitForFunction(() => document.documentElement.dataset.landed, null, { timeout: 90000 });
     const { start, marks, renderer } = await page.evaluate(() => ({
       start: performance.timeOrigin, renderer: window.watershed.renderer,
@@ -82,11 +85,19 @@ async function trial(mode) {
     const gaps = displayed.slice(1).map((t,i) => t - displayed[i]);
     const flush = visible.filter(e => e.name === "CommandBuffer::Flush");
     if (!flush.length) throw Error("Missing GPU trace");
+    // Include the interval straddling the first full scene even if
+    // there were no intermediate presentation events during the stall.
+    const overlaps = (a, b) => a <= marks.live && b >= marks.submitting;
+    const firstGaps = gaps.filter((_, i) => overlaps(displayed[i], displayed[i+1]));
+    const firstFlush = flush.filter(e => overlaps(e.t-origin, e.t-origin+e.duration));
     const capture = frames.filter(f => f.time >= start + marks.sky && f.time <= start + marks.landed);
     const reveal = capture.filter(f => Math.abs(f.time - start - marks.flight - 200) < 450);
 
     return {
       mode, input: Math.round(marks.input), landed: Math.round(marks.landed),
+      firstDrawWait: Math.round(marks.live - marks.submitted),
+      firstDrawGap: firstGaps.length ? Math.round(Math.max(...firstGaps)) : null,
+      firstDrawFlush: +Math.max(0, ...firstFlush.map(e => e.duration)).toFixed(2),
       displayGap: Math.round(Math.max(...gaps)),
       over50: gaps.filter(g => g > 50).length, over100: gaps.filter(g => g > 100).length,
       flush: +Math.max(...flush.map(e => e.duration)).toFixed(2),
