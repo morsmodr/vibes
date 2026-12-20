@@ -1,3 +1,5 @@
+import { descent, firstPaint } from "./flyover.ts";
+import { basin } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
 
 import * as THREE from "three/webgpu";
@@ -8,14 +10,15 @@ import { MAX_HEIGHT } from "../terrain.ts";
 
 export const SIZE = 256; // world units across the map, whatever the grid
 
-const CLEAR_SKY = new THREE.Color("#bedcea");
-const STORM_SKY = new THREE.Color("#718799");
+const CLEAR_SKY = new THREE.Color(basin ? "#ffd699" : "#bedcea");
+const STORM_SKY = new THREE.Color(basin ? "#8a8480" : "#718799");
 const SUN_DIR = new THREE.Vector3(0.055, 0.88, -0.997).normalize();
 
 /** Direction to the sun, for materials that light themselves. */
 export const sunDir = uniform(SUN_DIR);
 
 export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
+  firstPaint();
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL: !gpu });
   await renderer.init();
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -34,12 +37,24 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   // Keep the orbit pivot on the playable catchment. At close range look
   // straight at its floor, and lift the camera if a ridge rises behind it.
   let floor = 0;
+  let fly: (() => void) | undefined;
   let groundAt: ((x: number, z: number) => number) | undefined;
   scene.userData.frameValley = (x: number, z: number, sample: (x: number, z: number) => number) => {
     groundAt = sample;
     floor = sample(x, z);
     controls.target.set(x, 29, z);
     camera.position.set(x + 10, 68, z + 156);
+    fly = descent(t => {
+      // The overhead catchment opens towards the pass. Ease the last
+      // few degrees of tilt as the horizon enters the frame.
+      const arc = Math.sin(Math.PI * t);
+      controls.target.set(x * t, 12 + 17 * t, z * t);
+      camera.position.set((x + 10) * t - 49 * arc, 68 + 245 * (1 - t) ** 2,
+        18 + (138 + z) * t + 35 * arc);
+      camera.lookAt(controls.target);
+      camera.updateMatrixWorld();
+      if (t === 1) fly = undefined;
+    });
     controls.update();
   };
   controls.enableDamping = true;
@@ -48,7 +63,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   controls.minDistance = SIZE * 0.15;
   controls.maxDistance = SIZE * 1.65;
 
-  scene.add(new THREE.HemisphereLight("#d6e9ff", "#5b654c", 1.1));
+  scene.add(new THREE.HemisphereLight(basin ? "#ffe3c5" : "#d6e9ff", "#5b654c", 1.1));
   const sun = new THREE.DirectionalLight("#ffebbf", 2.6);
   sun.position.copy(SUN_DIR).multiplyScalar(SIZE);
   sun.castShadow = true;
@@ -97,6 +112,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         camera.position.y = Math.max(minY, camera.position.y);
         camera.lookAt(controls.target);
       }
+      if (!scene.userData.firstWater) fly?.();
       renderer.render(scene, camera);
     },
   };

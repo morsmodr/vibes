@@ -1,3 +1,4 @@
+import { basin } from "./place.ts";
 // The ground: a mesh of the heightfield, its colours, and the texture the water shader reads.
 
 import { ground } from "./ground.ts";
@@ -19,12 +20,12 @@ function gridTexture(n: number, data: Float32Array) {
   return t;
 }
 
-const meadow = new THREE.Color("#abb96b");
-const reeds = new THREE.Color("#60984e");
-const forest = new THREE.Color("#195639");
-const stone = new THREE.Color("#677777");
-const scree = new THREE.Color("#98968c");
-const snow = new THREE.Color("#fff9dc");
+const meadow = new THREE.Color(basin ? "#daae70" : "#abb96b");
+const reeds = new THREE.Color(basin ? "#c8884d" : "#60984e");
+const forest = new THREE.Color(basin ? "#a34d2b" : "#195639");
+const stone = new THREE.Color(basin ? "#964628" : "#677777");
+const scree = new THREE.Color(basin ? "#e89149" : "#98968c");
+const snow = new THREE.Color(basin ? "#ffcd83" : "#fff9dc");
 const { smoothstep } = THREE.MathUtils;
 
 /** A continuous mix from valley grasses to steep, exposed rock. */
@@ -73,7 +74,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const col = new THREE.BufferAttribute(colors, 3);
   const normal = geometry.attributes.normal as THREE.BufferAttribute;
   geometry.setAttribute("color", col);
-  const grass = new THREE.Color("#deb85c"), moss = new THREE.Color("#11644a");
+  const grass = new THREE.Color("#deb85c"), moss = new THREE.Color(basin ? "#826128" : "#11644a");
   const c = new THREE.Color(), v = new THREE.Vector3();
   function update(rect: Rect) {
     const x0 = Math.max(0, rect.x0 - 3), x1 = Math.min(n, rect.x0 + rect.w + 3);

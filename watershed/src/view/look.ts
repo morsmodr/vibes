@@ -1,4 +1,5 @@
 // One post-warmup snapshot. No game loop, tools, clock or worker.
+import { key } from "./place.ts";
 import { ivec2, textureLoad } from "three/tsl";
 import { createWorld } from "../game.ts";
 import { createStage, SIZE } from "./stage.ts";
@@ -6,7 +7,7 @@ import { createLand, floatTexture } from "./land.ts";
 import { createWater } from "./water.ts";
 
 const params = new URLSearchParams(location.search);
-const seed = Number(params.get("seed") ?? 42);
+const seed = key;
 const rain = Math.min(1, Math.max(0, Number(params.get("rain")) || 0));
 const gpu = !params.has("cpu") && !!(await navigator.gpu?.requestAdapter().catch(() => null));
 const { renderer, scene, camera, controls, setRain, render } = await createStage(document.querySelector("canvas")!, gpu);
@@ -17,7 +18,7 @@ const water = floatTexture(n, depth);
 scene.add(createWater(n, SIZE / n, texture, (x, y) => textureLoad(water, ivec2(x, y)).r));
 
 function frame() {
-  camera.setViewOffset(innerWidth, innerHeight, 0, (innerWidth <= 640 ? 140 : 148) / 2, innerWidth, innerHeight);
+  camera.setViewOffset(innerWidth, innerHeight, 0, (innerWidth <= 640 ? 204 : 148) / 2, innerWidth, innerHeight);
 }
 addEventListener("resize", frame);
 frame();

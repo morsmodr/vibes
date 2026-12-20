@@ -1,3 +1,4 @@
+import { basin } from "./place.ts";
 import { float } from "three/tsl";
 import { ground } from "./ground.ts";
 import * as THREE from "three/webgpu";
@@ -20,7 +21,7 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   const indices = new Uint32Array((count - width) * 6);
   const geometry = new THREE.BufferGeometry();
   const color = new THREE.Color();
-  const grass = new THREE.Color("#738d61"), rock = new THREE.Color("#586e6c");
+  const grass = new THREE.Color(basin ? "#b6703e" : "#738d61"), rock = new THREE.Color(basin ? "#a95f45" : "#586e6c");
 
   // The relief under the headwaters gives each catchment its own skyline.
   // Read once at generation so moving soil never shifts the mountains.
@@ -28,7 +29,7 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   const phase = height(0.24) * 1.73 + height(0.72);
   const shift = Math.sin(phase);
   const left = -178 + 48 * shift, right = 235 + 66 * Math.cos(phase);
-  const ice = new THREE.Color("#fff8ed"), slate = new THREE.Color("#465d67");
+  const ice = new THREE.Color(basin ? "#fdba64" : "#fff8ed"), slate = new THREE.Color(basin ? "#b96332" : "#465d67");
 
   function build() {
     for (let k = 0; k < rings.length; k++) {
@@ -106,6 +107,7 @@ function ridgeHeight(x: number, z: number, distance: number, phase: number, left
     ridge(right, -388, 155, 104 - 15 * Math.sin(phase)),
     ridge(right + 91, -442, 141, 83),
   ) : 0;
+  const bench = 13 * Math.sin(x * 0.017 + phase + z * 0.008);
   x += phase * 2;
   let v = 0;
   for (let i = 0, a = 0.5; i < 5; i++, a *= 0.53) {
@@ -115,5 +117,10 @@ function ridgeHeight(x: number, z: number, distance: number, phase: number, left
     x = u;
   }
   const folds = (40 + range * 76) * Math.max(0, v - 0.21) * (0.38 + 0.62 * fold);
+  if (basin) {
+    const extent = divide + folds + bench;
+    return 4 + folds * 0.54 + 32 * THREE.MathUtils.smoothstep(extent, 51, 64)
+      + 37 * THREE.MathUtils.smoothstep(extent, 87, 96);
+  }
   return 4 + folds + divide * (0.54 + 0.86 * v);
 }

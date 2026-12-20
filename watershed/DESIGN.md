@@ -206,6 +206,9 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 
 - **Two landscapes.** Preserve alpine date seeds. Basin practice keys use the next uint32 range and choose the driest of twelve seeded rule forecasts with a preference for short storms. This changes the actual forecast, without changing the rates. First attempt flattened the channel on 777. Leaving two units below the wash gave outlet depths of 0.39, 0.11 and 0.35 for 42, 777 and 5. The warmup took 446–474 ms in those game views at about 60 fps. Six metrics passed including 0.765 ms simulation and 17.1 ms p95 brushing.
 
+- **Arrival.** Use `?landscape=basin&seed=42` for mesas or `?landscape=alpine&seed=42` for the high divide. Landscape-only shortcuts default to practice 42. The launch module `src/view/arrival.ts` draws a coarse relief before loading the renderer. The second pass traces provisional channels before handing off to the actual warm rivers. The 2.75 s camera move ends with `data-landed` and a window `watershed-landed` event. Input skips the flight and reduced motion starts on the ground. The UI stream owns the index entry swap. Matched its planned 204 px phone bank in the viewer.
+- **Arrival measurements.** Local Vite on a busy machine, first relief mark 79 ms in the split viewer and 182–200 ms in the current game, flight beginning at 929–1202 ms. These marks measure JS readiness, not presentation. Warm settled game 2.15 / 2.05 ms, capped 60 fps across both renderers. All seven checks including the new bot scorecard passed on the basin commit.
+
 ### Stream 3: interface
 
 - **The screen follows `design/target-frame.html`.** `src/hud/hud.ts` builds it, `src/hud/year.ts` draws the year curve from the rates in `src/weather.ts`, and `src/view/markers.ts` draws fields, their flags and the ring under the pointer.
