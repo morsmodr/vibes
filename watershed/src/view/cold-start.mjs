@@ -49,12 +49,12 @@ async function trial(mode) {
     const trace = [], frames = [];
     session.on("Tracing.dataCollected", ({ value }) => {
       for (const e of value) {
-        if (["watershed-dawn", "Display::FrameDisplayed", "CommandBuffer::Flush"].includes(e.name))
+        if (["watershed-dawn", "Display::FrameDisplayed", "CommandBuffer::Flush", "RendererRasterWorker"].includes(e.name))
           trace.push({ name: e.name, t: e.ts / 1000, duration: (e.dur ?? 0) / 1000 });
       }
     });
     await session.send("Tracing.start", {
-      categories: "viz,gpu,benchmark,blink.user_timing,disabled-by-default-gpu.service",
+      categories: "viz,cc,gpu,benchmark,blink.user_timing,disabled-by-default-gpu.service",
       transferMode: "ReportEvents",
     });
     const recording = mode.endsWith("-record");
@@ -68,7 +68,8 @@ async function trial(mode) {
     const cpu = mode.startsWith("webgl2") ? "&cpu" : "";
     await page.goto(server.resolvedUrls.local[0] + (phone ? "?seed=5" : "?seed=777&landscape=basin") + cpu, { timeout: 90000 });
     await page.waitForFunction(() => document.documentElement.dataset.landed, null, { timeout: 90000 });
-    const { start, marks, renderer } = await page.evaluate(() => ({
+    const { start, marks, renderer, paint } = await page.evaluate(() => ({
+      paint: performance.getEntriesByName("first-paint")[0]?.startTime,
       start: performance.timeOrigin, renderer: window.watershed.renderer,
       marks: Object.fromEntries(performance.getEntriesByType("mark")
         .filter(e => e.name.startsWith("watershed-")).map(e => [e.name.slice(10), e.startTime])),
@@ -90,11 +91,26 @@ async function trial(mode) {
     const overlaps = (a, b) => a <= marks.live && b >= marks.submitting;
     const firstGaps = gaps.filter((_, i) => overlaps(displayed[i], displayed[i+1]));
     const firstFlush = flush.filter(e => overlaps(e.t-origin, e.t-origin+e.duration));
+    // Count the intervals on both sides of the cloud transfer. The
+    // display trace may include pre-paint swaps from the empty page.
+    const cloudEnd = Math.max(marks.dawn + 300, (marks.clouds ?? marks.dawn) + 125);
+    const cloudGaps = gaps.filter((_, i) => displayed[i+1] >= (paint ?? marks.sky) && displayed[i] <= cloudEnd);
+    // Swaps may stop while the static title is the only content.
+    // Keep the raw gap above, and separately measure actual motion.
+    const moving = gaps.filter((_, i) => displayed[i] >= marks.clouds && displayed[i] <= marks.landed);
+    const fade = gaps.filter((_, i) => displayed[i] >= marks.clouds && displayed[i] <= marks.clouds + 520);
+    const raster = visible.filter(e => e.name === "RendererRasterWorker");
+    const afterTransfer = raster.filter(e => e.t >= origin + marks.clouds && e.t < origin + marks.clouds + 125);
     const capture = frames.filter(f => f.time >= start + marks.sky && f.time <= start + marks.landed);
     const reveal = capture.filter(f => Math.abs(f.time - start - marks.flight - 200) < 450);
 
     return {
       mode, input: Math.round(marks.input), landed: Math.round(marks.landed),
+      paint: paint == null ? null : Math.round(paint), clouds: marks.clouds ? Math.round(marks.clouds) : null,
+      cloudGap: cloudGaps.length ? Math.round(Math.max(...cloudGaps)) : null,
+      fadeGap: fade.length ? Math.round(Math.max(...fade)) : null,
+      motionGap: moving.length ? Math.round(Math.max(...moving)) : null,
+      cloudRaster: raster.length && marks.clouds ? +Math.max(0, ...afterTransfer.map(e => e.duration)).toFixed(2) : null,
       firstDrawWait: Math.round(marks.live - marks.submitted),
       firstDrawGap: firstGaps.length ? Math.round(Math.max(...firstGaps)) : null,
       firstDrawFlush: +Math.max(0, ...firstFlush.map(e => e.duration)).toFixed(2),

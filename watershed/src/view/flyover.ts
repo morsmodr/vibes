@@ -68,7 +68,7 @@ export function firstPaint() {
   if (dismissed) document.getElementById("dawn")?.remove();
   if (dismissed || preview) return;
   const valley = { key, basin, bearing, pitch, balance, warmth, elevation };
-  preview = opening(valley, wind, !reduce.matches);
+  preview = opening(valley, wind);
   if (reduce.matches) return skip();
   addEventListener("pointerdown", skip, true);
   addEventListener("wheel", skip, { capture: true, passive: true });
@@ -83,7 +83,6 @@ export function firstPaint() {
     const dispose = stop;
     addEventListener("resize", resize);
     stop = () => { removeEventListener("resize", resize); dispose(); };
-    preview.clearTitle();
     performance.mark("watershed-river");
   }
 
@@ -115,7 +114,7 @@ export function firstPaint() {
           performance.mark("watershed-relief");
         } else if (data) wet(() => worker.postMessage(frame()));
       };
-      worker.postMessage({ canvas, frame: frame(), valley }, [canvas]);
+      worker.postMessage({ canvas, frame: frame(), valley, gpu: !new URLSearchParams(location.search).has("cpu") }, [canvas]);
       // Clone the two small maps already baked for the main renderer.
       // Never detach the live textures or wait for them to start flying.
       void tiles().then(maps => {

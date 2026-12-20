@@ -4,16 +4,16 @@ import { clouds } from "./cloudbank.ts";
 import type { eyeAt, Frame, Surface, Valley } from "./approach.ts";
 import { approach, prepareApproach, survey } from "./preview.ts";
 
-type Opening = { canvas: OffscreenCanvas; frame: Frame; valley: Valley };
+type Opening = { canvas: OffscreenCanvas; frame: Frame; valley: Valley; gpu: boolean };
 
-self.onmessage = async ({ data: { canvas, frame, valley } }: MessageEvent<Opening>) => {
+self.onmessage = async ({ data: { canvas, frame, valley, gpu } }: MessageEvent<Opening>) => {
   // Surface and resize messages may arrive during either async link.
   // Keep their order, even when both grids arrive before the first draw.
   const pending: MessageEvent[] = [];
   self.onmessage = e => { pending.push(e); };
   let banks: ImageBitmap[] | undefined;
   try {
-    banks = await vapor(canvas, frame, valley);
+    banks = await vapor(canvas, frame, valley, gpu);
   } catch {
     // Some browsers cannot transfer bitmaps from a connected canvas.
   }
@@ -23,7 +23,7 @@ self.onmessage = async ({ data: { canvas, frame, valley } }: MessageEvent<Openin
     self.postMessage(field, [field.data.buffer]);
   }
   // Split the cloud draws and survey link into separate batches.
-  canvas.getContext("webgl2")?.flush();
+  canvas.getContext("webgl2", { antialias: false, alpha: true })?.flush();
   await new Promise(resolve => setTimeout(resolve, 0));
   const prepared = prepareApproach(canvas);
   if (!prepared) { self.onmessage = null; return; }

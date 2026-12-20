@@ -77,7 +77,7 @@ function noise(mass: Float32Array, w: number, h: number, coarse: number, random:
   }
 }
 
-export function opening({ basin, key, bearing }: Valley, wind: number, animate: boolean) {
+export function opening({ basin, key, bearing, elevation = .06 }: Valley, wind: number) {
   const sky = document.createElement("div");
   sky.setAttribute("aria-hidden", "true");
   sky.style.cssText = "position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:20";
@@ -94,29 +94,22 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
   const ground = document.createElement("canvas");
   ground.style.cssText = "position:absolute;inset:0;width:100%;height:100%;opacity:0";
 
+  // Keep the sun behind the moving banks and let the terrain replace
+  // it as we descend. Both landscapes use the game's light direction.
+  const sun = document.createElement("div");
+  const x = 50 + Math.max(-37, Math.min(37, (bearing + .064) * 100 * innerHeight / innerWidth));
+  const source = `${x}% ${23 - elevation*100}%`;
+  sun.style.cssText = `position:absolute;inset:0;--sun:${source};background:
+    radial-gradient(circle at var(--sun),#ffffed 1.3vh,#ffdc92ad 2.8vh,transparent 26vh),
+    radial-gradient(ellipse 32vh 2vh at var(--sun),#fff8db77,transparent)`;
   const mist = document.createElement("div");
   mist.style.cssText = "position:absolute;inset:0;background:linear-gradient(155deg,#ffdf9736,transparent 42%,#172e4e51)";
-  const title = document.createElement("div");
-  title.textContent = "Watershed";
-  title.style.cssText = `position:absolute;inset:0;display:grid;place-items:center;
-    background:radial-gradient(ellipse at center,#10273669,transparent 64%);
-    font:italic 400 clamp(52px,9vw,112px)/1 Georgia,serif;letter-spacing:-.04em;
-    text-shadow:0 2px 12px #10262c99,0 1px 3px #10262c55;color:#fff9e8`;
-  sky.append(backdrop, mist, title);
-  document.body.append(sky);
-  const dawn = document.getElementById("dawn");
+  const title = document.getElementById("dawn") ?? document.createElement("div");
   const start = performance.getEntriesByName("watershed-dawn")[0]?.startTime
     ?? Number(document.timeline.currentTime ?? performance.now());
-  if (dawn) {
-    backdrop.append(dawn);
-    if (animate) {
-      const flight = dawn.getAnimations()[0];
-      if (flight) flight.startTime = start;
-    }
-  }
-  backdrop.append(ground);
-
-  if (animate) title.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 205, easing: "ease-in-out" });
+  backdrop.append(sun, ground);
+  sky.append(backdrop, mist, title);
+  document.body.append(sky);
   performance.mark("watershed-sky");
 
   const alpha = (v: number) => v * v * (3 - 2 * v);
@@ -148,7 +141,7 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
       // once, slowly, even if the renderer takes several seconds to arrive.
       const duration = i ? 3170 + (2 - i) * 840 : 24000;
       layer.style.transformOrigin = "50% 83%";
-      if (!i) layer.style.maskImage = "linear-gradient(105deg,black 27%,#0004 49%,black 71%)";
+      if (!i && field instanceof ImageData) layer.style.maskImage = "linear-gradient(105deg,black 27%,#0004 49%,black 71%)";
       const flight = layer.animate(Array.from({ length: 49 }, (_, j) => {
         const offset = (j / 48) ** (i ? 1 : 2);
         const t = i ? offset : .14 + .86 * (offset * 7 / (1 + offset * 6));
@@ -165,19 +158,22 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
       }), { duration, fill: "both", delay: i ? -duration * (.045 + i / 3) : 0 });
       flight.startTime = start;
     }
-    // Let the detailed banks replace the first-paint grain as they form.
-    dawn?.animate([{ opacity: 1 }, { opacity: .22 }], { duration: 590, fill: "forwards" });
-    mist.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 315 });
+    // Forward scatter diffuses the sun through opaque billows. The
+    // brighter core behind the clouds is visible only through gaps.
+    const glow = document.createElement("div");
+    glow.style.cssText = `position:absolute;inset:0;background:
+      radial-gradient(circle at ${source},#fffdeba6,#ffedbc59 4vh,transparent 19vh)`;
+    mist.append(glow);
+    glow.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1250, fill: "forwards" });
+    // All three bitmaps are installed. Uncover them together behind
+    // the same wordmark that was painted by the HTML.
+    title.classList.add("lit");
     performance.mark("watershed-clouds");
   }
-  let fading = false;
-  function clearTitle() {
-    if (fading) return;
-    fading = true;
-    title.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, fill: "forwards" });
-  }
   function reveal(elapsed: number, glide: number) {
-    clearTitle();
+    // If the game wins the race with the worker, this also fades out
+    // the untouched black card. Never hold player input for the title.
+    title.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, fill: "forwards" });
     // A single compositor blend. The old animated mask invalidated
     // the full frame and erased the skyline before the river caught up.
     const duration = Math.min(glide * .88, 620 + 160 * alpha(Math.min(1, elapsed / 6000)));
@@ -190,6 +186,6 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
       return arc >= duration;
     };
   }
-  return { start, sky, ground, layers, clearTitle, reveal,
+  return { start, sky, ground, layers, reveal,
     obscured: () => parseFloat(getComputedStyle(backdrop).opacity) > .2 };
 }
