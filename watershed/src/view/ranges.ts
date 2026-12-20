@@ -20,6 +20,14 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   const color = new THREE.Color();
   const grass = new THREE.Color("#738d61"), rock = new THREE.Color("#586e6c");
 
+  // The relief under the headwaters gives each catchment its own skyline.
+  // Read once at generation so moving soil never shifts the mountains.
+  const height = (x: number) => heights[Math.floor(n * 0.23) * n + Math.floor(n * x)];
+  const phase = height(0.24) * 1.73 + height(0.72);
+  const shift = Math.sin(phase);
+  const left = -178 + 48 * shift, right = 235 + 66 * Math.cos(phase);
+  const ice = new THREE.Color("#fff8ed"), slate = new THREE.Color("#465d67");
+
   function build() {
     for (let k = 0; k < rings.length; k++) {
       const d = rings[k];
@@ -32,9 +40,13 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
         const pz = Math.round((z * (half - offset) / (half + d) + half) / cell);
         const mirror = pz * n + px;
         const blend = THREE.MathUtils.smoothstep(d, 0, 52);
-        const h = THREE.MathUtils.lerp(heights[mirror], ridgeHeight(x, z, d), blend);
+        const h = THREE.MathUtils.lerp(heights[mirror], ridgeHeight(x, z, d, phase, left, right), blend);
         pos.setXYZ(index, x, h, z);
         color.copy(grass).lerp(rock, THREE.MathUtils.smoothstep(d, 0, 220));
+        const high = THREE.MathUtils.smoothstep(h, 48, 92);
+        color.lerp(slate, high);
+        const snowLine = 88 + 9 * Math.sin(x * 0.08 + z * 0.13) + 5 * Math.sin(x * 0.34);
+        color.lerp(ice, THREE.MathUtils.smoothstep(h, snowLine - 10, snowLine + 12));
         colors.setXYZ(index,
           THREE.MathUtils.lerp(inner[mirror * 3], color.r, blend),
           THREE.MathUtils.lerp(inner[mirror * 3 + 1], color.g, blend),
@@ -79,9 +91,20 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
 }
 
 // Broken ridgelines rise in successive folds, well behind the playable foothills.
-function ridgeHeight(x: number, z: number, distance: number) {
+function ridgeHeight(x: number, z: number, distance: number, phase: number, left: number, right: number) {
   const range = THREE.MathUtils.smoothstep(distance, 35, 670);
   const fold = 0.5 + 0.5 * Math.sin(0.025 * Math.hypot(x, z) + 1.6 * Math.sin(x * 0.014 - z * 0.009));
+  // The main divide splits around a low, sunlit pass. Offset the subsidiary
+  // peaks along the ridge so they separate as the camera orbits.
+  const ridge = (cx: number, cz: number, width: number, height: number) =>
+    Math.max(0, 1 - Math.hypot((x - cx) / width, (z - cz + 0.18 * (x - cx)) / 157)) * height;
+  const divide = z < -190 ? Math.max(
+    ridge(left, -426, 176, 112 + 16 * Math.sin(phase)),
+    ridge(left - 76, -440, 148, 86 + 18 * Math.cos(phase)),
+    ridge(right, -388, 155, 104 - 15 * Math.sin(phase)),
+    ridge(right + 91, -442, 141, 83),
+  ) : 0;
+  x += phase * 2;
   let v = 0;
   for (let i = 0, a = 0.5; i < 5; i++, a *= 0.53) {
     v += a * (1 - Math.abs(Math.sin(x * 0.012 + Math.cos(z * 0.015)) * Math.cos(z * 0.015 - x * 0.006)));
@@ -89,5 +112,6 @@ function ridgeHeight(x: number, z: number, distance: number) {
     z = z * 1.63 + x * 1.17;
     x = u;
   }
-  return 4 + (45 + range * 98) * Math.max(0, v - 0.21) * (0.38 + 0.62 * fold);
+  const folds = (40 + range * 76) * Math.max(0, v - 0.21) * (0.38 + 0.62 * fold);
+  return 4 + folds + divide * (0.54 + 0.86 * v);
 }

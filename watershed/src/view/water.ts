@@ -57,21 +57,22 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
         .add(sin(p.y.mul(13).add(p.x.mul(2.6))).mul(0.35));
     }
     const wave = mix(ripples(phase), ripples(phase.add(0.5).fract()), phase.mul(2).sub(1).abs());
-    const tilt = wave.mul(storm.mul(0.04).add(0.065));
+    const energy = flow.length();
+    const tilt = wave.mul(storm.mul(0.037).add(energy.mul(0.055)).add(0.012));
     const normal = normalize(vec3(fall.x.add(tilt.mul(0.5)), 1, fall.y.add(tilt)));
     const reflection = reflect(view.negate(), normal);
     const fresnel = pow(dot(normal, view).clamp(0, 1).oneMinus(), 3);
     const deep = smoothstep(0.16, 1.8, vDepth);
-    const body = mix(vec3(0.19, 0.54, 0.5), vec3(0.028, 0.23, 0.29), deep)
-      .mul(storm.mul(-0.46).add(1));
-    const water = mix(body, skyColor(reflection), fresnel.mul(0.6).add(0.16));
+    const body = mix(vec3(0.055, 0.43, 0.42), vec3(0.015, 0.19, 0.28), deep)
+      .mul(storm.mul(-0.23).add(1));
+    const water = mix(body, skyColor(reflection), fresnel.mul(0.76).add(0.055));
     const toward = max(dot(flow, view.xz), 0);
-    const path = pow(max(dot(reflection, lowSun), 0), 7);
+    const path = pow(max(dot(reflection, lowSun), 0), 10);
     const crests = smoothstep(0.68, 1.44, wave);
-    const sparkle = crests.mul(toward.mul(1.6).add(0.5)).add(0.19);
+    const sparkle = crests.mul(toward.mul(1.25).add(0.43)).mul(energy).add(0.36);
     const light = path.mul(sparkle).mul(sunshine).mul(daylight.mul(0.51).add(0.72));
-    const color = water.add(vec3(1.42, 0.91, 0.33).mul(light)).add(crests.mul(flow.length()).mul(0.12));
-    return vec4(color, mix(0.8, 0.97, deep).mul(film));
+    const color = water.add(vec3(2.1, 1.23, 0.29).mul(light)).add(crests.mul(flow.length()).mul(0.105));
+    return vec4(color, mix(0.7, 0.97, deep).mul(film));
   })();
   return new THREE.Mesh(gridGeometry(n, cell), material);
 }

@@ -19,21 +19,21 @@ function gridTexture(n: number, data: Float32Array) {
   return t;
 }
 
-const meadow = new THREE.Color("#b1c879");
-const reeds = new THREE.Color("#79a166");
-const forest = new THREE.Color("#416e58");
-const stone = new THREE.Color("#878574");
-const scree = new THREE.Color("#aaa38a");
-const snow = new THREE.Color("#e9eee5");
+const meadow = new THREE.Color("#acc475");
+const reeds = new THREE.Color("#68a565");
+const forest = new THREE.Color("#2c664f");
+const stone = new THREE.Color("#677777");
+const scree = new THREE.Color("#98968c");
+const snow = new THREE.Color("#fff9dc");
 const { smoothstep } = THREE.MathUtils;
 
 /** A continuous mix from valley grasses to steep, exposed rock. */
 function soil(c: THREE.Color, height: number, slope: number, hollow: number) {
   c.copy(meadow).lerp(reeds, smoothstep(height, 2, 13));
-  c.lerp(forest, smoothstep(height + slope * 6, 8, 24));
-  c.lerp(stone, smoothstep(slope, 0.46, 1.25));
+  c.lerp(forest, smoothstep(height + slope * 4, 9, 23));
+  c.lerp(stone, smoothstep(slope, 0.59, 1.4));
   c.lerp(scree, smoothstep(height, 25, 47) * 0.7);
-  c.lerp(snow, smoothstep(height - slope * 4, 36, 52));
+  c.lerp(snow, smoothstep(height - slope * 2.6, 27, 44));
   // Sheltered gullies hold more moisture. High shoulders dry first.
   return c.multiplyScalar(1 - 0.26 * THREE.MathUtils.clamp(hollow, -0.6, 1));
 }

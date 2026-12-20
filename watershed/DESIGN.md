@@ -182,6 +182,8 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 - **Banks (#7).** Carry the bed curve up through each saddle, smooth only the cut shoulders and intersect the water with the bank between samples. The old fixed drop still left small teeth after the cliffs were gone. Checked identical close views on 42, 777 and 5. Their first frames have 14, 12 and 16 outlet cells above 0.06 depth respectively. All 12 dry/storm postcards and the live game on WebGPU and WebGL2 were inspected, including high and low orbit limits.
 - **Final checks.** Best 2.05 / 2.45 ms at load 15, capped 60 fps in all eight live views. Capped worldMs 478–959 ms, with one uncapped 2× viewport at 1224 ms. A heavy-load run just missed the 1 ms CPU step target. Without concurrent captures the step was 0.750 ms and brushing p95 was 17.7 ms, all six metrics on target. The bank pass left untended survival at 55%. No physical phone or quiet-machine measurement.
 
+- **High divide.** Read the headwater relief once, build a broken divide around a pass and pool mist below snow height. The first ridge hid the sun on 777. The directional light shares the visible sun azimuth but sits higher to keep the playable ground lit. Compared all 12 postcards in colour and grayscale. Best 2.27 / 2.63 ms under load, capped around 60 fps. The bank push required rebasing onto the new rules. Two loaded CPU runs missed at 1.77 and 2.02 ms, the isolated retest passed at 0.782 ms.
+
 ### Stream 3: interface
 
 - **The screen follows `design/target-frame.html`.** `src/hud/hud.ts` builds it, `src/hud/year.ts` draws the year curve from the rates in `src/weather.ts`, and `src/view/markers.ts` draws fields, their flags and the ring under the pointer.

@@ -8,9 +8,9 @@ import { MAX_HEIGHT } from "../terrain.ts";
 
 export const SIZE = 256; // world units across the map, whatever the grid
 
-const CLEAR_SKY = new THREE.Color("#cfe3ea");
-const STORM_SKY = new THREE.Color("#9bb0bd");
-const SUN_DIR = new THREE.Vector3(0.27, 0.82, -0.85).normalize();
+const CLEAR_SKY = new THREE.Color("#bedcea");
+const STORM_SKY = new THREE.Color("#8fa6bc");
+const SUN_DIR = new THREE.Vector3(0.055, 0.88, -0.997).normalize();
 
 /** Direction to the sun, for materials that light themselves. */
 export const sunDir = uniform(SUN_DIR);
@@ -48,8 +48,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   controls.minDistance = SIZE * 0.15;
   controls.maxDistance = SIZE * 1.65;
 
-  scene.add(new THREE.HemisphereLight("#e8f1f5", "#5b4a3a", 1.1));
-  const sun = new THREE.DirectionalLight("#fff1dc", 2.2);
+  scene.add(new THREE.HemisphereLight("#d6e9ff", "#5b654c", 1.1));
+  const sun = new THREE.DirectionalLight("#ffebbf", 2.6);
   sun.position.copy(SUN_DIR).multiplyScalar(SIZE);
   sun.castShadow = true;
   const sunIntensity = sun.intensity;
