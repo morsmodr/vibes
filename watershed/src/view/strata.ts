@@ -1,6 +1,6 @@
 import * as THREE from "three/webgpu";
-import { mix, normalWorldGeometry, positionWorld, texture, vec2, vec3 } from "three/tsl";
-import { basin } from "./place.ts";
+import { dFdx, dFdy, dot, mix, normalWorldGeometry, positionWorld, texture, vec2, vec3 } from "three/tsl";
+import { basin, key } from "./place.ts";
 
 // The two tangent slopes and the occluded rock tone share a mip chain.
 // Use relative URLs so a valley only requests the two tiles it needs.
@@ -43,21 +43,34 @@ export function rockSurface(drift: THREE.Node<"vec2">) {
   };
 }
 
-// Two differently scaled projections drift in opposite directions. The
-// blend follows the valley, so moving the camera never moves the gravel.
+// Paint smaller patches than a source tile. Neighbouring triangles use
+// the same random offsets along their shared edge. Derivatives come from
+// the continuous projection so the mip choice ignores the offset jumps.
 export function debris(drift: THREE.Node<"vec2">) {
-  const rate = basin ? 0.066 : 0.052;
   const p = positionWorld.xz;
-  const base = texture(soil, p.add(drift.mul(17)).mul(rate)).sub(0.5);
+  const rate = basin ? 0.066 : 0.052;
+  const uv = p.add(drift.mul(5)).mul(rate);
+  const dx = dFdx(uv), dy = dFdy(uv);
+  // Skew into an equilateral lattice. The two corners on the diagonal
+  // belong to both triangles. The sign picks the third corner.
+  const skew = uv.y.mul(1 / Math.sqrt(3));
+  const grid = vec2(uv.x.sub(skew), skew.mul(2)).mul(2.68);
+  const cell = grid.floor(), f = grid.fract();
+  const edge = f.x.add(f.y).sub(1);
+  const corner = edge.greaterThan(0).select(1, 0);
+  function patch(id: THREE.Node<"vec2">) {
+    const hash = vec2(dot(id, vec2(0.06711, 0.83569)), dot(id, vec2(0.6134, 0.2377))).add((key % 997) / 997).fract();
+    const shift = hash.mul(hash.add(2.4)).mul(9.14).fract();
+    return texture(soil, uv.add(shift)).grad(dx, dy).rgb.sub(0.5);
+  }
+  // Normalize the barycentric weights by length to preserve contrast.
+  const w = vec3(f.x.min(f.y.oneMinus()), f.y.min(f.x.oneMinus()), edge.abs()).normalize();
+  const dirt = patch(cell.add(vec2(1, 0))).mul(w.x)
+    .add(patch(cell.add(vec2(0, 1))).mul(w.y))
+    .add(patch(cell.add(corner)).mul(w.z));
   const q = p.sub(drift.yx.mul(8));
   const rotated = vec2(q.x.mul(0.8).add(q.y.mul(0.6)), q.y.mul(0.8).sub(q.x.mul(0.6)));
-  function sample(scale: number) {
-    const t = texture(soil, rotated.mul(rate * scale)).sub(0.5);
-    // Rotate the packed slopes back into world space before blending.
-    return vec3(t.x.mul(0.8).sub(t.y.mul(0.6)), t.y.mul(0.8).add(t.x.mul(0.6)), t.b);
-  }
-  const weight = drift.x.sub(drift.y).smoothstep(-0.23, 0.23).mul(0.68).add(0.16);
-  // Restore contrast lost when averaging independent samples.
-  const dirt = mix(base.rgb, sample(1.31), weight).mul(1.29);
-  return { dirt, fineGrain: sample(3.21) };
+  const t = texture(soil, rotated.mul(rate * 3.21)).sub(0.5);
+  const fineGrain = vec3(t.x.mul(0.8).sub(t.y.mul(0.6)), t.y.mul(0.8).add(t.x.mul(0.6)), t.b);
+  return { dirt, fineGrain };
 }

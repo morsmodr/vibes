@@ -37,9 +37,8 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   const side = texture(fractures, vec2(cliff.y.mul(0.013), wall));
   const face = texture(fractures, vec2(cliff.x.mul(0.013), wall));
   const slab = top.mul(weights.y).add(side.mul(weights.x)).add(face.mul(weights.z));
-  // Sub-cell rubble and grass disappear on the widening outer mesh.
-  // Reuse the filtered rock and relief samples there.
-  const chip = texture(fractures, axis.add(valley.mul(9.4)).mul(0.163).add(noise.mul(0.18)));
+  // One filtered sample supplies both grit on rock and loose river shingle.
+  const chip = texture(fractures, axis.add(valley.mul(16)).mul(0.163).add(vec2(noise, grain).mul(0.36)));
   const patch = noise.mul(0.44).add(grain.mul(0.26)).add(slab.a.sub(0.5).mul(0.09));
   const rock = smoothstep(0.048, 0.145, n.y.oneMinus()
     .add(patch.mul(smoothstep(0.005, 0.086, n.y.oneMinus()).mul(0.81).add(0.19))))
@@ -55,25 +54,19 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   const relief = slab.b.mul(1.06).add(chip.b.mul(0.84)).sub(0.293).max(0.09);
   const stone = strata.mul(mix(float(1), relief, close)).mul(storm.mul(-0.36).add(1));
 
-  // Grain size varies across the bank. Blend small stones and silt
-  // through the larger cobbles instead of tiling every wet cell alike.
-  // Sample shingle in stable world space. Warping the fine grains with
-  // the same displacement as the strata blurs them on steep banks.
-  const sand = beyond ? chip : texture(fractures, axis.mul(vec2(0.24, 0.31)).add(valley.mul(0.87)).add(noise.mul(0.23)));
-  const coarse = smoothstep(-0.11, 0.19, noise.add(grain).add(slab.a.sub(0.5).mul(0.3)));
+  // Reuse the broken shingle for the wet margin and the dry benches.
   const deposit = smoothstep(-0.13, 0.18, wash.sub(spur.mul(0.63)).add(noise).add(grain.mul(0.63)));
-  const bar = smoothstep(0.038, 0.72, shore.add(grain.mul(0.66)).add(sand.a.sub(0.5).mul(0.31)))
+  const bar = smoothstep(0.038, 0.72, shore.add(grain.mul(0.66)).add(chip.a.sub(0.5).mul(0.31)))
     .mul(deposit.mul(0.43).add(0.57));
-  const gravel = mix(sand, chip, coarse.mul(basin ? 0.38 : 0.67));
   const gritColor = mix(basin ? vec3(0.117, 0.072, 0.038) : vec3(0.102, 0.086, 0.066),
     basin ? vec3(0.53, 0.44, 0.35) : vec3(0.73, 0.68, 0.53),
-    smoothstep(0.03, 0.92, gravel.a.mul(0.54).add(noise).add(grain).add(deposit.mul(0.33)))).mul(gravel.b.mul(1.78).sub(0.06).max(0.21));
+    smoothstep(0.03, 0.92, chip.a.mul(0.54).add(noise).add(grain).add(deposit.mul(0.33)))).mul(chip.b.mul(1.78).sub(0.06).max(0.21));
   const sheltered = smoothstep(-0.17, 0.17, noise.add(wash).add(spur.mul(0.56)).add(n.x.mul(0.18)));
   const tint = mix(vec3(0.49, 0.698, 0.9), vec3(1.04, 0.944, 0.89), sheltered);
   // Let the finer texture follow soil exposure. Keep the cellular
   // pattern of the pebbles out of the continuous turf.
   const blades = beyond ? reliefMap : texture(field, axis.mul(vec2(0.036, 0.051)).add(valley.mul(0.53)).add(noise.mul(0.17)));
-  const flecks = blades.a.sub(0.5).mul(0.76).add(grain.mul(0.59)).add(sand.b.sub(0.631).mul(0.84));
+  const flecks = blades.a.sub(0.5).mul(0.82).add(grain.mul(0.59)).add(blades.r.sub(0.5).mul(0.46)).sub(0.036);
   const grass = turf.mul(mix(vec3(1), tint.mul(flecks.add(1)), close));
   // Uneven sandy washes and raised gravel benches. Meander with the
   // local contours, keeping low silty fans away from the cliff faces.
@@ -89,7 +82,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   }
   // A damp fringe under the gravel, broken by the same grains as the bed.
   // It retreats with the soil's drying time after the river drops.
-  const stain = smoothstep(0.008, 0.5, wet.add(grain.mul(0.32)).add(gravel.a.sub(0.5).mul(0.18)))
+  const stain = smoothstep(0.008, 0.5, wet.add(grain.mul(0.32)).add(chip.a.sub(0.5).mul(0.18)))
     .mul(shore.max(wet)).mul(close);
   const soil = mix(bank, vec3(0.11, 0.071, 0.046), stain.mul(0.8));
   // Capillary darkening just above the moving waterline. Preserve
@@ -104,7 +97,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   const b = side.rg.sub(0.5).mul(weights.x);
   const c = face.rg.sub(0.5).mul(weights.z);
   const joint = vec3(a.x.add(c.x), b.y.add(c.y).mul(1.5), a.y.add(b.x));
-  const grit = gravel.rg.sub(0.5).mul(rock.mul(0.56).add(bar.mul(1.26)));
+  const grit = chip.rg.sub(0.5).mul(rock.mul(0.56).add(bar.mul(1.26)));
   const fine = grit.add(blades.gb.sub(0.5).mul(rock.oneMinus()).mul(0.31));
   // The rougher layer breaks up polished faces where they catch light.
   // Use the packed slopes to resolve fine relief within a grid triangle.
@@ -150,8 +143,18 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   const rugged = bedrock.tone.mul(2.14).add(1.05).clamp(0.23, 1.65);
   const benchRock = smoothstep(0.038, 0.21, n.y.oneMinus().add(noise.mul(0.21)).add(dirt.b.mul(0.21)));
   const bankRock = smoothstep(3, 13, p.y).oneMinus().mul(benchRock.max(shore)).mul(close);
-  const variation = dirt.b.mul(2.14).add(1.02).clamp(0.22, 1.9);
-  const pebble = vec3(dirt.r, 0, dirt.g).mul(close.mul(1.94));
+  // Bands of fine sediment interrupt gravel on the floodplain. The same
+  // field breaks up the turf in Alpine. Fade the effect on bare cliffs.
+  const trace = noise.add(wash.mul(0.78)).sub(spur.mul(0.42)).add(grain.mul(0.18))
+    .sub(p.y.mul(0.012)).add(0.046);
+  const crust = smoothstep(-0.115, 0.09, trace);
+  const scatter = crust.mul(0.62).add(0.74);
+  const variation = dirt.b.mul(scatter).mul(2.08).add(1.02).clamp(0.28, 1.8);
+  const silt = smoothstep(0.008, 0.073, trace.abs()).oneMinus().mul(0.14);
+  const tintSoil = basin ? vec3(1.23, 1.14, 1.03) : vec3(1.17, 1.12, 0.91);
+  land = land.mul(mix(vec3(1), tintSoil, crust.oneMinus().mul(bare.oneMinus())))
+    .mul(silt.mul(bare.oneMinus()).add(1));
+  const pebble = vec3(dirt.r, 0, dirt.g).mul(close.mul(1.95).mul(scatter));
   land = land.mul(mix(mix(float(1), variation, close), rugged, bare));
   const barRock = mix(basin ? vec3(0.081, 0.043, 0.032) : vec3(0.04, 0.057, 0.067),
     basin ? vec3(0.45, 0.225, 0.141) : vec3(0.35, 0.32, 0.254), dirt.b.add(noise).mul(1.9).add(0.51).clamp());
