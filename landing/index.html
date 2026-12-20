@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>vibes</title>
+  <meta name="description" content="A collection of small apps.">
+  <meta name="theme-color" content="#080c12">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23080c12'/%3E%3Cpath d='M4 5l4 7 4-7' fill='none' stroke='%23f4f2ec' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="preload" href="fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="vibes.js"></script>
+  <!-- Fetches an app's page when its link is hovered or pressed, so it opens sooner. -->
+  <script type="speculationrules">{ "prefetch": [{ "where": { "selector_matches": "a.about" }, "eagerness": "moderate" }] }</script>
+</head>
+<body>
+  <header>
+    <h1>vibes</h1>
+    <button id="motion" type="button" aria-label="Pause motion">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path class="pause" d="M8 5v14M16 5v14"/><path class="play" d="M8 5l11 7-11 7Z"/></svg>
+    </button>
+  </header>
+
+  <!-- The list of apps is filled in from the sections below. -->
+  <nav aria-label="Apps"><ol></ol></nav>
+
+  <!--
+    One section per app. To add an app, copy a section and change:
+    - id, the name, the sentence, the link and what the link does
+    - accent: one colour from the app
+    - the picture and video, in a wide and a tall cut (see README.md), or a drawing
+    Only the first section's picture has fetchpriority="high"; the rest have loading="lazy".
+  -->
+  <main>
+    <section id="watershed" style="--accent: #ff4f93">
+      <picture>
+        <source media="(max-aspect-ratio: 3/4)" srcset="media/watershed-tall.jpg">
+        <img src="media/watershed.jpg" alt="" width="1600" height="900" fetchpriority="high">
+      </picture>
+      <video muted loop playsinline preload="none" width="1600" height="900">
+        <source src="media/watershed-tall.mp4" media="(max-aspect-ratio: 3/4)" type="video/mp4">
+        <source src="media/watershed.mp4" type="video/mp4">
+      </video>
+      <a class="about" href="watershed/">
+        <h2>Watershed</h2>
+        <p>A daily water game. Shape the valley, then watch a year of weather run through it.</p>
+        <span>Play today’s valley</span>
+      </a>
+    </section>
+
+    <section id="milky-way" style="--accent: #ffd28a">
+      <canvas data-draw="media/milky-way.js"></canvas>
+      <div class="about">
+        <h2>Milky Way</h2>
+        <p>A way to explore the stars mapped by the Gaia space telescope. Early days: so far it fetches its first five.</p>
+        <span>Not online yet</span>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

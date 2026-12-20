@@ -1,0 +1,54 @@
+# Publishes the front page (landing/) at the site root and each static app in its own folder.
+# An app is published when its folder has a package.json with a build script that writes a
+# static site to dist/, and that site works from a subfolder.
+#
+# Off until the repository variable PAGES is set to "on": before that, both jobs are skipped
+# and use no runner time. See landing/README.md.
+
+name: Publish to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: vars.PAGES == 'on'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Put the front page and every static app in one folder
+        run: |
+          mkdir _site
+          cp -R landing/. _site/
+          for app in */; do
+            app=${app%/}
+            [ -f "$app/package.json" ] || continue
+            node -e "process.exit(require('./$app/package.json').scripts?.build ? 0 : 1)" || continue
+            (cd "$app" && npm ci && npm run build -- --base=./)
+            cp -R "$app/dist" "_site/$app"
+          done
+      - uses: actions/upload-pages-artifact@v5
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

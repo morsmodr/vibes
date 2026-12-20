@@ -1,0 +1,144 @@
+/* Each app fills the screen with its own moving picture. The page adds one colour of ink,
+   set in one typeface, on a shade at the top and bottom edges. An app brings one accent colour. */
+
+@font-face {
+  font-family: "Bricolage Grotesque";
+  src: url("fonts/bricolage-grotesque.woff2") format("woff2");
+  font-weight: 200 800;
+  font-stretch: 75% 100%;
+  font-display: swap;
+}
+
+:root {
+  --ink: #f4f2ec;
+  --night: #080c12;
+  --shade: 8 12 18; /* --night, for the edges */
+  --accent: var(--ink);
+  --pad: clamp(1.125rem, 0.5rem + 2.4vw, 2.75rem);
+  --quick: 200ms cubic-bezier(0.2, 0, 0, 1);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { scroll-snap-type: y mandatory; background: var(--night); }
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: "Bricolage Grotesque", "Avenir Next", "Segoe UI", sans-serif;
+  font-size-adjust: from-font;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: 2px; }
+
+/* The frame: the name of the place, and one control to stop everything moving. */
+header {
+  position: fixed; inset: 0 0 auto 0; z-index: 2;
+  display: flex; justify-content: space-between; align-items: center;
+  padding: calc(var(--pad) * 0.7 + env(safe-area-inset-top)) var(--pad) 0;
+  pointer-events: none;
+}
+h1 { margin: 0; font-size: 1.5rem; font-weight: 750; letter-spacing: -0.02em; line-height: 1; }
+#motion {
+  pointer-events: auto;
+  display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; margin-inline-end: -0.75rem;
+  padding: 0; border: 0; background: none; color: inherit; cursor: pointer;
+}
+#motion svg { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+#motion .play { fill: currentColor; stroke-width: 1.6; }
+[data-motion="on"] #motion .play, :root:not([data-motion="on"]) #motion .pause { display: none; }
+
+/* One app. */
+main > section {
+  position: relative;
+  block-size: 100dvh;
+  scroll-snap-align: start; scroll-snap-stop: always;
+  overflow: clip;
+  display: grid; align-items: end;
+  background: var(--night);
+}
+section > picture, section > video, section > canvas { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
+section img, section > video { inline-size: 100%; block-size: 100%; object-fit: cover; display: block; }
+section > video { opacity: 0; transition: opacity 300ms cubic-bezier(0, 0, 0, 1); } /* fades in over its picture once it plays */
+section.live > video { opacity: 1; }
+section::after { /* the shade the ink sits on: along the bottom, and in the two top corners so the sky stays clear */
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(to top, rgb(var(--shade) / 0.92), rgb(var(--shade) / 0.8) 20%, rgb(var(--shade) / 0.64) 35%, rgb(var(--shade) / 0.3) 49%, rgb(var(--shade) / 0.08) 59%, rgb(var(--shade) / 0) 66%),
+    radial-gradient(ellipse 30rem 14rem at 0 0, rgb(var(--shade) / 0.82), rgb(var(--shade) / 0.5) 45%, rgb(var(--shade) / 0) 100%),
+    radial-gradient(ellipse 16rem 12rem at 100% 0, rgb(var(--shade) / 0.82), rgb(var(--shade) / 0.5) 45%, rgb(var(--shade) / 0) 100%);
+}
+
+/* What the app is, and the way in. The whole block is the link. */
+.about {
+  position: relative; z-index: 1;
+  display: block; inline-size: fit-content; max-inline-size: min(100% - 2 * var(--pad), 44rem);
+  margin: 0 var(--pad) calc(var(--pad) + env(safe-area-inset-bottom));
+  color: inherit; text-decoration: none;
+}
+.about h2 {
+  margin: 0 0 0.14em -0.04em;
+  font-size: min(clamp(3.5rem, 1.6rem + 8.6vw, 8.75rem), 19vw); /* never wider than a phone, however large the visitor's text */
+  overflow-wrap: break-word;
+  font-weight: 700; font-stretch: 100%; line-height: 0.88; letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.about p { margin: 0; max-inline-size: 34rem; font-size: clamp(1.0625rem, 0.95rem + 0.5vw, 1.375rem); font-weight: 400; text-wrap: pretty; }
+.about span { display: inline-block; margin-block-start: 1.1rem; font-size: 1.125rem; font-weight: 500; }
+a.about span { font-weight: 700; padding-block-end: 0.18em; border-block-end: 0.16em solid var(--accent); transition: border-color var(--quick); }
+a.about:hover span { border-color: var(--ink); }
+
+/* The list of apps: names at the lower right, in columns when there are many. */
+nav { position: fixed; z-index: 2; inset: auto var(--pad) calc(var(--pad) + env(safe-area-inset-bottom)) auto; }
+nav ol {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-flow: column wrap; column-gap: 2rem;
+  max-block-size: 28dvh; text-align: end;
+}
+nav a { display: block; padding: 0.22rem 0; color: inherit; text-decoration: none; font-size: 1rem; font-weight: 400; line-height: 1.3; white-space: nowrap; }
+nav a::before { /* marks the app on screen */
+  content: ""; display: inline-block; vertical-align: middle; block-size: 0.14em; inline-size: 0; margin-inline-end: 0;
+  background: var(--accent); transition: inline-size var(--quick), margin var(--quick);
+}
+nav a[aria-current] { font-weight: 700; }
+nav a[aria-current]::before { inline-size: 1.25rem; margin-inline-end: 0.6rem; }
+nav a:hover { text-decoration: underline; text-underline-offset: 0.25em; }
+
+/* Narrow screens: the list becomes a row of marks under the text, one per app. */
+@media (max-width: 56rem) {
+  .about { margin-block-end: calc(var(--pad) + 2.5rem + env(safe-area-inset-bottom)); }
+  nav { inset-inline: var(--pad); inset-block-end: calc(var(--pad) * 0.5 + env(safe-area-inset-bottom)); }
+  nav ol { flex-flow: row; justify-content: flex-start; column-gap: 0.25rem; max-block-size: none; }
+  nav li { flex: 0 1 1.5rem; min-inline-size: 0.375rem; transition: flex-basis var(--quick); }
+  nav li:has([aria-current]) { flex-basis: 3rem; }
+  nav a { padding: 0.75rem 0; }
+  nav a span { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* read aloud, not shown */
+  nav a::before, nav a[aria-current]::before { display: block; inline-size: 100%; block-size: 0.125rem; margin: 0; background: var(--ink); opacity: 0.55; }
+  nav a[aria-current]::before { background: var(--accent); opacity: 1; }
+}
+
+/* Choosing an app from the list: the two screens slide as one, however many apps lie between.
+   The frame and the list stay where they are. */
+header { view-transition-name: frame; }
+nav { view-transition-name: apps; }
+::view-transition-old(root), ::view-transition-new(root) { animation: 500ms cubic-bezier(0.2, 0, 0, 1) both; mix-blend-mode: normal; }
+[data-going="down"]::view-transition-old(root) { animation-name: off-upward; }
+[data-going="down"]::view-transition-new(root) { animation-name: on-upward; }
+[data-going="up"]::view-transition-old(root) { animation-name: off-downward; }
+[data-going="up"]::view-transition-new(root) { animation-name: on-downward; }
+@keyframes off-upward { to { translate: 0 -100%; } }
+@keyframes on-upward { from { translate: 0 100%; } }
+@keyframes off-downward { to { translate: 0 100%; } }
+@keyframes on-downward { from { translate: 0 -100%; } }
+
+/* Moved by the scroll itself: an app's text fades as the app leaves, before it can pass under the
+   frame, and its name opens out as the app arrives. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    main > section { view-timeline: --app block; }
+    .about { animation: fade-away linear both; animation-timeline: --app; animation-range: exit 0% exit 35%; }
+    .about h2 { animation: open-out linear both; animation-timeline: --app; animation-range: entry 55% entry 100%; }
+  }
+}
+@keyframes fade-away { to { opacity: 0; } }
+@keyframes open-out { from { font-stretch: 75%; } }

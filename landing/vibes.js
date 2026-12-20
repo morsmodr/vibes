@@ -1,0 +1,92 @@
+// Lists the apps, plays the one on screen and pauses the rest, and lets the visitor stop all motion.
+// Without this script the page still shows every app's picture, text and link.
+
+const root = document.documentElement;
+const panels = [...document.querySelectorAll("main > section")];
+const list = document.querySelector("nav ol");
+const button = document.getElementById("motion");
+const drawings = new Map(); // section -> { start, stop }
+const links = new Map(); // section -> its link in the list
+
+let current = panels[0];
+let moving = !matchMedia("(prefers-reduced-motion: reduce)").matches && sessionStorage.getItem("motion") !== "off";
+
+for (const panel of panels) {
+  panel.tabIndex = -1; // so a jump from the list moves keyboard focus here too
+  const link = document.createElement("a");
+  link.href = `#${panel.id}`;
+  link.appendChild(document.createElement("span")).textContent = panel.querySelector("h2").textContent;
+  list.appendChild(document.createElement("li")).append(link);
+  links.set(panel, link);
+
+  panel.querySelector("video")?.addEventListener("playing", () => panel.classList.add("live"), { once: true });
+  const canvas = panel.querySelector("canvas[data-draw]");
+  if (canvas) import(new URL(canvas.dataset.draw, document.baseURI).href).then((drawing) => {
+    drawings.set(panel, drawing.default(canvas));
+    show();
+  });
+}
+
+function show() {
+  root.dataset.motion = moving ? "on" : "off";
+  button.setAttribute("aria-label", moving ? "Pause motion" : "Play motion");
+  root.style.setProperty("--accent", current.style.getPropertyValue("--accent"));
+  for (const panel of panels) {
+    const on = moving && panel === current;
+    const video = panel.querySelector("video");
+    if (video) on ? video.play().catch(() => {}) : video.pause();
+    on ? drawings.get(panel)?.start() : drawings.get(panel)?.stop();
+    links.get(panel).toggleAttribute("aria-current", panel === current);
+  }
+}
+
+// The app on screen is the one crossing the middle of the window.
+const middle = new IntersectionObserver((entries) => {
+  const entry = entries.find((e) => e.isIntersecting);
+  if (!entry) return;
+  current = entry.target;
+  show();
+}, { rootMargin: "-50% 0px -50% 0px" });
+for (const panel of panels) middle.observe(panel);
+
+// A name in the list goes straight to its app.
+list.addEventListener("click", (event) => {
+  const link = event.target.closest("a");
+  if (!link) return;
+  event.preventDefault();
+  const panel = document.querySelector(link.hash);
+  const go = () => {
+    panel.scrollIntoView({ behavior: "instant" });
+    panel.focus({ preventScroll: true });
+    history.replaceState(null, "", link.hash);
+  };
+  if (panel === current || !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return go();
+  root.dataset.going = panels.indexOf(panel) > panels.indexOf(current) ? "down" : "up";
+  document.startViewTransition(go).finished.finally(() => delete root.dataset.going);
+});
+
+// A wheel mouse scrolls a notch at a time, and the browser snaps a short scroll back to where it began.
+// When that happens, finish the move the visitor started.
+if ("onscrollend" in window) {
+  let pushed = 0, from = current, last = 0, finishing = false;
+  addEventListener("wheel", (event) => {
+    if (event.timeStamp - last > 300) { pushed = 0; from = current; }
+    last = event.timeStamp;
+    pushed += event.deltaY;
+  }, { passive: true });
+  addEventListener("scrollend", () => {
+    const next = panels[panels.indexOf(from) + Math.sign(pushed)];
+    const snappedBack = !finishing && current === from && Math.abs(pushed) >= 80;
+    pushed = 0;
+    finishing = snappedBack && !!next;
+    if (finishing) next.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  });
+}
+
+button.addEventListener("click", () => {
+  moving = !moving;
+  sessionStorage.setItem("motion", moving ? "on" : "off");
+  show();
+});
+
+show();
