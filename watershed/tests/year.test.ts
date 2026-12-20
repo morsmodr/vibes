@@ -88,3 +88,16 @@ test("the batch sizes the caller uses do not change the season", () => {
   assert.equal(hash(a.sim.depth), hash(b.sim.depth));
   assert.deepEqual(a.game, b.game);
 });
+
+test("earth can be moved beside a home but never under it", () => {
+  const year = createYear(42);
+  const h = year.game.homes[0];
+  const ground = year.sim.terrain.slice();
+  assert.deepEqual(act(year, { type: "fill", x: h.x + 3, y: h.y, radius: 6, amount: 1 }), { problem: "Too close to a home" });
+  assert.deepEqual(year.sim.terrain, ground);
+  assert.ok("rect" in act(year, { type: "fill", x: h.x + 8, y: h.y, radius: 6, amount: 1 }));
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const i = (h.y + dy) * 256 + h.x + dx;
+    assert.equal(year.sim.terrain[i], ground[i], "the home's own ground did not move");
+  }
+});

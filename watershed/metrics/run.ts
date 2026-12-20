@@ -3,9 +3,10 @@
 //
 //   Performance  frame interval p95 while playing; sim time per step
 //   Accuracy     water neither created nor lost; same seed gives the same result; dam-break front speed
-//   Experience   untended farms neither all live nor all die, so the player's choices matter
+//   Experience   untended farms neither all live nor all die, so the player's choices matter;
+//                no fixed bot strategy wins the year on every seed
 //
-//   npm run metrics            all six (about 2 minutes)
+//   npm run metrics            all seven (about 3 minutes)
 //   npm run metrics -- --quick the four that run in seconds
 
 import { execSync, spawn } from "node:child_process";
@@ -16,6 +17,8 @@ import { fileURLToPath } from "node:url";
 import { WaterSim } from "../src/sim.ts";
 import { generateTerrain } from "../src/terrain.ts";
 import { advance, createWorld, DT, placeFarm } from "../src/game.ts";
+import { compareScores } from "../src/daily.ts";
+import { playBot, STRATEGIES } from "./bots.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const HISTORY = join(ROOT, "metrics", "history.jsonl");
@@ -167,6 +170,44 @@ async function untendedMetrics() {
   record({ key: "untended_survival_pct", group: "experience", label: "Untended farms alive at the end of the year (8 seeds)", value: (alive / placed) * 100, unit: "%", target: [20, 60], better: "closer" });
 }
 
+/** Every bot strategy through one year on one seed. */
+function botRun(seed: number) {
+  return Object.fromEntries(Object.keys(STRATEGIES).map((name) => [name, playBot(seed, name)]));
+}
+
+const BOT_SEEDS = [1, 2, 3, 5, 42, 777, 20261220];
+
+async function scorecardMetrics() {
+  // One child process per seed; each plays every strategy through a whole year (about a minute).
+  const self = fileURLToPath(import.meta.url);
+  const runs = await Promise.all(
+    BOT_SEEDS.map(
+      (seed) =>
+        new Promise<ReturnType<typeof botRun>>((resolve, reject) => {
+          const child = spawn(process.execPath, [...process.execArgv, self, "--bots", String(seed)], { stdio: ["ignore", "pipe", "inherit"] });
+          let out = "";
+          child.stdout.on("data", (d) => (out += d));
+          child.on("exit", (code) => (code === 0 ? resolve(JSON.parse(out)) : reject(new Error(`bot run ${seed} failed`))));
+        }),
+    ),
+  );
+  // A strategy wins a seed if nothing scores better (ties all win), in the game's own order.
+  const names = Object.keys(STRATEGIES);
+  const wins = Object.fromEntries(names.map((n) => [n, 0]));
+  const lines = runs.map((run, k) => {
+    const best = names.reduce((a, b) => (compareScores(run[b], run[a]) < 0 ? b : a));
+    const winners = names.filter((n) => compareScores(run[n], run[best]) === 0);
+    for (const n of winners) wins[n]++;
+    return `  ${String(BOT_SEEDS[k]).padEnd(9)}` + names.map((n) => `${run[n].homesSaved} ${run[n].harvest.toFixed(0).padStart(4)} ${run[n].earthUsed.toFixed(0).padStart(4)}${winners.includes(n) ? "*" : " "}`.padEnd(18)).join("");
+  });
+  scorecard = [`Bot scorecard: homes saved, harvest, earth moved; * wins the seed`, ...names.map((n, k) => `  ${String.fromCharCode(65 + k)}  ${n} (${wins[n]} of ${runs.length})`), `  ${"seed".padEnd(9)}${names.map((_, k) => String.fromCharCode(65 + k).padEnd(18)).join("")}`, ...lines].join("\n");
+  const top = Math.max(...Object.values(wins));
+  // Challenging: no single layout wins on every seed.
+  record({ key: "bot_top_wins_pct", group: "experience", label: `Seeds won by the best bot strategy (${names.length} strategies, ${runs.length} seeds)`, value: (top / runs.length) * 100, unit: "%", target: [0, 99], better: "lower" });
+}
+
+let scorecard = "";
+
 // --- Browser: a production build in headless Chrome on the real GPU ---
 
 async function browserMetrics() {
@@ -247,6 +288,7 @@ function report(previous: Record<string, number> | null, quick: boolean) {
       console.log(`  ${ok ? "PASS" : "MISS"}  ${m.label}: ${fmt(m.value)} ${m.unit}  [target ${target}]${trend}`);
     }
   }
+  if (scorecard) console.log(`\n${scorecard}`);
   console.log(`\n${results.length - failed} of ${results.length} on target. Logged to metrics/history.jsonl.`);
   if (loadAtStart > cpus().length / 2)
     console.log(`Load average was ${loadAtStart.toFixed(1)} at the start, so the timing numbers are less reliable. Rerun on a quieter machine before comparing them.`);
@@ -257,6 +299,8 @@ function report(previous: Record<string, number> | null, quick: boolean) {
 const args = process.argv.slice(2);
 if (args[0] === "--untended") {
   process.stdout.write(JSON.stringify(untendedRun(Number(args[1]))));
+} else if (args[0] === "--bots") {
+  process.stdout.write(JSON.stringify(botRun(Number(args[1]))));
 } else {
   const quick = args.includes("--quick");
   loadAtStart = loadavg()[0];
@@ -268,6 +312,7 @@ if (args[0] === "--untended") {
   if (!quick) {
     process.stderr.write("Experience\n");
     await untendedMetrics();
+    await scorecardMetrics();
     process.stderr.write("Browser\n");
     await browserMetrics();
   }

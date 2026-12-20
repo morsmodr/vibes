@@ -160,6 +160,24 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 - **Fertile floodplains count.** `createYear` keeps `fertilityMap` from `src/fertility.ts` (1 to 1.5, highest on the low banks of the water after warm-up) as `year.fertility`, and a field harvests its centre cell's multiplier for the whole year. Levelling ground does not move it. It must show on the land (rule 2): the view can draw `year.fertility`.
 - **The result.** When autumn ends, `year.game.result` holds homes saved, harvest, earth moved and one symbol a season (🟢 nothing lost, 🟡 a field lost, 🔴 a home lost). `Challenge` has `year` (1 on 2026-12-20 UTC), and `challengeOfSeed` tells a daily seed (YYYYMMDD from Year 1 on) from a practice one. The share text starts "Watershed, Year N", or "Watershed, practice valley 42", and says nothing about where things are or what the weather was.
 - **Replay.** `year.record` is the seed and every accepted action with the water step it happened at. It is plain JSON. `replayYear(record)` plays it again and gets the identical year, bit for bit, whatever batch sizes either run used (tested on seed 20261220 with 3 seasons of random edits). It throws rather than diverge if an action doesn't fit.
+- **Bot scorecard** (`metrics/bots.ts`, run by `npm run metrics`). Six fixed strategies each plan once before spring, then let the year play, on seeds 1, 2, 3, 5, 42, 777 and 20261220. A strategy wins a seed when nothing scores better by `compareScores` (ties all win). The metric is the share of seeds the best strategy wins, and it fails at 100%. Result on this build (after stream 2's rounded banks, cd6f5a6): 71% (5 of 7), on target. Each cell is homes saved, harvest, earth moved; * wins.
+
+  | Seed | Do nothing | Fields by the river | Fields in between | Fields high and dry | River fields, levees uphill of homes | Fields in between, drains from homes |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | 1 | 2, 0, 0 | 2, 905, 447 | 3, 1102, 685 | 2, 1146, 1047 | 5, 845, 2709 * | 3, 1105, 1063 |
+  | 2 | 3, 0, 0 | 3, 1618, 1036 * | 3, 923, 911 | 3, 949, 1073 | 3, 1617, 2997 | 3, 924, 1251 |
+  | 3 | 3, 0, 0 | 3, 1282, 706 | 3, 1156, 748 | 3, 1025, 1060 | 5, 972, 2969 * | 3, 1225, 1593 |
+  | 5 | 3, 0, 0 | 3, 1184, 737 | 3, 1141, 488 | 3, 827, 429 | 4, 1072, 2999 * | 3, 1144, 1442 |
+  | 42 | 2, 0, 0 | 2, 1446, 349 | 2, 655, 750 | 2, 110, 550 | 3, 1445, 2611 * | 2, 678, 1338 |
+  | 777 | 4, 0, 0 | 4, 816, 653 | 4, 1157, 988 * | 4, 529, 643 | 4, 816, 2915 | 4, 1156, 1579 |
+  | 20261220 | 3, 0, 0 | 3, 901, 402 | 3, 720, 609 | 3, 432, 354 | 4, 899, 2664 * | 3, 899, 1485 |
+
+  - **The terrain moves these numbers.** The same bots on the terrain before cd6f5a6 gave 57% (4 of 7): uphill levees saved a home on only 2 seeds, and doing nothing kept 2 to 5 homes instead of 2 to 4. Retune after each terrain change by rerunning `npm run metrics`.
+  - **Dropped: earth under a home.** The first scorecard had a bot that piled earth under each home. It saved all five homes on 6 of 7 seeds for about 600 earth, so homes (which outrank harvest) made it the answer to every valley. Homes are buildings, so earth can now be moved beside a home but not under it ("Too close to a home").
+  - **Homes flood from upslope.** Watching seed 42, the homes lost in the autumn storm were 12 to 16 cells from the river and the water reached them from higher ground behind, as storm runoff, not from the river rising. A full ring of earth round each home trapped the rain and lost 2 to 5 homes a seed; a levee facing the river dammed the home's drainage and lost up to 3 more than doing nothing; drains dug downhill changed nothing. A levee on the uphill side, open below, saves homes (on 5 of 7 seeds on the current terrain). So homes reward reading the land, which is the skill we want, and the loss sentence ("in the autumn storm") points at the weather that brought the runoff.
+  - The earth limit binds only for the levee bot (2,611 to 2,999 of 3,000). Five fields cost 349 to 1,073. No field placement wins everywhere: by the river harvests most on 4 of 7 seeds, in between on 3, high and dry least on 5.
+  - Untended farms (the old five-minute metric) went from 52.5% to 55% on the terrain before cd6f5a6. That moved with stream 2's terrain, not with these rules: the five-minute game path is unchanged.
+  - The scorecard and untended runs together made `npm run metrics` take 5 min 40 s at a load average of 8 to 13.
 
 ### Stream 2: view
 

@@ -18,6 +18,7 @@ import { EARTH_LIMIT, FIELD_HOME_DISTANCE, HOME, RULE_STEPS, SEASON_STEPS } from
 
 export const N = 256; // every game runs the 256×256 CPU simulation
 export const STEPS_PER_RUN_SECOND = SEASON_STEPS / SEASON_SECONDS;
+const HOME_FOOTPRINT = 1.5; // cells from a home's centre to the corner of its 3×3 footprint
 const EDIT_NEAR = 24; // cells: an edit this close to a loss in calm weather is named as its cause
 
 /** A year as the seed and every accepted action, each with the water step it happened at. */
@@ -77,6 +78,8 @@ export function act(year: Year, action: Action): Outcome {
   } else {
     const { radius, amount } = action;
     if (!(radius > 0 && radius <= 32) || !Number.isFinite(amount)) return { problem: "That brush can't be used" };
+    // Homes are buildings: earth can be moved beside one, never under it.
+    if (g.homes.some((h) => Math.hypot(h.x - x, h.y - yy) < radius + HOME_FOOTPRINT)) return { problem: "Too close to a home" };
     rect = brush(sim.terrain, N, x, yy, radius, action.type === "fill" ? Math.abs(amount) : -Math.abs(amount));
   }
 
