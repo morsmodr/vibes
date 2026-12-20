@@ -4,7 +4,7 @@ import { attribute, mix, positionLocal, smoothstep, texture, uniform, uv, vec3 }
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { FARM_RADIUS, type Farm } from "../farms.ts";
 import { HOME } from "../tuning.ts";
-import { waterDepth } from "./land.ts";
+import { gridGeometry, waterDepth } from "./land.ts";
 import { groundLight } from "./atmosphere.ts";
 import { basin } from "./place.ts";
 
@@ -17,12 +17,13 @@ const FIELD = { healthy: new THREE.Color("#92bd42"), dry: new THREE.Color("#dfac
 // leaving the roof in place even when the water reaches the eaves.
 function cottage() {
   const parts: THREE.BufferGeometry[] = [];
-  function box(w: number, h: number, d: number, x: number, y: number, z: number, tint: string, tilt = 0) {
+  function box(w: number, h: number, d: number, x: number, y: number, z: number, tint: string, tilt = 0, pane = false) {
     const part = new THREE.BoxGeometry(w, h, d).rotateX(tilt).translate(x, y, z);
     const c = new THREE.Color(tint);
     const colors = new THREE.BufferAttribute(new Float32Array(part.attributes.position.count * 3), 3);
     for (let i = 0; i < colors.count; i++) colors.setXYZ(i, c.r, c.g, c.b);
     part.setAttribute("color", colors);
+    part.setAttribute("pane", new THREE.BufferAttribute(new Float32Array(colors.count).fill(pane ? 1 : 0), 1));
     parts.push(part);
     return part;
   }
@@ -38,10 +39,10 @@ function cottage() {
     box(2.97, 0.1, 0.08, 0, 1.04, side * 1.19, "#613b2e");
     box(0.72, 0.28, 0.46, -0.3, 0.01, side * 1.05, "#ac9073");
     box(0.41, 0.82, 0.06, -0.3, 0.51, side * 0.96, "#412d22");
-    box(0.42, 0.41, 0.06, 0.68, 0.66, side * 0.96, "#29424a");
+    box(0.42, 0.41, 0.06, 0.68, 0.66, side * 0.96, "#29424a", 0, true);
     box(0.11, 0.48, 0.08, 0.96, 0.66, side * 0.96, "#466366");
     box(0.11, 0.48, 0.08, 0.4, 0.66, side * 0.96, "#466366");
-    box(0.08, 0.48, 0.62, side * 1.27, 0.67, 0, "#365361");
+    box(0.08, 0.48, 0.62, side * 1.27, 0.67, 0, "#365361", 0, true);
   }
   // A small timber lean-to breaks up the silhouette and puts the
   // threshold just above the water when the bank first gets wet.
@@ -82,6 +83,35 @@ function furrows(angle: number, seed: number) {
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
   map.needsUpdate = true;
+  return map;
+}
+
+// A broken reflection around the foot of the cottage. Share the light pattern,
+// but drape each one over the actual bank and water surface every frame.
+function lamplight() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 256;
+  const c = canvas.getContext("2d")!;
+  c.translate(128, 128);
+  const glow = c.createRadialGradient(0, 0, 0, 0, 0, 128);
+  glow.addColorStop(0, "#fffad4");
+  glow.addColorStop(0.31, "#ffdc77ce");
+  glow.addColorStop(0.56, "#ffad3e78");
+  glow.addColorStop(1, "#ffa63600");
+  c.fillStyle = glow;
+  c.fillRect(-128, -128, 256, 256);
+  c.lineCap = "round";
+  c.strokeStyle = "#fff3b0";
+  for (let k = 0; k < 12; k++) {
+    const angle = k * 2.4;
+    c.globalAlpha = 1 - k / 15;
+    c.lineWidth = 7 - k * 0.37;
+    c.beginPath();
+    c.ellipse(0, 0, 44 + k * 5, 41 + k * 5, 0, angle, angle + 0.95 + 0.5 * Math.sin(k));
+    c.stroke();
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
   return map;
 }
 
@@ -177,6 +207,8 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     return { group, sign, crop, wet, seat };
   }
 
+  const lightMap = lamplight();
+  const reach = 6;
   function addHome(h: YearState["homes"][number]) {
     const group = new THREE.Group(), sign = locator();
     const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.86 });
@@ -184,6 +216,39 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     const dry = smoothstep(highWater.sub(0.11), highWater.add(0.07), positionLocal.y);
     const tint = attribute("color", "vec3");
     material.colorNode = tint.mul(dry.mul(0.62).add(0.38)).mul(damage.mul(-0.53).add(1));
+    const light = uniform(0);
+    material.emissiveNode = vec3(2.5, 1.25, 0.25).mul(attribute("pane", "float")).mul(light);
+    const reflection = new THREE.Mesh(gridGeometry(reach * 2 + 1, cell), new THREE.MeshBasicMaterial({
+      map: lightMap, transparent: true, depthWrite: false, fog: false, toneMapped: false,
+    }));
+    const pos = reflection.geometry.attributes.position;
+    const spill = new THREE.BufferAttribute(new Float32Array(pos.count * 4).fill(1), 4);
+    reflection.geometry.setAttribute("color", spill);
+    reflection.material.vertexColors = true;
+    reflection.renderOrder = 2;
+    reflection.frustumCulled = false;
+    reflection.visible = false;
+
+    function warn(active: boolean, depth: number, dt: number) {
+      // Light the windows as the same nine cells used by the loss rule fill.
+      // Smooth brief surges without pulsing. End the cue immediately on loss or pause.
+      const risk = Math.sqrt(THREE.MathUtils.smoothstep(depth / HOME.floodDepth, 0.25, 1));
+      const rate = risk > light.value ? 18 : 5;
+      light.value = active ? THREE.MathUtils.damp(light.value, risk, rate, dt) : 0;
+      if (light.value < 0.01) light.value = 0;
+      reflection.visible = light.value > 0;
+      if (!reflection.visible || !waterDepth) return;
+      reflection.material.opacity = light.value;
+      let i = 0;
+      for (let y = h.y - reach; y <= h.y + reach; y++) {
+        for (let x = h.x - reach; x <= h.x + reach; x++, i++) {
+          const water = waterDepth[y * n + x];
+          pos.setY(i, heightAt(x, y) - group.position.y + (water > 0.06 ? water : 0) + 0.04);
+          spill.setW(i, 0.27 + 0.73 * THREE.MathUtils.smoothstep(water, 0, 0.15));
+        }
+      }
+      pos.needsUpdate = spill.needsUpdate = true;
+    }
     const house = new THREE.Mesh(shape, material);
     house.rotation.y = 0.87 * Math.sin(h.x + 0.3 * h.y);
     house.castShadow = house.receiveShadow = true;
@@ -191,9 +256,9 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
       group.position.set((h.x - half) * cell, heightAt(h.x, h.y), (h.y - half) * cell);
     }
     seat();
-    group.add(house, sign);
+    group.add(house, sign, reflection);
     scene.add(group);
-    return { group, sign, highWater, damage, seat };
+    return { group, sign, highWater, damage, warn, seat };
   }
 
   // Use the same 3×3 footprint as the rules. The UI contract only
@@ -224,7 +289,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     sign.material.map = symbol(kind);
   }
   return {
-    update(farms: Farm[], houses: YearState["homes"], dt: number) {
+    update({ farms, homes: houses, mode }: YearState, dt: number) {
       const ease = still.matches ? 1 : 1 - Math.exp(-dt * 5);
       for (const h of houses) {
         const site = homes[h.id] ??= addHome(h);
@@ -233,7 +298,8 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         // determines what disappears below the surface.
         site.highWater.value = Math.max(depth, site.highWater.value - dt * 0.075);
         site.damage.value += ((h.loss ? 1 : 0) - site.damage.value) * ease;
-        locate(site, h.loss ? "lost" : depth >= HOME.floodDepth ? "flood" : "home", Math.max(ROOF + 0.34, depth));
+        site.warn(mode === "playing" && !h.loss, depth, dt);
+        locate(site, h.loss ? "lost" : "home", Math.max(ROOF + 0.34, depth));
       }
       farms.forEach((f, i) => {
         const site = fields[i] ??= addField(f);

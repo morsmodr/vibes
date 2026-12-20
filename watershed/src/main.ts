@@ -322,7 +322,7 @@ renderer.setAnimationLoop(() => {
     hud.update(time, game);
     const rain = WEATHER[game.ended ? "calm" : phases[phaseAt(phases, time)].kind].rain / WEATHER.storm.rain;
     setRain(rain, dt);
-    markers?.update(game.farms, game.homes, dt);
+    markers?.update(game, dt);
   }
 
   if (homeMap.open) renderer.render(scene, homeMap.camera);
