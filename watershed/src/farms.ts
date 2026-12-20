@@ -21,6 +21,7 @@ export interface Farm {
   state: FarmState;
   name?: string; // how a loss sentence names the field, from its setting
   cause?: "drowned" | "withered"; // set when it dies
+  fertility?: number; // harvest multiplier from the ground it was planted on (src/fertility.ts); 1 if unset
 }
 
 /** Mean and max depth over a disc, and the ground's height range. */
@@ -54,7 +55,7 @@ export function placementProblem(sim: Water, farms: Farm[], x: number, y: number
   return null;
 }
 
-/** Advances every farm by dt seconds and returns the harvest gathered. */
+/** Advances every farm by dt seconds and returns the harvest gathered, times each field's fertility. */
 export function updateFarms(sim: Water, farms: Farm[], dt: number, dryness: number): number {
   let harvest = 0;
   const cells = sim.n / 256;
@@ -66,7 +67,7 @@ export function updateFarms(sim: Water, farms: Farm[], dt: number, dryness: numb
     const rate = f.state === "flooded" ? -DROWN : f.state === "damp" ? GROW : -WITHER * dryness;
     f.health = Math.min(1, f.health + rate * dt);
     if (f.health <= 0) { f.health = 0; f.cause = f.state === "flooded" ? "drowned" : "withered"; f.state = "dead"; }
-    if (f.state === "damp") harvest += f.health * dt;
+    if (f.state === "damp") harvest += f.health * dt * (f.fertility ?? 1);
   }
   return harvest;
 }

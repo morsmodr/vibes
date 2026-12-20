@@ -11,6 +11,7 @@ import { phaseAt, SEASON_SECONDS, SEASONS, WEATHER, type PhaseKind } from "./wea
 import { FARM_RADIUS, placementProblem, updateFarms } from "./farms.ts";
 import type { Action, Outcome, Year, YearState } from "./contract.ts";
 import { earthCost, patch, trySpend } from "./earthworks.ts";
+import { farmYield, fertilityMap } from "./fertility.ts";
 import { nearestWater, placeHomes, setting, soakHome, type Home } from "./houses.ts";
 import { EARTH_LIMIT, FIELD_HOME_DISTANCE, HOME, RULE_STEPS, SEASON_STEPS } from "./tuning.ts";
 
@@ -23,6 +24,7 @@ export interface YearRun extends Year {
   game: YearState & { homes: Home[] };
   seed: number;
   played: number; // water steps played this year, not counting planning
+  fertility: Float32Array; // N×N harvest multipliers, 1 to 1.5, highest on the low banks of the water at the start
   edits: { x: number; y: number; type: "dig" | "fill" | "plant" }[]; // where the player moved earth
 }
 
@@ -35,7 +37,8 @@ export function createYear(seed: number): YearRun {
     homes: placeHomes(seed, N, world.sim.terrain, world.sim.depth),
     losses: [], result: null,
   };
-  return { ...world, game, seed, played: 0, edits: [] };
+  const fertility = fertilityMap(N, world.sim.terrain, world.sim.depth);
+  return { ...world, game, seed, played: 0, edits: [], fertility };
 }
 
 const inMap = (x: number, y: number) => Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x <= N - 1 && y <= N - 1;
@@ -77,7 +80,7 @@ export function act(year: Year, action: Action): Outcome {
   }
   g.earth = earth;
   y.edits.push({ x, y: yy, type: action.type });
-  if (action.type === "plant") g.farms.push({ x, y: yy, health: 0.6, state: "dry", name: fieldName(y, x, yy) });
+  if (action.type === "plant") g.farms.push({ x, y: yy, health: 0.6, state: "dry", name: fieldName(y, x, yy), fertility: farmYield(1, y.fertility, N, x, yy) });
   sim.terrainChanged?.(rect);
   return { rect };
 }

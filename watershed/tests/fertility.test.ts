@@ -94,3 +94,29 @@ function waterWithin(depth: Float32Array, n: number, x: number, y: number, r: nu
   }
   return false;
 }
+
+test("a field's harvest is multiplied by the fertility of the ground it was planted on", async () => {
+  const { updateFarms } = await import("../src/farms.ts");
+  const { WaterSim } = await import("../src/sim.ts");
+  const sim = new WaterSim(256, new Float32Array(256 * 256));
+  const plain = { x: 60, y: 60, health: 0.5, state: "dry" as const };
+  const rich = { x: 160, y: 160, health: 0.5, state: "dry" as const, fertility: 1.5 };
+  const one = updateFarms(sim, [{ ...plain }], 1, 0);
+  assert.ok(one > 0);
+  assert.ok(Math.abs(updateFarms(sim, [{ ...rich }], 1, 0) - one * 1.5) < 1e-12);
+  assert.ok(Math.abs(updateFarms(sim, [{ ...plain }, { ...rich }], 1, 0) - one * 2.5) < 1e-12);
+});
+
+test("the year takes each field's fertility from the ground as the year began", async () => {
+  const { act, createYear } = await import("../src/year.ts");
+  const year = createYear(42);
+  const start = year.fertility.slice();
+  const sites: [number, number][] = [];
+  for (let x = 20; x < 236 && sites.length < 5; x += 9) for (let y = 110; y < 236 && sites.length < 5; y += 9) {
+    if ("rect" in act(year, { type: "plant", x, y })) sites.push([x, y]);
+  }
+  assert.equal(sites.length, 5);
+  assert.deepEqual(year.fertility, start, "levelling ground does not move the fertile floodplain");
+  year.game.farms.forEach((f, k) => assert.equal(f.fertility, start[sites[k][1] * 256 + sites[k][0]]));
+  assert.ok(Math.max(...year.fertility) > 1.3, "some ground is fertile");
+});
