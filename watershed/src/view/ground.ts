@@ -1,3 +1,5 @@
+import { habitat, surfaces } from "./topsoil.ts";
+import { occlusion } from "./studyMode.ts";
 import { rockSurface, debris } from "./strata.ts";
 import { basin, key } from "./place.ts";
 import * as THREE from "three/webgpu";
@@ -297,9 +299,45 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   const faceNormal = normalize(cross(dFdx(p), dFdy(p)));
   const wallNormal = normalize(mix(normal, faceNormal.mul(dot(faceNormal, n).sign()), scarp.mul(0.49)));
   const tangent = detail.sub(wallNormal.mul(dot(wallNormal, detail)));
+  const mapped = beyond ? null : surfaces();
+  const saturation = wet.max(stain).max(rock.mul(storm));
+  const incident = basin ? groundLight.mul(vec3(.81,.96,1.13)) : groundLight;
+  let pores: THREE.Node<"float"> = float(1);
+  let roughness: THREE.Node<"float"> = float(.8);
+  if (mapped) {
+    const {cliff, soil, wall, earth} = mapped;
+    const rockShare = smoothstep(.13,.77,bare.add(wall.g.sub(earth.g).mul(.78)).sub(meadow.mul(.45)));
+    const albedo = mix(soil,cliff,rockShare);
+    const scan = mix(earth,wall,rockShare);
+    const coverage = smoothstep(.47,.5,border.x.max(border.y)).oneMinus();
+    land = land.mul(mix(vec3(1),albedo,coverage.mul(basin?.46:.37)));
+    pores = mix(float(1),scan.b.add(rockShare.oneMinus().mul(.36)).clamp(.35,1),coverage);
+    roughness = mix(scan.r,.42,saturation.mul(.81)).max(.32);
+  }
+  let bounce: THREE.Node<"vec3"> = vec3(0);
+  if (occlusion && !beyond) {
+    const site = texture(habitat,p.xz.div(256).add(.5));
+    const cover = site.b.mul(dry).mul(quiet.add(.32).clamp());
+    land = mix(land,vec3(.125,.071,.031).mul(variation),cover.mul(.58));
+    land = land.mul(site.g.mul(-.66).add(1)).mul(site.r.mul(-.37).add(1));
+    bounce = land.mul(basin ? vec3(.16,.075,.043) : vec3(.046,.063,.080))
+      .mul(site.r).mul(storm.mul(-.82).add(1));
+  }
+  const albedo = land.mul(incident).mul(wet.max(stain).mul(-.47).add(1));
+  const viewNormal = transformNormalToView(normalize(wallNormal.add(tangent)));
+  if(mapped){
+    const material = new THREE.MeshStandardNodeMaterial();
+    material.normalNode = viewNormal;
+    material.colorNode = albedo.mul(pores.mul(.52).add(.48));
+    material.roughnessNode = roughness;
+    material.aoNode = pores;
+    material.emissiveNode = bounce;
+    return material;
+  }
   const material = new THREE.MeshPhongNodeMaterial({ shininess: 23 });
-  material.normalNode = transformNormalToView(normalize(wallNormal.add(tangent)));
-  material.colorNode = land.mul(basin ? groundLight.mul(vec3(0.81, 0.96, 1.13)) : groundLight).mul(wet.max(stain).mul(-0.47).add(1));
-  material.specularNode = vec3(wet.max(stain).max(rock.mul(storm)).mul(0.063).add(0.002));
+  material.normalNode = viewNormal;
+  material.colorNode = albedo;
+  if(occlusion) material.emissiveNode = bounce;
+  material.specularNode = saturation.mul(.063).add(.002);
   return material;
 }

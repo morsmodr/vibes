@@ -15,7 +15,7 @@ import { createPlanting } from "./hud/planting.ts";
 import { MAX_FARMS } from "./farms.ts";
 import { challengeAt, recordResult, type Result } from "./daily.ts";
 import { createStage, SIZE } from "./view/stage.ts";
-import { createLand, floatTexture, type Land } from "./view/land.ts";
+import { createLand, floatTexture, type Land } from "./view/studyLand.ts";
 import { waterFrame } from "./view/current.ts";
 import { createWater, currentTexture, type DepthAt } from "./view/water.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";

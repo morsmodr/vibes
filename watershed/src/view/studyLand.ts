@@ -1,0 +1,298 @@
+import { grassPatches } from "./grassPatches.ts";
+import * as THREE from "three/webgpu";
+import { seededRandom } from "../random.ts";
+import { createLand as original, waterDepth } from "./land.ts";
+import { block, rockMaterial, grassMaterial, grassTuft } from "./outcrop.ts";
+import { basin, key } from "./place.ts";
+import { scatter } from "./stone.ts";
+import { bakeHabitat } from "./topsoil.ts";
+import { detailed, occlusion, mode } from "./studyMode.ts";
+export { floatTexture, type Land } from "./land.ts";
+
+// The dry preview uses the original grid. Only place solids once the
+// river, wet margin and final terrain attributes have been resolved.
+export function createLand(...args: Parameters<typeof original>) {
+  const land = original(...args);
+  if (!detailed && !occlusion) return land;
+  const [scene, n, cell, heights] = args;
+  const first = scene.userData.firstWater;
+  let patches: ReturnType<typeof scatter>[] = [];
+  let site: ReturnType<typeof bakeHabitat> | undefined;
+  scene.userData.firstWater = () => {
+    first();
+    if (scene.userData.firstWater || !waterDepth) return;
+    const start = performance.now();
+    scene.userData.clearSites?.();
+    const grid = scene.children.find(
+      (m) => m instanceof THREE.Mesh && m.geometry.hasAttribute("shoulder"),
+    ) as THREE.Mesh;
+    const trees = scene.children.find(
+      (m) => m instanceof THREE.InstancedMesh && m.name === "Standing trees",
+    ) as THREE.InstancedMesh;
+    const stones: THREE.InstancedMesh[] = [];
+    if (occlusion) site = bakeHabitat(heights, waterDepth, trees, stones);
+    if (detailed) patches = populate(scene, n, cell, heights, waterDepth, grid.geometry, site?.field);
+    stones.push(...patches.filter((b) => b.mesh.castShadow).map((b) => b.mesh));
+    site?.contacts();
+    const clear = scene.userData.clearSites;
+    let seen = 0;
+    scene.userData.clearSites = () => {
+      clear();
+      for (; seen < scene.children.length; seen++) {
+        const m = scene.children[seen];
+        if (m instanceof THREE.Group)
+          for (const batch of patches) {
+            batch.patch({
+              x0: Math.round(m.position.x + 127.5) - 3,
+              y0: Math.round(m.position.z + 127.5) - 3,
+              w: 7,
+              h: 7,
+            });
+          }
+      }
+      site?.contacts();
+    };
+    scene.userData.detailMS = performance.now() - start;
+    scene.userData.invalidateShadows();
+  };
+  return {
+    ...land,
+    patch(rect: Parameters<typeof land.patch>[0]) {
+      land.patch(rect);
+      for (const patch of patches) patch.patch(rect);
+      site?.horizon(rect);
+      site?.contacts();
+    },
+  };
+}
+
+function populate(
+  scene: THREE.Scene,
+  n: number,
+  cell: number,
+  h: Float32Array,
+  depth: Float32Array,
+  g: THREE.BufferGeometry,
+  field?: Uint8Array,
+) {
+  const compact = mode === "balanced";
+  const random = seededRandom(key ^ 0x713d55),
+    half = (n - 1) * 0.5;
+  const { exposure, shoulder } = g.attributes;
+  const pose = new THREE.Object3D(),
+    color = new THREE.Color();
+  const rock = rockMaterial();
+  const batches: { mesh: THREE.InstancedMesh; ids: number[] }[] = [];
+  function batch(geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number) {
+    const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+    mesh.name = "Interior detail";
+    const b = { mesh, ids: [] as number[] };
+    batches.push(b);
+    return b;
+  }
+  const blocks = [0, 1, 2].map((k) => batch(block(931 + k, false), rock, 1536));
+  const chips = batch(block(511, true), rock, 24000);
+  const blades = batch(grassTuft(), grassMaterial(), basin ? 18000 : compact ? 86000 : 185000);
+  const cellIndex = (u: number, v: number) => Math.round(v) * n + Math.round(u);
+  function height(u: number, v: number) {
+    const x = Math.floor(u),
+      z = Math.floor(v),
+      i = x + z * n,
+      a = u - x,
+      b = v - z;
+    return a + b <= 1
+      ? h[i] * (1 - a - b) + h[i + 1] * a + h[i + n] * b
+      : h[i + n + 1] * (a + b - 1) + h[i + n] * (1 - a) + h[i + 1] * (1 - b);
+  }
+  function put(
+    b: typeof chips,
+    u: number,
+    y: number,
+    v: number,
+    xs: number,
+    ys: number,
+    zs: number,
+    turn: number,
+    pitch: number,
+    roll: number,
+    tone: number,
+    tint: number,
+  ) {
+    const i = cellIndex(u, v),
+      j = b.ids.length;
+    // Thin the small stones only after drawing their seeded transforms,
+    // so larger assets and their neighbours stay in exactly the same place.
+    if (compact && b === chips && xs < 0.117) return;
+    // Leave the mesa tops and thin ridges bare. Outcrops must have
+    // support behind them even where the bed reaches a local summit.
+    if (basin && b !== blades && y > 12 && Math.max(h[i - n], h[i + n], h[i + 1], h[i - 1]) < y + ys * 0.83) return;
+    if (mode === "cover" && b !== blades) return;
+    if (mode === "stone" && b === blades) return;
+    if (j >= b.mesh.instanceMatrix.count || depth[i] > 0.018) return;
+    pose.position.set((u - half) * cell, y, (v - half) * cell);
+    pose.rotation.set(pitch, turn, roll, "YXZ");
+    pose.scale.set(xs, ys, zs);
+    pose.updateMatrix();
+    b.mesh.setMatrixAt(j, pose.matrix);
+    b.mesh.setColorAt(j, color.setHex(tone).multiplyScalar(tint));
+    b.ids.push(i);
+  }
+  const occupied = new Uint8Array(n * n);
+  function rubble(u: number, v: number, r: number, count: number, turn: number) {
+    const angle = random() * 6.28;
+    for (let j = 0; j < count; j++) {
+      const spread = r * (0.25 + Math.sqrt(j) * 0.93),
+        t = angle + j * 2.4;
+      const x = u + spread * Math.cos(t),
+        z = v + spread * Math.sin(t);
+      const i = cellIndex(x, z);
+      if (Math.abs(h[i + 1] - h[i - 1]) + Math.abs(h[i + n] - h[i - n]) > 3.4) continue;
+      const s = (r * (0.68 + random() * 0.57)) / (1 + j * 0.32);
+      put(
+        chips,
+        x,
+        height(x, z) - 0.09 * s,
+        z,
+        s,
+        s * (0.33 + random() * 0.47),
+        s * (0.54 + random() * 0.4),
+        turn + random(),
+        random() - 0.5,
+        random() - 0.5,
+        basin ? 0xc1805d : 0x928c80,
+        0.44 + random() * 0.81,
+      );
+    }
+  }
+  // Intersect the dipping beds with the hillside, then move along the
+  // fall line to seat the lip at the true crossing, independent of grid pitch.
+  for (let z = 12; z < n - 12; z++)
+    for (let x = 12; x < n - 12; x++) {
+      const i = z * n + x,
+        y = h[i];
+      if (depth[i] > 0.012 || y > 44 || y < 1.2) continue;
+      const dx = (h[i - 1] - h[i + 1]) * 0.5,
+        dz = (h[i - n] - h[i + n]) * 0.5;
+      const grade = Math.hypot(dx, dz),
+        turn = Math.atan2(dx, dz);
+      const e = exposure.getX(i),
+        bank = shoulder.getX(i);
+      const vein = Math.sin(0.23 * x + 0.11 * z + bank * 2) + 0.61 * Math.sin(z * 0.47 - x * 0.16) + e;
+      if (basin && grade > 1.15 && y > 9) {
+        const bed = y + (x - half) * 0.051 - (z - half) * 0.024 - 1.25 * bank;
+        const layer = bed < 21 ? 16.4 : bed < 31 ? 26 : 35.2;
+        if (Math.abs(bed - layer) > 0.63 * grade || e < -0.33 || occupied[i]) continue;
+        const d = (bed - layer) / (grade * grade);
+        const u = x + d * dx,
+          v = z + d * dz;
+        const size = 0.78 + 0.83 * random() + 0.29 * vein;
+        for (let k = -1; k <= 1; k++) occupied[i + n * k - 1] = occupied[i + n * k] = occupied[i + n * k + 1] = 1;
+        const joint = Math.sin(0.42 * x - 0.09 * z + 0.6 * bank) + 0.65 * Math.sin(0.53 * z + 0.18 * x + bank);
+        if (vein > -0.36 && joint < 1.16 && layer !== 26) {
+          const thick = 0.35 + random() * 0.95;
+          const back = 0.19 + 0.38 * random();
+          const a = u - (back * dx) / grade,
+            b = v - (back * dz) / grade;
+          put(
+            blocks[Math.floor(random() * 3)],
+            a,
+            height(u, v) - thick * 0.13,
+            b,
+            size,
+            thick,
+            0.54 + size * 0.42,
+            turn,
+            0.03 + random() * 0.12,
+            random() * 0.16 - 0.1,
+            layer === 35.2 ? 0xd18e63 : 0xba714e,
+            0.65 + random() * 0.53,
+          );
+          if (vein > 0.15)
+            put(
+              blocks[i % 3],
+              a,
+              height(u, v) - thick * 1.44,
+              b,
+              size * 0.83,
+              1.26 + random() * 0.9,
+              size * 0.54,
+              turn,
+              0.18,
+              0.05,
+              0x92462c,
+              0.93,
+            );
+        } else if (layer === 16.4) {
+          for (let k = 1; k < 11; k++) {
+            const a = x + (k * dx) / grade,
+              b = z + (k * dz) / grade;
+            if (height(a, b) > y - 2 || height(a, b) - height(a + dx / grade, b + dz / grade) > 1) continue;
+            rubble(a, b, 0.61 + random() * 0.71, 22, turn);
+            break;
+          }
+        }
+      }
+      if (grade > 0.15 && grade < 1.3 && vein > 0.88 && random() < (basin ? 0.21 : 0.099)) {
+        const scale = (0.36 + random() * 0.96) * Math.min(1, grade + 0.31);
+        if (!basin)
+          put(
+            blocks[i % 3],
+            x,
+            y - 0.39 * scale,
+            z,
+            scale * 1.34,
+            scale * (0.56 + random() * 0.57),
+            scale * 0.94,
+            -0.66 + random() * 0.53,
+            0.29 + random() * 0.38,
+            random() * 0.53 - 0.32,
+            0x807c70,
+            0.69 + random() * 0.48,
+          );
+        rubble(x, z, scale * 0.72, 8, turn);
+      }
+      if (grade > 0.89 || y > 25 || y < 2) continue;
+      const canopy = field ? field[4 * i + 2] / 255 : 0,
+        moisture = field ? field[4 * i + 3] / 255 : 0;
+      const cover =
+        moisture * 0.81 -
+        canopy * 2.8 +
+        Math.sin(0.117 * x + 0.13 * z + bank) +
+        Math.cos(0.31 * z - 0.08 * x) +
+        vein * 0.42 +
+        random() * 0.79;
+      if (cover < (basin ? 2.52 : -0.39)) continue;
+      const size = (basin ? 0.21 : 0.15) + 0.145 * random();
+      for (let j = 0; j < (basin ? 3 : 6); j++) {
+        const u = x + random() - 0.5,
+          v = z + random() - 0.5,
+          s = size * (0.51 + random() * 0.84);
+        const turn = random() * 6.28,
+          light = 0.71 + random() * 0.57;
+        if (compact && j >= 3) continue;
+        put(
+          blades,
+          u,
+          height(u, v) - 0.03,
+          v,
+          s,
+          s,
+          s,
+          turn,
+          0,
+          0,
+          basin ? 0xb49555 : bank > 0.19 + moisture * 0.42 ? 0xb4a25b : 0x87973f,
+          light,
+        );
+      }
+    }
+  return batches
+    .filter((b) => b.ids.length)
+    .map(({ mesh, ids }) => {
+      scene.add(mesh);
+      if (compact && mesh === blades.mesh) return grassPatches(scene, mesh, ids, n);
+      const result = scatter(mesh, ids, n);
+      if (mesh === blades.mesh) mesh.castShadow = false;
+      return result;
+    });
+}

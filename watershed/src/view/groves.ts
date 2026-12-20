@@ -1,3 +1,4 @@
+import { detailed, mode } from "./studyMode.ts";
 import * as THREE from "three/webgpu";
 import { attribute, texture, vec3 } from "three/tsl";
 import type { Rect } from "../terrain.ts";
@@ -77,7 +78,19 @@ function tree(low = false) {
       indices.push(j, j + 1, next, next, j + 1, next + 1);
     }
   }
-  const count = low ? 5 : 20;
+  const fir = detailed && mode!=="stone" && !low && !basin;
+  if(fir) {
+    // Buttress roots vanish into the grade well inside the crown footprint.
+    for(let i=0;i<5;i++){
+      const a=i*2.4,x=Math.cos(a),z=Math.sin(a),k=vertices.length/3;
+      vertex(0,.095,0,.007,.03,-1);
+      vertex(.038*z,-.06,-.038*x,.007,.03,-1);
+      vertex(-.038*z,-.06,.038*x,.007,.03,-1);
+      vertex(x*.23,-.035,z*.23,.007,.03,-1);
+      indices.push(k,k+1,k+3,k,k+3,k+2);
+    }
+  }
+  const count = low ? 5 : fir ? 76 : 20;
   for (let i = 0; i < count; i++) {
     const t = i / count;
     const a = i * 2.39996 + random() * 0.36;
@@ -85,12 +98,12 @@ function tree(low = false) {
     // Rounded cottonwood crowns above the wash, tapered firs in the alpine.
     const span = low ? 0.32 + 0.25 * random()
       : basin ? (0.29 + 0.2 * random()) * Math.sqrt(1 - t * t * 0.91)
-      : (0.25 + 0.1 * random()) * (1 - t * 0.88);
-    const width = low ? 0.42 : basin ? 0.226 : span * 0.79;
-    const base = low ? -0.09 : basin ? 0.29 + t * 0.41 : 0.32 + t * 0.69;
+      : fir ? (0.17 + 0.16 * random()) * (1 - t ** 1.45 * .93) : (0.25 + 0.1 * random()) * (1 - t * 0.88);
+    const width = low ? 0.42 : basin ? 0.226 : span * (fir ? .56 : .79);
+    const base = low ? -0.09 : basin ? 0.29 + t * 0.41 : fir ? .17 + t * .88 : 0.32 + t * 0.69;
     const lift = low ? 0.17 + random() * 0.48
       : basin ? (random() - 0.45) * 0.38 + t * 0.17
-      : -0.26 + random() * 0.1;
+      : fir ? (.14 * random() - .20) * (1 - t) + .058*t : -0.26 + random() * 0.1;
     const shade = 0.56 + t * 0.50 + random() * 0.3;
     const tilt = width * (random() - 0.5) * (basin ? 1.62 : 1.1);
     const j = vertices.length / 3;
@@ -113,7 +126,7 @@ function tree(low = false) {
 
 export function groves(n: number, cell: number, heights: Float32Array, depth: Float32Array,
   distance: Float32Array, surface: Float32Array) {
-  const material = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide, alphaTest: 0.29 });
+  const material = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide, alphaTest: detailed && mode!=="stone" ? .26 : .29 });
   const spray = texture(foliage());
   material.opacityNode = spray.a;
   material.colorNode = attribute("color", "vec3").mul(spray.r).mul(groundLight).mul(storm.mul(-0.22).add(1));
@@ -122,6 +135,7 @@ export function groves(n: number, cell: number, heights: Float32Array, depth: Fl
     .mul(basin ? vec3(0.055, 0.052, 0.009) : vec3(0.035, 0.051, 0.022))
     .mul(spray.r).mul(daylight.mul(sunshine).add(0.126));
   const mesh = new THREE.InstancedMesh(tree(), material, basin ? 415 : 1340);
+  mesh.name="Standing trees";
   const indices: number[] = [];
   const random = seededRandom(key ^ 0x523ec8);
   const evergreen = new THREE.Color(basin ? "#364e35" : "#1d5544");

@@ -4,7 +4,7 @@ import { key } from "./place.ts";
 import { ivec2, textureLoad } from "three/tsl";
 import { createWorld } from "../game.ts";
 import { createStage, SIZE } from "./stage.ts";
-import { createLand, floatTexture } from "./land.ts";
+import { createLand, floatTexture } from "./studyLand.ts";
 import { packCurrent } from "./current.ts";
 import { createWater, currentTexture } from "./water.ts";
 
