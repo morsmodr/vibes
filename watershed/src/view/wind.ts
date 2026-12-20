@@ -28,6 +28,13 @@ export function airVelocity(time: number, storm: number, out: THREE.Vector2) {
   return out.set(east * gust, (south - rate * sway * Math.cos(time * rate)) * gust);
 }
 
+// High clouds respond gently to stronger storm winds. Cover
+// is the square root of rainfall, so light showers stay close to calm.
+// Return texture travel per second, opposite to motion in the valley.
+export function cloudVelocity(time: number, cover: number, out: THREE.Vector2) {
+  return airVelocity(time, .4 * cover * cover, out).multiplyScalar(-1 / unitsPerTile);
+}
+
 // Airborne drops follow the prevailing wind. Use the same slow swell and
 // faster flutter as the trees, sampled once at the valley centre. Small
 // showers barely pulse, even when the trees below are moving.
