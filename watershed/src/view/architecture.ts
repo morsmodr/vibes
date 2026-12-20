@@ -85,9 +85,17 @@ function model(accent: number, stone: number, lamp: Lamp) {
     face(color, finish, u, j, p, a);
   }
 
+  const foot = { width: 0, depth: 0 };
   function base(w: number, d: number, top: number, wall: number, finish = Plaster) {
-    // Long buried foot for the downhill side of a bank.
-    box(0, -.73, 0, w + .06, 1.78, d + .06, stone, Shingle);
+    foot.width = w;
+    foot.depth = d;
+    // A recessed mortar bed with wider courses below the sill. The slope
+    // reveals only the downhill blocks on a bank, or just the cap on a pad.
+    box(0, -.75, 0, w + .035, 1.8, d + .035, 0x65574a, Shingle);
+    for (let i = 0; i < 3; i++) {
+      const spread = i === 0 ? .12 : .075 + .02 * i;
+      box(0, .076 - i * .19, 0, w + spread, .175, d + spread, stone, Shingle);
+    }
     box(0, (top + .15) / 2, 0, w, top - .15, d, wall, finish);
   }
 
@@ -152,7 +160,7 @@ function model(accent: number, stone: number, lamp: Lamp) {
     turn(0);
   }
 
-  function geometry(fenceStart: number) {
+  function geometry() {
     // Choose a real front room, then its nearest side window on the same
     // floor. A side wall's local X runs toward the back on the right.
     const front = windows.filter(w => w.heading === 0);
@@ -171,9 +179,6 @@ function model(accent: number, stone: number, lamp: Lamp) {
     lightWindow(room, lamp.brightness);
     if (adjacent) lightWindow(adjacent, lamp.brightness * .68);
 
-    // Put the fence before the house and the path after it. Each end
-    // can then be clipped independently with the same indexed draw.
-    indices.unshift(...indices.splice(fenceStart));
     const shape = new THREE.BufferGeometry();
     shape.setIndex(indices);
     shape.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -184,7 +189,7 @@ function model(accent: number, stone: number, lamp: Lamp) {
     shape.computeVertexNormals();
     return shape;
   }
-  return { turn, box, face, base, window, door, chimney, flue, roof, geometry, threshold, indexCount: () => indices.length };
+  return { turn, box, face, base, window, door, chimney, flue, roof, geometry, threshold, foot, indexCount: () => indices.length };
 }
 
 type House = ReturnType<typeof model>;
@@ -428,9 +433,16 @@ type Ground = (x: number, z: number) => number;
 // and leave the opposite side open to the river and the player's tools.
 function yard(house: House, ground: Ground, basin: boolean, fence: boolean, side: number, random: () => number) {
   const { face, box, turn, threshold, indexCount } = house;
-  const anchors: { x: number; z: number; y: number; start: number }[] = [];
-  function anchor(x: number, z: number, start: number, y = ground(x, z)) {
-    anchors.push({ x, z, y, start });
+  const walk = [threshold];
+  type Anchor = { x: number; z: number; y: number };
+  const sections: { start: number; end: number; roots: Anchor[]; hidden: boolean }[] = [];
+  let roots: Anchor[] = [];
+  function section(start: number) {
+    if (indexCount() > start) sections.push({ start, end: indexCount(), roots, hidden: false });
+    roots = [];
+  }
+  function anchor(x: number, z: number, y = ground(x, z)) {
+    roots.push({ x, z, y });
     return y;
   }
 
@@ -444,25 +456,77 @@ function yard(house: House, ground: Ground, basin: boolean, fence: boolean, side
     x += side * (.02 + .017 * i) + (random() - .5) * .06;
     const center = ground(x, z);
     if (Math.abs(center) > 1.05 || (i && Math.abs(center - ground(x, z - .36)) > .26)) break;
-    anchor(x, z, start, center);
+    anchor(x, z, center);
+    walk.push({ x, z });
     const tint = colours[Math.floor(random() * colours.length)];
     const corners = [[-1, .5], [-.67, 1], [.78, .9], [1, -.42], [.6, -1], [-.91, -.92]];
     const top: Point[] = corners.map(([dx, dz]) => {
       const px = x + w * dx * (.78 + random() * .27), pz = z + d * dz * (.75 + random() * .3);
-      return [px, anchor(px, pz, start) + .038, pz];
+      return [px, anchor(px, pz) + .024, pz];
     });
     for (let j = 0; j < top.length; j++) {
       const a = top[j], b = top[(j + 1) % top.length];
-      face(tint, Plaster, a, b, [x, center + .055, z]);
+      face(tint, Plaster, a, b, [x, center + .042, z]);
       face(0x8b7258, Plaster, a, [a[0], a[1] - .115, a[2]], [b[0], b[1] - .115, b[2]], b);
     }
+    section(start);
     z += d + .04 + .018 * i;
   }
+
+  // A few sheltered pockets where the mower or sweep misses the foot
+  // of the wall. Keep the walk open and the outer bank free for earthworks.
+  function pocket(cx: number, cz: number, size: number) {
+    if (Math.abs(ground(cx, cz)) > .82) return;
+    const start = indexCount();
+    for (let i = 0; i < 4; i++) {
+      const x = cx + (random() - .5) * .63 * size;
+      const z = cz + (random() - .5) * .43 * size;
+      const y = anchor(x, z);
+      const r = (.08 + .11 * random()) * size;
+      const edge = (j: number, w: number, h: number): Point =>
+        [x + Math.cos(j * Math.PI * .4) * r * w, y + h, z - Math.sin(j * Math.PI * .4) * r * w * .8];
+      const tint = colours[Math.floor(random() * colours.length)];
+      for (let j = 0; j < 5; j++) {
+        const a = edge(j, .8, r * .4), b = edge(j+1, .8, r * .4);
+        face(tint, Plaster, edge(j, 1, -r), edge(j+1, 1, -r), b, a);
+        face(tint, Plaster, a, b, [x + r*.24, y + r*.65, z]);
+      }
+    }
+    // Broad, folded sage leaves in the Basin. Finer meadow blades and a
+    // few seed heads catch the sun under Alpine eaves.
+    for (let i = 0; i < (basin ? 2 : 4); i++) {
+      const x = cx + (random() - .5) * size * .72;
+      const z = cz + (random() - .5) * size * .45;
+      const y = anchor(x, z);
+      const scale = size * (.56 + random() * .52);
+      for (let j = 0; j < 8; j++) {
+        const a = j * 2.4 + i, u = Math.cos(a), v = Math.sin(a);
+        const width = scale * (basin ? .085 : .042);
+        const h = scale * ((basin ? .2 : .12) + j * .033);
+        const reach = scale * (10-j) * (basin ? .038 : .026);
+        const tint = basin ? (j%2 ? 0x688063 : 0x92a17d) : (j%2 ? 0x96a652 : 0x688443);
+        const tip: Point = [x + u*reach, y + h, z + v*reach];
+        const root: Point = [x, y-.075, z];
+        for (const s of sides) {
+          const fold: Point = [x + u*reach*.37 + s*v*width, y + h*.38, z + v*reach*.37 - s*u*width];
+          face(tint, Plain, root, fold, tip);
+          face(tint, Plain, tip, fold, root);
+        }
+        if (!basin && j === 7 && i%2) box(tip[0], tip[1], tip[2], .055, .05, .055, 0xf2cd72);
+      }
+    }
+    section(start);
+  }
+  const corner = house.foot.width / 2;
+  pocket(side * (corner + .32), .86, 1);
+  pocket(-side * (corner + .27), .48 + random() * .72, .76);
+  pocket(threshold.x - side * .77, 1.72 + .24 * random(), .64);
+  pocket(side * (corner + .22), -.72, .57);
 
   // A short two-rail pasture fence or a single heavy hitching rail.
   // Keep it outside the sandbag circle, and skip steep sites.
   const fenceStart = indexCount();
-  const supports: { x: number; y: number; z: number }[] = [];
+  const supports = roots;
   if (fence) {
     const run = basin ? 1 : 2, z = 2.62, width = 1.38 / run;
     function line(sign: number) {
@@ -496,15 +560,25 @@ function yard(house: House, ground: Ground, basin: boolean, fence: boolean, side
       turn(0);
     }
   }
-  const fenceCount = indexCount() - fenceStart;
-  const shape = house.geometry(fenceStart);
-  const disturbed = (p: { x: number; y: number; z: number }) => Math.abs(ground(p.x, p.z) - p.y) > .065;
+  section(fenceStart);
+  const shape = house.geometry();
+  const index = shape.getIndex()!;
+  const first = sections[0]?.start ?? index.count;
+  const original = index.array.slice(first);
+  // Only remove an unsupported detail. A later restoration of the ground
+  // brings it back without rebuilding the home or adding another draw.
+  const disturbed = (p: Anchor) => Math.abs(ground(p.x, p.z) - p.y) > .065;
   function reseat() {
-    const first = supports.some(disturbed) ? fenceCount : 0;
-    const end = fenceCount + (anchors.find(disturbed)?.start ?? fenceStart);
-    shape.setDrawRange(first, end - first);
+    for (const part of sections) {
+      const hidden = part.roots.some(disturbed);
+      if (hidden === part.hidden) continue;
+      part.hidden = hidden;
+      if (hidden) index.array.fill(0, part.start, part.end);
+      else index.array.set(original.subarray(part.start - first, part.end - first), part.start);
+      index.needsUpdate = true;
+    }
   }
-  return { shape, reseat, flue: house.flue };
+  return { shape, reseat, flue: house.flue, foot: house.foot, walk, supports };
 }
 
 export function village(seed: number, basin: boolean) {

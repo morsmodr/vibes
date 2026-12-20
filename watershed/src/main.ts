@@ -210,7 +210,7 @@ function showWorld(n: number, h: Float32Array, p: Phase[], depthAt: DepthAt, cur
   }
   groundHistory.push(h.slice());
   scene.add(createWater(n, CELL, land.texture, depthAt, current));
-  markers = createMarkers(scene, camera, n, CELL, heightAt);
+  markers = createMarkers(scene, camera, n, CELL, heightAt, depthAt);
   phases = p;
   hud.setYear(p);
 }
