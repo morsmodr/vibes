@@ -11,6 +11,8 @@ const south = .00083 * unitsPerTile;
 const sway = .006 * unitsPerTile;
 const rate = .117;
 const stormGust = .86;
+const swellRate = 1.42, swellStrength = .34;
+const flutterRate = 3.13, flutterStrength = .18;
 
 export function cloudOffset(time: THREE.Node<"float">) {
   return vec2(time.mul(east), time.mul(south).sub(time.mul(rate).sin().mul(sway))).div(-unitsPerTile);
@@ -26,6 +28,14 @@ export function airVelocity(time: number, storm: number, out: THREE.Vector2) {
   return out.set(east * gust, (south - rate * sway * Math.cos(time * rate)) * gust);
 }
 
+// Airborne drops follow the prevailing wind. Use the same slow swell and
+// faster flutter as the trees, sampled once at the valley centre. Small
+// showers barely pulse, even when the trees below are moving.
+export function rainVelocity(time: number, storm: number, out: THREE.Vector2) {
+  const pulse = -swellStrength * Math.sin(time * swellRate) - flutterStrength * Math.sin(time * flutterRate);
+  return airVelocity(time, storm, out).multiplyScalar(.82 + pulse * storm * .72);
+}
+
 // Stands, fields and water sample the same gust at a given point in the valley.
 // Keep the wave bearings fixed: multiplying position by the changing storm
 // strength would make distant crowns jump as the weather changes.
@@ -36,10 +46,10 @@ export function plantBreeze(point: THREE.Node<"vec2">, time: THREE.Node<"float">
   const velocity = uniform(air).onFrameUpdate(() =>
     still.matches ? air.set(0, 0) : airVelocity(time.value, storm.value, air));
   const along = point.dot(vec2(east, south));
-  const swell = along.mul(.32).sub(time.mul(1.42));
-  const ripple = along.mul(.71).add(point.y.mul(.42)).sub(time.mul(3.13));
+  const swell = along.mul(.32).sub(time.mul(swellRate));
+  const ripple = along.mul(.71).add(point.y.mul(.42)).sub(time.mul(flutterRate));
   const flutter = delay ? ripple.add(delay) : ripple;
-  return velocity.mul(swell.sin().mul(.34).add(flutter.sin().mul(.18)).add(.48));
+  return velocity.mul(swell.sin().mul(swellStrength).add(flutter.sin().mul(flutterStrength)).add(.48));
 }
 
 // Short crests travel downwind. Keep their bearing fixed as gusts veer

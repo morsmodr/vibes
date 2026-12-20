@@ -1,5 +1,6 @@
 import { compileShadows, compileOutput } from "./warmup.ts";
 import { bearing, pitch, warmth } from "./light.ts";
+import { fallingRain } from "./rain.ts";
 import { landing } from "./landing.ts";
 import { eyeAt, overscan, course } from "./approach.ts";
 import { descent, firstPaint, showSummits, matchEye } from "./flyover.ts";
@@ -242,6 +243,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       startup = "ready";
     }
   }
+  let showers: ReturnType<typeof fallingRain> | undefined;
   let lingeringCloud = 0;
   return {
     renderer,
@@ -255,6 +257,10 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       const cover = Math.sqrt(THREE.MathUtils.clamp(rain, 0, 1));
       if (!still.matches && dt < 1) clock.value += dt;
       storm.value += (cover - storm.value) * (1 - Math.exp(-dt * 1.8));
+      if (!showers && !still.matches && (study || document.documentElement.dataset.landed === "true")) {
+        showers = fallingRain(scene, camera, renderer);
+      }
+      showers?.(dt, still.matches);
       // The thin cover clears first. The difference between the two time
       // scales gives a brief burst of direct light only as the storm ends.
       lingeringCloud = Math.max(cover, THREE.MathUtils.lerp(lingeringCloud, cover, 1 - Math.exp(-dt * 0.55)));
