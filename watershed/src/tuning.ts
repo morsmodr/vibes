@@ -44,3 +44,10 @@ export const FIELD = {
   WITHER: 0.025, // per second while dry, times the weather's dryness
   DROWN: 0.08, // per second while flooded: a short storm is survivable, a long one is not
 };
+
+/**
+ * Sandbags: the one thing a player can do while a season plays. Each raises one home's doorstep,
+ * so it holds back this much more water for the rest of the year. Tuned with bots across 10
+ * valleys (50 homes): nobody acting keeps 27, sandbags alone 36, uphill levees 37, both 40.
+ */
+export const SANDBAGS = { count: 3, height: 0.15 };

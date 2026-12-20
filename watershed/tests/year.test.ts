@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act, advanceYear, createYear, leftAlone, quote, type YearRun } from "../src/year.ts";
-import { BANK_HEIGHT, SEASON_STEPS } from "../src/tuning.ts";
+import { act, advanceYear, createYear, leftAlone, quote, replayYear, type YearRun } from "../src/year.ts";
+import { soakHome } from "../src/houses.ts";
+import { BANK_HEIGHT, HOME, SANDBAGS, SEASON_STEPS } from "../src/tuning.ts";
 
 const hash = (a: Float32Array) => {
   let h = 2166136261;
@@ -134,4 +135,37 @@ test("the valley left alone loses the homes the river reaches, each with a sente
   assert.equal(alone.homesSaved + alone.losses.length, 5);
   assert.ok(alone.losses.length > 0 && alone.losses.length < 5, "seed 42 left alone keeps some homes and loses some");
   for (const l of alone.losses) assert.match(l.reason, /^The .+ home flooded/);
+});
+
+test("sandbags go down only while the water moves, one a home, three a year, and replay", () => {
+  const year = createYear(42);
+  const [a, b, c, d] = year.game.homes;
+  assert.deepEqual(act(year, { type: "sandbag", home: a.id }), { problem: "Sandbags go down while the water moves" });
+  act(year, { type: "start" });
+  advanceYear(year, 100);
+  assert.deepEqual(act(year, { type: "sandbag", home: 99 }), { problem: "There's no home there" });
+  assert.ok("rect" in act(year, { type: "sandbag", home: a.id }));
+  assert.deepEqual(act(year, { type: "sandbag", home: a.id }), { problem: "That home is already sandbagged" });
+  assert.equal(a.sandbag, SANDBAGS.height);
+  advanceYear(year, 48);
+  act(year, { type: "sandbag", home: b.id });
+  act(year, { type: "sandbag", home: c.id });
+  assert.equal(year.game.sandbags, SANDBAGS.count - 3);
+  assert.deepEqual(act(year, { type: "sandbag", home: d.id }), { problem: "No sandbags left" });
+  while (year.game.mode !== "over") { if (year.game.mode === "planning") act(year, { type: "start" }); advanceYear(year, 480); }
+  const again = replayYear(year.record);
+  assert.deepEqual(again.game.homes.map((h) => [h.sandbag, h.loss?.reason]), year.game.homes.map((h) => [h.sandbag, h.loss?.reason]));
+  assert.deepEqual(again.game.result, year.game.result);
+});
+
+test("a sandbagged home holds back deeper water before it starts to flood", () => {
+  const year = createYear(42);
+  const h = year.game.homes[0];
+  const depth = new Float32Array(256 * 256);
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) depth[(h.y + dy) * 256 + h.x + dx] = HOME.floodDepth + SANDBAGS.height / 2;
+  const plain = { ...h, wet: 0, loss: null }, bagged = { ...plain, sandbag: SANDBAGS.height };
+  soakHome(plain, 256, depth, 1);
+  soakHome(bagged, 256, depth, 1);
+  assert.equal(plain.wet, 1);
+  assert.equal(bagged.wet, 0);
 });

@@ -93,15 +93,23 @@ export const STRATEGIES: Record<string, (year: YearRun) => void> = {
   "Fields high and dry": (year) => plantInOrder(year, sites(year).sort((a, b) => b.distance - a.distance || b.above - a.above)),
   "Fields by the river, levees by homes": (year) => { byRiver(year); leveeHomes(year); },
   "Fields in between, drains by homes": (year) => { STRATEGIES["Fields in between"](year); drainHomes(year); },
+  "Sandbags only": () => {},
+  "Fields by the river, levees and sandbags": (year) => { byRiver(year); leveeHomes(year); },
 };
+
+/** Strategies that also sandbag, mid-season, each home that has stood in water for half a second. */
+const SANDBAGGERS = new Set(["Sandbags only", "Fields by the river, levees and sandbags"]);
+const SANDBAG_AFTER = 0.5; // run seconds wet: about when a watching player sees a home in trouble
 
 /** Plays one strategy through a whole year and returns its score. */
 export function playBot(seed: number, strategy: string): Score & { fields: number } {
   const year = createYear(seed);
   STRATEGIES[strategy](year);
+  const reacts = SANDBAGGERS.has(strategy);
   while (year.game.mode !== "over") {
     if (year.game.mode === "planning") act(year, { type: "start" });
-    advanceYear(year, 480);
+    advanceYear(year, reacts ? 24 : 480);
+    if (reacts) for (const h of year.game.homes) if (!h.loss && !h.sandbag && h.wet >= SANDBAG_AFTER) act(year, { type: "sandbag", home: h.id });
   }
   const { homesSaved, harvest, earthUsed } = year.game.result!;
   return { homesSaved, harvest, earthUsed, fields: year.game.farms.length };

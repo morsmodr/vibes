@@ -211,6 +211,10 @@ async function scorecardMetrics() {
   scorecard = [`Bot scorecard: homes saved, harvest, earth moved; * wins the seed`, ...names.map((n, k) => `  ${String.fromCharCode(65 + k)}  ${n} (${wins[n]} of ${runs.length})`), `  ${"seed".padEnd(11)}${names.map((_, k) => String.fromCharCode(65 + k).padEnd(18)).join("")}`, ...lines].join("\n");
   const top = Math.max(...Object.values(wins));
   // Challenging: no single layout wins on every seed.
+  // Sandbags rescue homes, but planning still matters more.
+  const homes = (n: string) => runs.reduce((sum, run) => sum + run[n].homesSaved, 0);
+  record({ key: "sandbag_rescue", group: "experience", label: `Homes sandbags alone save over doing nothing (${runs.length} seeds)`, value: homes("Sandbags only") - homes("Do nothing"), unit: "", target: [3, 1000], better: "higher" });
+  record({ key: "levees_over_sandbags", group: "experience", label: `Homes uphill levees save over sandbags alone (${runs.length} seeds)`, value: homes("Fields by the river, levees by homes") - homes("Sandbags only"), unit: "", target: [0, 1000], better: "higher" });
   record({ key: "bot_top_wins_pct", group: "experience", label: `Seeds won by the best bot strategy (${names.length} strategies, ${runs.length} seeds)`, value: (top / runs.length) * 100, unit: "%", target: [0, 99], better: "lower" });
 }
 

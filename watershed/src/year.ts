@@ -14,22 +14,25 @@ import { earthCost, patch, trySpend } from "./earthworks.ts";
 import { farmYield, fertilityMap } from "./fertility.ts";
 import { challengeOfSeed } from "./daily.ts";
 import { nearestWater, placeHomes, setting, soakHome, type Home } from "./houses.ts";
-import { BANK_HEIGHT, EARTH_LIMIT, FIELD_HOME_DISTANCE, HOME, RULE_STEPS, SEASON_STEPS } from "./tuning.ts";
+import { BANK_HEIGHT, EARTH_LIMIT, SANDBAGS, FIELD_HOME_DISTANCE, HOME, RULE_STEPS, SEASON_STEPS } from "./tuning.ts";
 
 export const N = 256; // every game runs the 256×256 CPU simulation
 export const STEPS_PER_RUN_SECOND = SEASON_STEPS / SEASON_SECONDS;
 const HOME_FOOTPRINT = 1.5; // cells from a home's centre to the corner of its 3×3 footprint
 const EDIT_NEAR = 24; // cells: an edit this close to a loss in calm weather is named as its cause
 
+/** The contract's actions, plus sandbagging a home (by id), the one action allowed while a season plays. */
+export type RuleAction = Action | { type: "sandbag"; home: number };
+
 /** A year as the seed and every accepted action, each with the water step it happened at. */
 export interface YearRecord {
   seed: number;
-  actions: { step: number; action: Action }[];
+  actions: { step: number; action: RuleAction }[];
 }
 
 /** A year as createYear makes it: the contract's Year, plus what the rules keep for themselves. */
 export interface YearRun extends Year {
-  game: YearState & { homes: Home[] };
+  game: YearState & { homes: Home[]; sandbags: number }; // sandbags left this year
   seed: number;
   played: number; // water steps played this year, not counting planning
   fertility: Float32Array; // N×N harvest multipliers, 1 to 1.5, highest on the low banks of the water at the start
@@ -44,7 +47,7 @@ export function createYear(seed: number): YearRun {
     mode: "planning", season: 0,
     earth: { limit: EARTH_LIMIT, used: 0 },
     homes: placeHomes(seed, N, world.sim.terrain, world.sim.depth),
-    losses: [], result: null,
+    losses: [], result: null, sandbags: SANDBAGS.count,
   };
   const fertility = fertilityMap(N, world.sim.terrain, world.sim.depth);
   return { ...world, game, seed, played: 0, record: { seed, actions: [] }, fertility, natural: world.sim.terrain.slice() };
@@ -53,7 +56,7 @@ export function createYear(seed: number): YearRun {
 const inMap = (x: number, y: number) => Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x <= N - 1 && y <= N - 1;
 
 /** Applies one action, or says why it can't be done. Earthworks and planting only while planning. */
-export function act(year: Year, action: Action): Outcome {
+export function act(year: Year, action: RuleAction): Outcome {
   return apply(year as YearRun, action, true) as Outcome;
 }
 
@@ -61,13 +64,27 @@ export function act(year: Year, action: Action): Outcome {
  * What an action would cost in earth, without doing it: for showing a suggested bank or drain's
  * price before the player commits. Same checks and the same number act would charge.
  */
-export function quote(year: Year, action: Action): { cost: number } | { problem: string } {
+export function quote(year: Year, action: RuleAction): { cost: number } | { problem: string } {
   const r = apply(year as YearRun, action, false);
   return "problem" in r ? r : { cost: (r as { cost: number }).cost };
 }
 
-function apply(y: YearRun, action: Action, commit: boolean): Outcome | { cost: number } {
+function apply(y: YearRun, action: RuleAction, commit: boolean): Outcome | { cost: number } {
   const g = y.game;
+  if (action.type === "sandbag") {
+    if (g.mode === "over") return { problem: "The year is over" };
+    if (g.mode !== "playing") return { problem: "Sandbags go down while the water moves" };
+    const home = (g.homes as Home[]).find((h) => h.id === action.home);
+    if (!home) return { problem: "There's no home there" };
+    if (home.loss) return { problem: "That home is already lost" };
+    if (home.sandbag) return { problem: "That home is already sandbagged" };
+    if (g.sandbags <= 0) return { problem: "No sandbags left" };
+    if (!commit) return { cost: 0 };
+    home.sandbag = SANDBAGS.height;
+    g.sandbags--;
+    y.record.actions.push({ step: y.played, action: { ...action } });
+    return { rect: null };
+  }
   if (g.mode === "over") return { problem: "The year is over" };
   if (g.mode === "playing") return { problem: action.type === "start" ? "The season is already running" : "Wait for the season to end" };
 
@@ -147,7 +164,7 @@ export function advanceYear(year: Year, count: number): void {
     }
     for (const h of g.homes) {
       if (!soakHome(h, N, sim.depth, dt)) continue;
-      h.loss = { atSec: g.time, reason: because(y, `The ${h.name} home flooded`, h.x, h.y, "flooded") };
+      h.loss = { atSec: g.time, reason: because(y, `The ${h.name} home flooded${h.sandbag ? " over its sandbags" : ""}`, h.x, h.y, "flooded") };
       g.losses.push({ atSec: g.time, kind: "home", x: h.x, y: h.y, reason: h.loss.reason });
     }
     if (y.played === (g.season + 1) * SEASON_STEPS) endSeason(y);
@@ -235,9 +252,9 @@ function because(y: YearRun, subject: string, x: number, yy: number, verb: "floo
     return `${subject} in the ${nth}${season} ${kind}.`;
   }
   if (verb === "withered") return `${subject}, too far from water in the calm ${season}.`;
-  let near: Action["type"] | null = null, best = EDIT_NEAR;
+  let near: "dig" | "fill" | "plant" | null = null, best = EDIT_NEAR;
   for (const { action: a } of y.record.actions) {
-    if (a.type === "start") continue;
+    if (a.type === "start" || a.type === "sandbag") continue;
     const d = Math.hypot(a.x - x, a.y - yy);
     if (d <= best) { best = d; near = a.type; }
   }

@@ -11,6 +11,7 @@ export interface Home {
   name: string; // how the loss sentence names it, from what the player sees: "far riverside"
   wet: number; // run seconds of standing water, draining away while the home is dry
   loss: { atSec: number; reason: string } | null;
+  sandbag?: number; // extra depth the doorstep holds back, once sandbagged
 }
 
 const COUNT = 5;
@@ -140,6 +141,6 @@ export function waterOnHome(home: Home, n: number, depth: Float32Array): number 
  */
 export function soakHome(home: Home, n: number, depth: Float32Array, dt: number): boolean {
   if (home.loss) return false;
-  home.wet = waterOnHome(home, n, depth) >= HOME.floodDepth ? home.wet + dt : Math.max(0, home.wet - dt);
+  home.wet = waterOnHome(home, n, depth) >= HOME.floodDepth + (home.sandbag ?? 0) ? home.wet + dt : Math.max(0, home.wet - dt);
   return home.wet >= HOME.floodSeconds - 1e-9; // so time split into many ticks adds up
 }
