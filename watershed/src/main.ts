@@ -79,7 +79,7 @@ const TOUCH_DRAG_MS = 90, TOUCH_HOLD_MS = 230;
 
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
-const pointer = { x: 0, y: 0, inside: false, down: false, touch: false, since: 0, startX: 0, startY: 0, dragged: false };
+const pointer = { x: 0, y: 0, inside: false, down: false, touch: false, since: 0, startX: 0, startY: 0, dragged: false, onRoof: false };
 const pressed = new Set<number>(); // pointers on the canvas: a second finger turns the view, so the tool lets go
 let tap: { x: number; y: number } | null = null; // where a press began, while it can still plant a field
 
@@ -144,11 +144,12 @@ function bindBrush(surface: HTMLElement) {
     pointer.startX = e.clientX;
     pointer.startY = e.clientY;
     pointer.dragged = false;
+    pointer.onRoof = surface === valley && edgeLights.pressingRoof;
     tap = null;
     if (e.button !== 0 || pressed.size > 1) return;
     surface.setPointerCapture(e.pointerId);
     if (surface === valley && tool === "plant") {
-      if (game && game.farms.length < MAX_FARMS) tap = { x: e.clientX, y: e.clientY };
+      if (!pointer.onRoof && game && game.farms.length < MAX_FARMS) tap = { x: e.clientX, y: e.clientY };
     } else pointer.down = true;
   });
   surface.addEventListener("pointerup", release);
@@ -267,8 +268,18 @@ const hud = createHud(root, {
 });
 const focus = createHomeFocus(camera, controls);
 valley.addEventListener("pointerdown", focus.cancel);
-const edgeLights = createEdgeLights(valley, camera, TAP_SLOP, id => {
-  if (game?.mode === "playing" && markers) focus.aim(markers.roof(id));
+function onHome(x: number, y: number) {
+  return !!markers && !homeMap.open && focus.hit(markers, x, y);
+}
+const edgeLights = createEdgeLights(valley, camera, TAP_SLOP, {
+  aim(id) {
+    if (game?.mode === "playing" && markers) focus.aim(id, markers.roof(id));
+  },
+  onHome,
+  back() {
+    cancelTool();
+    focus.back();
+  },
 });
 const homeMap = createHomeMap(root, camera, {
   n: N,
@@ -317,7 +328,12 @@ renderer.setAnimationLoop(() => {
 
   const brush = homeMap.brush ?? tool;
   const radius = homeMap.open ? DETAIL_RADIUS : BRUSH_RADIUS;
-  const hit = (canEdit() || homeMap.brush) && (brush !== "plant" || (game?.farms.length ?? 0) < MAX_FARMS) ? pick() : null;
+  // Reserve a tap on the focused roof. A deliberate drag still paints in planning.
+  const overRoof = pointer.inside && !pointer.down && onHome(pointer.x, pointer.y);
+  const cursor = overRoof ? "pointer" : "";
+  if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
+  const editing = (canEdit() || homeMap.brush) && !(pointer.down && pointer.onRoof && !pointer.dragged);
+  const hit = editing && !overRoof && (brush !== "plant" || (game?.farms.length ?? 0) < MAX_FARMS) ? pick() : null;
   markers?.ring(hit, (brush === "plant" ? FARM_RADIUS + 1 : radius) / CELL);
   const delay = pointer.dragged ? TOUCH_DRAG_MS : TOUCH_HOLD_MS;
   if (pointer.down && hit && brush !== "plant" && (!pointer.touch || t0 - pointer.since > delay)) {
