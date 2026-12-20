@@ -3,6 +3,7 @@ import { basin, key } from "./place.ts";
 import * as THREE from "three/webgpu";
 import { attribute, cameraPosition, cross, dFdx, dFdy, dot, float, Fn, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, uv, varying, vec2, vec3 } from "three/tsl";
 import { field, groundLight, storm } from "./atmosphere.ts";
+import { yardMap } from "./yard.ts";
 import { fractures } from "./stone.ts";
 
 const sectionHeight = 64;
@@ -287,6 +288,10 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   detail = detail.mul(0.54).add(mix(pebble, bedrock.slope, bare));
   detail = detail.add(vec3(fineGrain.r, 0, fineGrain.g).mul(soilDetail.mul(1.24)));
   if (contact) {
+    const yard = texture(yardMap, vec2(uv().x, uv().y.oneMinus()));
+    const worn = yard.r.mul(smoothstep(.78, .98, n.y)).mul(dirt.b.mul(1.35).add(.86)).clamp();
+    const path = basin ? vec3(.65, .40, .21) : vec3(.38, .285, .17);
+    land = mix(land, path.mul(variation).mul(fineGrain.b.add(1)), worn.mul(.81)).mul(yard.g.oneMinus());
     const shade = contact.mul(dirt.b.mul(0.83).add(1)).clamp();
     land = land.mul(mix(vec3(1), vec3(0.18, 0.21, 0.23), shade));
   }

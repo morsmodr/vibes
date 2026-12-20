@@ -12,6 +12,7 @@ import { gridGeometry, waterDepth } from "./land.ts";
 import { storm } from "./atmosphere.ts";
 import { basin, key } from "./place.ts";
 import { chimneySmoke } from "./smoke.ts";
+import { markYards } from "./yard.ts";
 import { houseTexture, village } from "./architecture.ts";
 
 const BRUSH = "#ff4f93";
@@ -139,6 +140,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   scene.add(ring);
   primeCrops(scene);
 
+  const markYard = markYards(n, cell, basin);
   const cottage = village(key, basin), finishes = houseTexture(), bags = bagRing();
   // Match gridGeometry's diagonal even on a freshly moved bank.
   function surface(u: number, v: number) {
@@ -249,6 +251,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     const cos = Math.cos(yaw) / cell, sin = Math.sin(yaw) / cell;
     const site = cottage(h.id, (x, z) =>
       surface(h.x + cos * x + sin * z, h.y + cos * z - sin * x) - heightAt(h.x, h.y));
+    markYard(h.x, h.y, yaw, site);
     const house = new THREE.Mesh(site.shape, material);
     const wall = new THREE.Mesh(bags, material);
     wall.visible = false;
