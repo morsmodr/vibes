@@ -1,6 +1,6 @@
 // One post-warmup snapshot. No game loop, tools, clock or worker.
 import "../style.css";
-import { key } from "./place.ts";
+import { basin, key, requested } from "./place.ts";
 import { ivec2, textureLoad } from "three/tsl";
 import { createWorld } from "../game.ts";
 import { createStage, SIZE } from "./stage.ts";
@@ -16,6 +16,8 @@ const { renderer, scene, camera, controls, setRain, render } = await createStage
 const { sim } = createWorld(256, seed);
 const { n, terrain, depth } = sim;
 const { texture } = createLand(scene, n, SIZE / n, terrain);
+const leftBank = basin && requested === 42;
+if (leftBank && params.has("cliff")) await (await import("./cliff.ts")).cliff(scene, terrain);
 const water = floatTexture(n, depth);
 const current = currentTexture(n);
 packCurrent(sim, current.data);
@@ -33,13 +35,30 @@ const still = params.has("still");
 // The initial render seats the camera over the river. Apply the two
 // repeatable inspection angles only after that pivot has settled.
 let inspection = still ? params.get("shot") : null;
+let orbitBank = false;
 let last = performance.now();
 renderer.setAnimationLoop(() => {
   const now = performance.now();
   controls.update();
   setRain(rain, still ? 0 : Math.min(0.1, (now - last) / 1000));
   last = now;
-  render();
+  // Use the regular first frame to place vegetation, water and shadows.
+  // The planning camera tracks the valley floor, so release its height
+  // constraint for an orbit about the cliff instead of the river.
+  if (!orbitBank && leftBank && inspection === "bank") {
+    if (!render()) return;
+    camera.position.set(-12, 10, 12);
+    camera.fov = 43;
+    controls.target.set(-44, 22, -25);
+    controls.minDistance = 15;
+    controls.maxPolarAngle = 1.92;
+    controls.update();
+    orbitBank = true;
+  }
+  if (orbitBank) {
+    camera.clearViewOffset();
+    renderer.render(scene, camera);
+  } else render();
   if (inspection === "close" || inspection === "aerial") {
     if (inspection === "close") camera.position.setFromSphericalCoords(39, 1.12, 3.8);
     else camera.position.setFromSphericalCoords(164, 0.5, 0);
