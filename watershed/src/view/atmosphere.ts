@@ -1,12 +1,15 @@
 import { basin } from "./place.ts";
 import { bearing, elevation, pitch, warmth, wind as drift } from "./light.ts";
 import * as THREE from "three/webgpu";
-import { cameraPosition, float, fog, length, mix, normalize, positionLocal, positionWorld, screenUV, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
+import { cameraPosition, cameraProjectionMatrix, modelViewMatrix, vec4, varying, float, fog, length, mix, normalize, positionLocal, positionWorld, screenUV, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
 
 // A seamless bank of cloud, built once. Each octave wraps across both edges.
 function cloudMap() {
   const size = 256;
   const sum = new Float32Array(size * size);
+  // Keep the short wavelengths separately. Ground and water can reuse
+  // the same sample without inheriting the four large cloud shapes.
+  const fine = new Float32Array(size * size);
   let seed = 31;
   const ease = (v: number) => v * v * (3 - 2 * v);
   for (let period = 4, weight = 0.46; period <= 128; period *= 2, weight *= 0.56) {
@@ -19,8 +22,10 @@ function cloudMap() {
     for (let i = 0; i < sum.length; i++) {
       const u = (i % size) * period / size, v = Math.floor(i / size) * period / size;
       const x = Math.floor(u), y = Math.floor(v), f = ease(u - x);
-      sum[i] += weight * lerp(lerp(at(x, y), at(x + 1, y), f),
+      const octave = weight * lerp(lerp(at(x, y), at(x + 1, y), f),
         lerp(at(x, y + 1), at(x + 1, y + 1), f), ease(v - y));
+      sum[i] += octave;
+      if (period >= 16) fine[i] += octave - weight * 0.5;
     }
   }
   // Pack the periodic gradients alongside the height. The river samples
@@ -33,7 +38,7 @@ function cloudMap() {
     data[4 * i] = sum[i] * 255;
     data[4 * i + 1] = THREE.MathUtils.clamp(128 + 3100 * dx, 0, 255);
     data[4 * i + 2] = THREE.MathUtils.clamp(128 + 3100 * dy, 0, 255);
-    data[4 * i + 3] = 255;
+    data[4 * i + 3] = THREE.MathUtils.clamp(128 + fine[i] * 800, 0, 255);
   }
   const t = new THREE.DataTexture(data, size, size);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -72,23 +77,98 @@ export const groundLight = mix(basin ? vec3(0.17, 0.23, 0.50) : vec3(0.113, 0.22
 
 const pale = uniform(new THREE.Color());
 const amber = basin ? vec3(1.86, 0.73, 0.22) : vec3(1.83, 1.08 - 0.29 * warmth, 0.4 - 0.18 * warmth);
-// Anchor the sun break to the same light column as the working ground.
-const gapCentre = cloudUV(cameraPosition.add(lowSun.mul(182)));
+// The upper deck sits far beyond the ridge. Intersect a world-space
+// ray with a gently curved layer, rather than sliding a sky texture by the
+// full camera offset. Keep the break aligned to the original valley light.
+const curvature = 4100;
+const base = 620;
+const fromSun = Math.sqrt(elevation * elevation * curvature ** 2 + 2 * curvature * (base - 68)) - curvature * elevation;
+const origin = vec3(10, 68, 156);
+const opening = cloudUV(origin.add(lowSun.mul(182)));
+const skyScale = (182 / 360) / fromSun;
+const gapCentre = opening.add(cameraPosition.xz.sub(origin.xz).mul(skyScale));
 
-export function skyColor(direction: THREE.Node<"vec3">) {
-  const cover = cloud(direction.xy.sub(lowSun.xy).mul(vec2(1.45, 2.4)).add(gapCentre)).sub(storm.mul(0.23));
-  const opening = smoothstep(0.31, 0.65, cover).oneMinus();
-  const radius = length(direction.sub(lowSun));
-  const halo = sunshine.mul(radius.mul(-4.3).exp().mul(opening.mul(0.32).add(0.79)));
+function shell(ray: THREE.Node<"vec3">) {
+  const slope = ray.y.max(-0.08).mul(curvature);
+  const height = float(base).sub(cameraPosition.y).max(1);
+  const distance = slope.mul(slope).add(height.mul(2 * curvature)).sqrt().sub(slope);
+  return gapCentre.add(ray.xz.mul(distance).sub(lowSun.xz.mul(fromSun)).mul(skyScale));
+}
+
+function clearSky(ray: THREE.Node<"vec3">, radius: THREE.Node<"float">) {
+  const blue = basin ? vec3(0.22, 0.31, 0.47) : vec3(0.078, 0.22, 0.43);
+  const zenith = mix(blue, vec3(0.053, 0.087, 0.146), storm);
+  const sky = mix(pale.rgb.mul(1.07), zenith, smoothstep(0.02, 0.42, ray.y));
+  const glow = radius.mul(-4.6).exp().mul(sunshine);
   const disc = smoothstep(0.011, 0.018, radius).oneMinus();
-  const shelf = smoothstep(0.06, 0.22, direction.y.add(cover.sub(0.5).mul(0.53)));
-  const sky = pale.mul(opening.mul(0.83).add(0.48)).mul(storm.mul(shelf).mul(-0.64).add(1));
-  return mix(sky, amber, halo.min(1)).add(disc.add(radius.mul(-30).exp().mul(0.45)).mul(sunshine));
+  return mix(sky, amber, glow.min(1)).add(disc.add(radius.mul(-26).exp().mul(0.67)).mul(sunshine));
+}
+
+// One representative sample for the reflected sky and distant mist.
+export function skyColor(ray: THREE.Node<"vec3">) {
+  const radius = length(ray.sub(lowSun));
+  const cover = cloud(shell(ray));
+  const edge = smoothstep(-0.029, 0.16, ray.y);
+  const shade = mix(smoothstep(0.04, 0.31, radius).mul(0.32), edge.mul(0.74).add(0.12), storm);
+  const dim = smoothstep(0.52, 0.806, cover).mul(shade);
+  return clearSky(ray, radius).mul(dim.oneMinus());
+}
+
+// Integrate back to front. The cloud core blocks the low sun, while
+// shallower edges let warm light through to the shaded base.
+function cloudBank(ray: THREE.Node<"vec3">) {
+  const radius = length(ray.sub(lowSun));
+  const sky = clearSky(ray, radius);
+  const center = shell(ray).add(wind);
+  const backlight = radius.mul(-3.2).exp();
+  const gap = smoothstep(0.035, 0.221, radius).oneMinus().mul(sunshine);
+  const detail = texture(field, center.mul(4.19).sub(wind.mul(0.54))).r.sub(0.5);
+  const threshold = float(0.509).sub(storm.mul(0.072)).add(clearing.mul(0.043))
+    .add(gap.mul(0.138)).sub(detail.mul(0.34));
+  const scud = texture(field, center.mul(3.43).add(detail.mul(0.13)).sub(wind.mul(0.5))).a.sub(0.5);
+  const shade = mix(basin ? vec3(0.192, 0.145, 0.166) : vec3(0.092, 0.135, 0.227),
+    vec3(0.018, 0.03, 0.057), storm);
+  const silver = mix(vec3(0.83, 0.845, 0.88), amber, backlight.mul(1.27).min(1));
+  const light = mix(vec3(0.179, 0.225, 0.29), silver, sunshine.min(1));
+  let colour = sky;
+  for (let i = 0; i < 4; i++) {
+    const h = 0.91 - i * 0.604;
+    const uv = center.add(ray.xz.mul(h * 0.034)).add(wind.mul(h * 0.14));
+    // The fine band rides with its layer, including when the eye moves.
+    const layer = texture(field, uv);
+    const flakes = layer.a.sub(0.5);
+    const density = layer.r.add(flakes.mul(0.36)).add(scud.mul(0.21));
+    const depth = density.sub(threshold).sub(h * h * 0.126);
+    const alpha = smoothstep(-0.032, 0.074, depth).mul(0.82);
+    const sunward = texture(field, uv.add(lowSun.xz.mul(0.041))).r;
+    const penetration = threshold.sub(sunward).add(density.sub(sunward).mul(0.66));
+    const rim = smoothstep(-0.11, 0.156, penetration.add(h * 0.067).add(scud.mul(0.18)));
+    const shine = rim.mul(0.83).add(backlight.mul(0.34).mul(sunshine))
+      .add(flakes.mul(0.25)).add(0.04).sub(depth.mul(0.28)).max(0);
+    colour = mix(colour, shade.add(light.mul(shine)), alpha);
+  }
+  const lit = mix(sky, colour, smoothstep(-0.03, 0.162, ray.y).mul(0.89).add(0.11));
+  // Preserve colour around the disc when a narrow display crops the sky.
+  const excess = lit.sub(0.73).max(0);
+  return lit.sub(excess).add(excess.div(excess.mul(2.7).add(1)));
 }
 
 export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   pale.value = sky;
-  scene.backgroundNode = skyColor(normalize(positionLocal));
+  // Draw at far depth after opaque ground. Hidden sky pixels never need
+  // cloud integration. Keep the sky fixed to world directions as we orbit.
+  const material = new THREE.NodeMaterial();
+  material.side = THREE.BackSide;
+  material.depthWrite = false;
+  material.fog = false;
+  const view = modelViewMatrix.mul(vec4(positionLocal, 0));
+  const clip = cameraProjectionMatrix.mul(vec4(view.xyz, 1));
+  material.vertexNode = clip.setZ(clip.w);
+  material.colorNode = cloudBank(normalize(positionLocal));
+  const dome = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), material);
+  dome.frustumCulled = false;
+  dome.renderOrder = 1000;
+  scene.add(dome);
   const delta = positionWorld.sub(cameraPosition);
   const ray = normalize(delta);
   const distance = length(delta);
@@ -102,24 +182,33 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
     .mul(smoothstep(0.35, 1.24, fan.add(0.28).abs()).oneMinus())
     .mul(smoothstep(60, 200, distance)).mul(smoothstep(-0.3, 0.5, ray.z.negate()));
   const fringe = smoothstep(0.34, 0.69, length(screenUV.sub(0.5)));
-  const mist = cloud(ray.xy.mul(vec2(0.7, 1.9)).add(cameraPosition.xz.div(410)));
+  // The lower vapour belongs to the valley. Use the actual air column
+  // in front of that slope, so an orbit reveals the opposite side of it.
+  const air = cameraPosition.add(ray.mul(distance.min(310)));
+  const mist = cloud(air.xz.div(480).add(air.y.mul(0.003)));
   const vapour = smoothstep(0.4, 0.68, mist).mul(fringe).mul(0.34).mul(smoothstep(39, 138, distance));
   // Cool vapour pools below the snow line. Keep summits clear of the
   // lower bank so that successive ridgelines separate even in backlight.
   const height = smoothstep(36, 145, positionWorld.y);
-  const fogDistance = distance.mul(storm.mul(0.82).add(1)).mul(height.mul(-0.39).add(1));
+  // Looking down, the sight line crosses less of the dense valley air.
+  const across = smoothstep(-0.95, -0.14, ray.y);
+  const fogDistance = distance.mul(storm.mul(0.82).add(1)).mul(height.mul(-0.39).add(1))
+    .mul(across.mul(0.45).add(0.55));
   const haze = smoothstep(134, 1080, fogDistance).pow(0.84);
   // Advect a descending rain curtain through the back of the valley.
-  const shower = cloud(ray.xy.mul(vec2(1.28, 0.31)).add(vec2(clock.mul(0.005), clock.mul(0.025))));
+  const shower = cloud(air.xz.div(290).add(vec2(clock.mul(0.005), air.y.mul(0.001).add(clock.mul(0.025)))));
   const curtain = smoothstep(0.61, 0.83, shower).mul(storm)
     .mul(smoothstep(146, 362, distance)).mul(0.56);
   const lowMist = smoothstep(0.22, 0.68, mist).mul(smoothstep(215, 445, distance))
-    .mul(smoothstep(15, 75, positionWorld.y).oneMinus()).mul(0.30);
+    .mul(smoothstep(15, 75, positionWorld.y).oneMinus()).mul(across.mul(0.19).add(0.11));
   const light = sunshine.mul(beams.mul(0.53).add(away.mul(-8).exp().mul(0.35)));
   const rainLight = pale.rgb.mul(vec3(0.61, 0.73, 0.92)).mul(curtain.mul(0.91).add(1));
   // Fade distant ridge edges into their local sky, including storm fronts.
   const horizon = smoothstep(560, 1250, distance.mul(storm.mul(0.78).add(1)));
   const cool = mix(rainLight, skyColor(ray), horizon.max(smoothstep(-0.09, 0.049, ray.y).mul(storm.pow(4))));
-  const veil = mix(cool, amber, light.mul(1.85).min(1));
-  scene.fogNode = fog(veil, mix(haze, float(1), vapour.add(lowMist).add(curtain).add(light).min(1)));
+  // Only the sunbeams and screen-edge wisps need pixel-scale variation.
+  // Carry the broad haze colour and opacity in one interpolated value.
+  const bank = varying(vec4(cool, mix(haze, float(1), lowMist.add(curtain))));
+  const veil = mix(bank.rgb, amber, light.mul(1.85).min(1));
+  scene.fogNode = fog(veil, mix(bank.a, float(1), vapour.add(light).min(1)));
 }
