@@ -10,6 +10,11 @@ let dismissed = new URLSearchParams(location.search).has("still");
 let revealing = false;
 let preview: ReturnType<typeof opening> | undefined;
 let stop = () => {};
+// During the dissolve follow the actual rendered eye, including eased
+// frame steps after a late frame. Do not run a second landing clock.
+type Eye = ReturnType<typeof eyeAt>;
+let follow: ((eye: Eye) => void) | undefined;
+export function matchEye(eye: Eye) { follow?.(eye); }
 const timestamp = () => Number(document.timeline.currentTime ?? performance.now());
 
 function frame() {
@@ -118,7 +123,8 @@ export function firstPaint() {
   if ("transferControlToOffscreen" in HTMLCanvasElement.prototype && typeof Worker !== "undefined") {
     try {
       const worker = new Worker(new URL("./approach.worker.ts", import.meta.url), { type: "module" });
-      stop = () => worker.terminate();
+      follow = eye => worker.postMessage({ eye });
+      stop = () => { follow = undefined; worker.terminate(); };
       const canvas = ground.transferControlToOffscreen();
       let snapshot: Float32Array | undefined;
       worker.onerror = fallback;
@@ -211,7 +217,7 @@ export function descent(route: () => Course, remaining: (tilt: number, distance:
       revealing = true;
       // The last wisps still glide on the compositor. Retire the
       // worker and its WebGL context as soon as the valley is opaque.
-      preview.reveal().onfinish = () => { stop(); stop = () => {}; };
+      preview.reveal(elapsed).onfinish = () => { stop(); stop = () => {}; };
       window.dispatchEvent(new Event("watershed-settling"));
       performance.mark("watershed-flight");
       return land(0, eye);

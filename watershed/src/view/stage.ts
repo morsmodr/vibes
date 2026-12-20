@@ -2,7 +2,7 @@ import { compileShadows, compileOutput } from "./warmup.ts";
 import { bearing, pitch, warmth } from "./light.ts";
 import { landing } from "./landing.ts";
 import { eyeAt, overscan, course } from "./approach.ts";
-import { descent, firstPaint, showSummits } from "./flyover.ts";
+import { descent, firstPaint, showSummits, matchEye } from "./flyover.ts";
 import { basin, study } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
 
@@ -113,6 +113,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         controls.target.y + Math.sin(tilt) * distance, controls.target.z + Math.cos(angle) * radius);
       camera.lookAt(controls.target);
       camera.updateMatrixWorld();
+      const { x: cx, y: cy, z: cz } = controls.target;
+      matchEye({ x: camera.position.x - cx, y: camera.position.y, z: camera.position.z - cz, cx, cy, cz });
       if (t === 1) fly = undefined;
     });
     controls.update();
@@ -167,19 +169,21 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   // Compile the real terrain, range and sky materials during warm-up.
   // A delayed bundle can miss this window, in which case compile once below.
   // Start the output transform before the worker even delivers the grid.
-  const output = fallback && !study ? compileOutput(renderer).catch(() => undefined) : undefined;
+  const output = !study ? compileOutput(renderer).catch(() => undefined) : undefined;
   let groundPass: Promise<void> | undefined;
   scene.userData.primeGround = (dry: () => boolean) => {
     if (startup !== "idle") return;
     performance.mark("watershed-ground-compiling");
-    const compiled = output ? output.then(yieldTask).then(() => renderer.compileAsync(scene, camera))
-      : renderer.compileAsync(scene, camera);
+    const compiled = Promise.resolve(output).then(() => renderer.compileAsync(scene, camera));
     groundPass = compiled
-      .then(() => {
+      .then(async () => {
         performance.mark("watershed-ground-shaders");
         if (!dry() || startup !== "idle" || fallback || still.matches || !globalThis.createImageBitmap) return;
         // Render the real ranges through the same lens as the dry grid.
         // Nothing here changes the fitted orbit or waits for the readback.
+        // The early survey also casts shadows and runs output conversion.
+        await compileShadows(renderer, scene, sun);
+        if (!dry() || startup !== "idle") return;
         const survey = camera.clone();
         const eye = eyeAt(0);
         survey.position.set(eye.x, eye.y, eye.z);
@@ -202,10 +206,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       else if (output) await output;
       performance.mark("watershed-compiling");
       await renderer.compileAsync(scene, camera);
-      if (fallback) {
-        performance.mark("watershed-shadows");
-        await compileShadows(renderer, scene, sun);
-      }
+      performance.mark("watershed-shadows");
+      await compileShadows(renderer, scene, sun);
       performance.mark("watershed-compiled");
       await yieldTask();
       performance.mark("watershed-submitting");

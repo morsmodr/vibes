@@ -180,8 +180,11 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
         const scale = 1.035 / (1 - .76 * t);
         const enter = Math.min(1, t / .41);
         const pass = Math.min(1, (1 - t) / (i ? .4 : .31));
+        // Thin the low deck after crossing it. At full opacity it hid
+        // the approaching river until the renderer happened to be ready.
+        const density = i ? 1 : 1 - .62 * alpha(Math.min(1, Math.max(0, (t - .36) / .35)));
         return {
-          offset, opacity: alpha(enter) * alpha(pass),
+          offset, opacity: alpha(enter) * alpha(pass) * density,
           transform: `translateX(${wind * (scale - 1) * 2}%) scale(${scale})`,
         };
       }), { duration, fill: "both", delay: i ? -duration * (.045 + i / 3) : 0 });
@@ -198,15 +201,18 @@ export function opening({ basin, key, bearing }: Valley, wind: number, animate: 
     fading = true;
     title.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, fill: "forwards" });
   }
-  function reveal() {
+  function reveal(elapsed: number) {
+    // Long arrivals expose the riverbed in clear air. Hold the near
+    // material longer while the sky and upper slopes come into focus.
+    const duration = 360 + 210 * alpha(Math.min(1, Math.max(0, (elapsed - 2000) / 4700)));
     clearTitle();
     // Clear the skyline first. Keep the last low wisp over the river.
     backdrop.style.maskImage = "linear-gradient(transparent, transparent 29%, black 69%, black)";
     backdrop.style.maskSize = "100% 350%";
     backdrop.animate([{ maskPosition: "0 100%" }, { maskPosition: "0 0%" }],
-      { duration: 480, fill: "both", easing: "ease-out" });
+      { duration: duration * 1.4, fill: "both", easing: "ease-in-out" });
     const fade = backdrop.animate([{ opacity: 1 }, { opacity: 0 }],
-      { duration: 340, easing: "ease-in-out", fill: "forwards" });
+      { duration, easing: "ease-in-out", fill: "forwards" });
     mist.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 630, easing: "cubic-bezier(.32,.02,.57,1)", fill: "forwards" });
     return fade;
   }
