@@ -124,6 +124,10 @@ export function scatter(mesh: THREE.InstancedMesh, indices: number[], n: number)
     for (let j = mesh.count - 1; j >= 0; j--) {
       const i = indices[j], x = i % n - rect.x0, y = Math.floor(i / n) - rect.y0;
       if (x < -1 || y < -1 || x > rect.w || y > rect.h) continue;
+      // Disc-shaped edits and planting beds leave their corners intact.
+      // Vary the last half-cell to break up a hard line of surviving scrub.
+      const radius = (rect.w - 1) * .5;
+      if (rect.w === rect.h && Math.hypot(x - radius, y - radius) > radius + .55 + .35 * Math.sin(i * 17)) continue;
       // Fill the hole with the last instance, keeping the draw compact.
       const last = --mesh.count;
       indices[j] = indices[last];

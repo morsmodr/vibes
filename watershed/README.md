@@ -20,6 +20,8 @@ npm run dev
 Open the printed URL.
 
 - **Tools:** Dig (1), Fill (2), Plant a field (3). Left drag or one finger uses the tool. Right drag or two fingers turn the view. Scroll or pinch zooms.
+- **Planting.** Select Plant a field and tap dry ground. The outline shows the proposed crop and row direction. Tap another spot to compare or press **Plant** to spend the quoted earth. A dashed outline explains why the spot is blocked. Escape or the close button cancels.
+- **Growing conditions.** The original ground sets the extra yield earned while damp. Water within ten cells helps now, but may move. The outlook uses the current water level and this season’s forecast. It cannot predict a future diversion. Alpine grows rye, hay and vines. Basin grows maize, chiles and alfalfa. All six share the same growth, harvest and loss rules.
 - **Looking closer.** During planning, tap a cottage or its symbol to zoom in. Tap it again to return. If you visit several homes, each return takes you back one view. A tap spends no earth. Drag to draw with Dig or Fill.
 - **Sandbags.** You have three for the year. While water moves, tap a home to raise its doorstep for the rest of the year. Each home can take one. Look for amber windows and ripples as water rises. Tapping an amber edge light places a bag and turns the camera toward that home. A ring of bags stays around the cottage. Deep water can still flood it.
 - **Follow the water.** Tap a roof during planning. Blue arrows show the strongest local flow into that home last season, or during the spell that flooded it. Before the first rain there is no flow history. For an overview, tap the home count during planning or at year-end.

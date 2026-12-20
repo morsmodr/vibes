@@ -10,7 +10,8 @@ import type { Comparison, UntouchedLoss } from "./comparison.worker.ts";
 import { MAX_HEIGHT, type Rect } from "./terrain.ts";
 import { rainAt, SEASON_SECONDS, type Phase } from "./weather.ts";
 import { MAX_RAIN } from "./hud/year.ts";
-import { FARM_RADIUS, MAX_FARMS } from "./farms.ts";
+import { createPlanting } from "./hud/planting.ts";
+import { MAX_FARMS } from "./farms.ts";
 import { challengeAt, recordResult, type Result } from "./daily.ts";
 import { createStage, SIZE } from "./view/stage.ts";
 import { createLand, floatTexture, type Land } from "./view/land.ts";
@@ -76,8 +77,9 @@ function heightAt(x: number, y: number) {
 function applyPatch(rect: Rect) {
   if (!terrain || !land) return;
   edits++;
+  planting.clear();
   land.patch(rect);
-  markers?.reseat();
+  markers?.reseat(rect);
 }
 
 // --- Tools ---
@@ -142,7 +144,7 @@ function bindBrush(surface: HTMLElement) {
 
   surface.addEventListener("contextmenu", (e) => e.preventDefault());
   surface.addEventListener("pointermove", (e) => {
-    Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true });
+    Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true, touch: e.pointerType === "touch" });
     if (pointer.down && Math.hypot(e.clientX - pointer.startX, e.clientY - pointer.startY) > TAP_SLOP) pointer.dragged = true;
     if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > TAP_SLOP) tap = null;
   });
@@ -150,9 +152,8 @@ function bindBrush(surface: HTMLElement) {
   surface.addEventListener("pointerdown", (e) => {
     if (surface === valley ? !canEdit() : !homeMap.brush) return;
     pressed.add(e.pointerId);
-    Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true });
+    Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true, touch: e.pointerType === "touch" });
     pointer.down = false;
-    pointer.touch = e.pointerType === "touch";
     pointer.since = performance.now();
     pointer.startX = e.clientX;
     pointer.startY = e.clientY;
@@ -173,7 +174,7 @@ function release(e: PointerEvent) {
   pointer.down = false;
   const hit = tap && e.type === "pointerup" && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= TAP_SLOP
     ? pick() : null;
-  if (hit && canEdit()) act({ type: "plant", ...hit });
+  if (hit && canEdit()) planting.pin(hit);
   tap = null;
   if (e.pointerType === "touch") pointer.inside = false; // a finger does not hover
 }
@@ -304,7 +305,8 @@ function workerSim() {
     } else if (msg.type === "runoff") {
       traces = msg.traces;
     } else if (msg.type === "quoted") {
-      price.quoted(msg);
+      if (msg.id < 0) planting.quoted(msg);
+      else price.quoted(msg);
     } else if (msg.type === "stats") {
       stats = msg.stats;
     }
@@ -390,6 +392,7 @@ window.addEventListener("watershed-settling", revealHud, { once: true });
 
 const send = workerSim();
 const price = createPrice(send);
+const planting = createPlanting(root, camera, half, heightAt, send, canEdit);
 const act = (action: Action) => send({ type: "action", action });
 compareValley();
 window.addEventListener("pagehide", e => {
@@ -434,7 +437,7 @@ renderer.setAnimationLoop(() => {
   if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
   const editing = (canEdit() || homeMap.brush) && !(pointer.down && pointer.onRoof && !pointer.dragged);
   const hit = editing && !overRoof && (brush !== "plant" || (game?.farms.length ?? 0) < MAX_FARMS) ? pick() : null;
-  markers?.ring(hit, (brush === "plant" ? FARM_RADIUS + 1 : radius) / CELL);
+  markers?.ring(brush === "plant" ? null : hit, radius / CELL);
   const delay = pointer.dragged ? TOUCH_DRAG_MS : TOUCH_HOLD_MS;
   if (pointer.down && hit && brush !== "plant" && (!pointer.touch || t0 - pointer.since > delay)) {
     act({ type: brush, ...hit, radius, amount: BRUSH_RATE * dt });
@@ -471,6 +474,7 @@ renderer.setAnimationLoop(() => {
   if (homeMap.open) renderer.render(scene, homeMap.camera);
   else if (game) render();
   // Project with the final camera for this frame, including the orbit and zoom.
+  planting.update(canEdit() && brush === "plant" && !!game && game.farms.length < MAX_FARMS, pointer.touch || pressed.size ? null : hit);
   guides.paint(edits);
   price.update(homeMap.open ? homeMap : guides, brush, edits, pointer.down);
   if (game?.mode === "playing" && markers) {

@@ -12,7 +12,7 @@ const TOOLS: [Tool, string][] = [["dig", "Dig"], ["fill", "Fill"], ["plant", "Pl
 const hints = {
   dig: "Drag to lower the ground and guide water.",
   fill: "Drag to raise the ground and hold water back.",
-  plant: "Tap level ground near water to grow a crop.",
+  plant: "Tap dry ground to preview a crop, then confirm with Plant.",
 };
 
 export interface HudOptions {

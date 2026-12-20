@@ -4,6 +4,7 @@
 //
 import { packCurrent, waterFrame } from "./view/current.ts";
 import { recordRunoff, type Traces } from "./hud/runoff.ts";
+import type { Proposal } from "./planting.ts";
 import { RULE_STEPS } from "./tuning.ts";
 import type { Rect } from "./terrain.ts";
 import type { Phase } from "./weather.ts";
@@ -30,7 +31,7 @@ export type FromWorker =
   | { type: "patch"; rect: Rect; data: Float32Array }
   | { type: "water"; buffer: ArrayBuffer }
   | { type: "game"; game: YearState; record?: YearRecord }
-  | { type: "quoted"; id: number; cost: number | string; left: number }
+  | { type: "quoted"; id: number; cost: number | string; left: number; field?: Proposal }
   | { type: "runoff"; traces: Traces }
   | { type: "notice"; text: string }
   | { type: "stats"; stats: Stats };
@@ -151,6 +152,11 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
   } else if (msg.type === "quote" && world) {
     const { limit, used } = world.game.earth;
     const left = limit - used;
+    if (msg.strokes.length === 1 && msg.strokes[0].type === "plant") {
+      const q = quote(world, msg.strokes[0]);
+      post({ type: "quoted", id: msg.id, cost: "problem" in q ? q.problem : q.cost, left, field: q.field });
+      return;
+    }
     let cost = 0;
     for (const action of msg.strokes) {
       const part = quote(world, action);

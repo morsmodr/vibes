@@ -1,12 +1,14 @@
 import type { Loss, YearState } from "../contract.ts";
 import * as THREE from "three/webgpu";
-import { attribute, mix, positionLocal, smoothstep, texture, uniform, uv, vec3 } from "three/tsl";
+import { attribute, positionLocal, smoothstep, texture, uniform, uv, vec3 } from "three/tsl";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { cropMesh } from "./crops.ts";
 import { FARM_RADIUS, type Farm } from "../farms.ts";
+import type { Rect } from "../terrain.ts";
 import { HOME } from "../tuning.ts";
 import { sandbags, savedHome } from "../hud/icons.ts";
 import { gridGeometry, waterDepth } from "./land.ts";
-import { groundLight, storm } from "./atmosphere.ts";
+import { storm } from "./atmosphere.ts";
 import { basin, key } from "./place.ts";
 import { chimneySmoke } from "./smoke.ts";
 import { houseTexture, village } from "./architecture.ts";
@@ -14,7 +16,6 @@ import { houseTexture, village } from "./architecture.ts";
 const BRUSH = "#ff4f93";
 const RING_POINTS = 48;
 const ROOF = 1.8;
-const FIELD = { healthy: new THREE.Color("#92bd42"), dry: new THREE.Color("#dfac45"), dead: new THREE.Color("#775438") };
 
 // Two staggered courses in a single draw, sharing the cottage's wet shading.
 function bagRing() {
@@ -37,38 +38,6 @@ function bagRing() {
     parts.push(part);
   }
   return mergeGeometries(parts);
-}
-
-// The bed and furrows are sampled on the same triangles as the terrain.
-// R holds crop coverage, G the shading within each row and A the plot edge.
-function furrows(angle: number, seed: number) {
-  const size = 192;
-  const bytes = new Uint8Array(size * size * 4);
-  const sin = Math.sin(angle), cos = Math.cos(angle);
-  const lane = 0.36 * Math.sin(seed);
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const i = 4 * (x + y * size);
-    const u = x / size * 2 - 1, v = y / size * 2 - 1;
-    const a = u * cos - v * sin;
-    const b = v * cos + u * sin - 0.055 * Math.sin(a * 3 + seed);
-    const edge = a ** 4 + (b * 1.2) ** 4 + 0.4 * (u * u + v * v);
-    const stripe = Math.cos((b + a * 0.04) * Math.PI * 16);
-    const fleck = Math.sin(7 * x + 4 * y) * Math.sin(y * 4.3 - x * 11);
-    const patch = Math.sin(a * 14 + seed) * Math.sin(b * 11 - a * 4);
-    const growth = Math.min(1, 0.79 + 0.26 * fleck + 0.19 * patch);
-    const headland = THREE.MathUtils.smoothstep(edge + 0.12 * fleck, 0.45, 0.77);
-    const track = THREE.MathUtils.smoothstep(Math.abs(a - lane), 0.003, 0.029);
-    const row = THREE.MathUtils.smoothstep(stripe, -0.91, -0.18);
-    bytes[i] = 255 * (1 - headland) * growth * row * track;
-    bytes[i + 1] = 255 * (0.65 + stripe * 0.12 + fleck * 0.13 + patch * 0.09);
-    bytes[i + 3] = edge < 0.87 + fleck * 0.16 ? 255 : 0;
-  }
-  const map = new THREE.DataTexture(bytes, size, size);
-  map.generateMipmaps = true;
-  map.minFilter = THREE.LinearMipmapLinearFilter;
-  map.magFilter = THREE.LinearFilter;
-  map.needsUpdate = true;
-  return map;
 }
 
 // A broken reflection around the foot of the cottage. Share the light pattern,
@@ -169,42 +138,50 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   scene.add(ring);
 
   const cottage = village(key, basin), finishes = houseTexture(), bags = bagRing();
+  // Match gridGeometry's diagonal even on a freshly moved bank.
+  function surface(u: number, v: number) {
+    const i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
+    const right = heightAt(i + 1, j), back = heightAt(i, j + 1);
+    if (a + b <= 1) return heightAt(i, j) * (1 - a - b) + right * a + back * b;
+    return heightAt(i + 1, j + 1) * (a + b - 1) + right * (1 - b) + back * (1 - a);
+  }
   function addField(f: Farm) {
-    const crop = uniform(FIELD.dry.clone());
-    const wet = uniform(0);
-    const material = new THREE.MeshStandardNodeMaterial({ alphaTest: 0.5, roughness: 0.91 });
-    const { x, y } = f;
-    // Run the furrows along the contour at the field margin.
-    const radius = Math.round(FARM_RADIUS / cell);
-    const margin = radius + 2;
-    const dx = heightAt(x + margin, y) - heightAt(x - margin, y);
-    const dy = heightAt(x, y + margin) - heightAt(x, y - margin);
-    const texel = texture(furrows(Math.atan2(-dx, dy) + 0.13 * Math.sin(x + y), x + y), uv());
-    const earth = vec3(0.207, 0.124, 0.049);
-    const tone = mix(earth, crop, texel.r).mul(texel.g.add(0.32));
-    material.colorNode = tone.mul(groundLight.mul(0.81).add(0.35)).mul(wet.mul(-0.51).add(1));
-    material.opacityNode = texel.a;
-    const size = radius * 2;
-    const geometry = new THREE.PlaneGeometry(size * cell, size * cell, size, size);
-    geometry.rotateX(-Math.PI / 2);
     const group = new THREE.Group(), sign = locator();
-    const plot = new THREE.Mesh(geometry, material);
-    plot.receiveShadow = true;
-    group.add(plot, sign);
+    const { x, y } = f;
+    const plot = f.plot ?? { crop: basin ? "chile" : "rye", seed: key, angle: 0 };
+    const bed = cropMesh(plot, (u, v) => surface(x + u/cell, y + v/cell) - group.position.y);
+    group.add(bed.mesh, sign);
     function seat() {
-      const floor = heightAt(x, y);
-      group.position.set((x - half) * cell, floor, (y - half) * cell);
-      const pos = geometry.attributes.position;
-      for (let j = 0; j <= size; j++) for (let i = 0; i <= size; i++) {
-        pos.setY(j * (size + 1) + i, heightAt(x + i - radius, y + j - radius) - floor + 0.045);
-      }
-      pos.needsUpdate = true;
-      geometry.computeVertexNormals();
-      geometry.computeBoundingSphere();
+      group.position.set((x - half) * cell, heightAt(x, y), (y - half) * cell);
+      bed.seat();
     }
     seat();
     scene.add(group);
-    return { group, sign, crop, wet, seat };
+    return { x, y, group, sign, seat, update: bed.update };
+  }
+
+  // Prefer a dry approach with a small step down to the path. Preserve
+  // some variation when several directions offer a gentle walk.
+  function approach(x: number, y: number) {
+    const preferred = .87 * Math.sin(x + .3*y);
+    let best = Infinity, yaw = preferred;
+    for (let i = 0; i < 16; i++) {
+      const angle = preferred + i * Math.PI / 8;
+      let score = .11 * (1 - Math.cos(angle - preferred));
+      for (const side of [-.48, 0, .48]) {
+        let previous = heightAt(x, y);
+        for (let d = 1; d <= 3; d += .5) {
+          const u = x + (Math.sin(angle)*d + Math.cos(angle)*side)/cell;
+          const v = y + (Math.cos(angle)*d - Math.sin(angle)*side)/cell;
+          const h = surface(u, v);
+          score += Math.abs(h - previous) + Math.max(0, h - previous) * .6;
+          if ((waterDepth?.[Math.round(v)*n + Math.round(u)] ?? 0) > .05) score += 5;
+          previous = h;
+        }
+      }
+      if (score < best) { yaw = angle; best = score; }
+    }
+    return yaw;
   }
 
   const lightMap = lamplight();
@@ -253,18 +230,10 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
       }
       pos.needsUpdate = spill.needsUpdate = true;
     }
-    const yaw = .87 * Math.sin(h.x + .3 * h.y);
+    const yaw = approach(h.x, h.y);
     const cos = Math.cos(yaw) / cell, sin = Math.sin(yaw) / cell;
-    const floor = heightAt(h.x, h.y);
-    // A bilinear sample can put a thin paving stone inside a bank. Use
-    // the same diagonal as gridGeometry and interpolate on its triangle.
-    const site = cottage(h.id, (x, z) => {
-      const u = h.x + cos * x + sin * z, v = h.y + cos * z - sin * x;
-      const i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
-      const right = heightAt(i + 1, j), back = heightAt(i, j + 1);
-      if (a + b <= 1) return heightAt(i, j) * (1 - a - b) + right * a + back * b - floor;
-      return heightAt(i + 1, j + 1) * (a + b - 1) + right * (1 - b) + back * (1 - a) - floor;
-    });
+    const site = cottage(h.id, (x, z) =>
+      surface(h.x + cos * x + sin * z, h.y + cos * z - sin * x) - heightAt(h.x, h.y));
     const house = new THREE.Mesh(site.shape, material);
     const wall = new THREE.Mesh(bags, material);
     wall.visible = false;
@@ -344,7 +313,6 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   }
 
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  const target = new THREE.Color();
   function locate(site: { group: THREE.Group; sign: THREE.Sprite }, kind: Sign, top: number, emphasis = 0) {
     const { sign, group } = site;
     const unit = 2 / (innerHeight * camera.projectionMatrix.elements[5]);
@@ -391,10 +359,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
       farms.forEach((f, i) => {
         const site = fields[i] ??= addField(f);
         const depth = waterDepth?.[f.y * n + f.x] ?? 0;
-        if (f.state === "dead") target.copy(FIELD.dead);
-        else target.copy(FIELD.dry).lerp(FIELD.healthy, f.health);
-        site.crop.value.lerp(target, ease);
-        site.wet.value += ((f.state === "flooded" ? 1 : Math.min(1, depth * 3)) - site.wet.value) * ease;
+        site.update(f, ease, depth);
         const lost = f.cause === "withered" ? "withered" : "lost";
         locate(site, f.state === "dead" ? lost : f.state === "flooded" ? "flood" : "crop", depth + 0.68);
       });
@@ -405,8 +370,14 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     roof(id: number, out = new THREE.Vector3()) {
       return homes[id].group.localToWorld(out.set(0, ROOF, 0));
     },
-    reseat() {
-      for (const field of fields) field.seat();
+    reseat(rect: Rect) {
+      // The nearest ground triangle can extend a cell beyond a root.
+      const reach = Math.ceil(FARM_RADIUS / cell) + 1;
+      for (const field of fields) {
+        if (field.x + reach < rect.x0 || field.x - reach >= rect.x0 + rect.w ||
+            field.y + reach < rect.y0 || field.y - reach >= rect.y0 + rect.h) continue;
+        field.seat();
+      }
       for (const house of homes) house.seat();
     },
     /** Draws the ring on the ground around a cell, with its radius in cells. Pass null to hide it. */
