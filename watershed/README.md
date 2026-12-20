@@ -1,8 +1,14 @@
 # Watershed
 
-A sandbox builder about water. Rain falls on sculptable terrain and really flows downhill. You dig channels, raise dams and place farms, and settlements thrive or wither depending on where the water goes.
+A daily water game. Everyone gets the same valley and the same year of weather, shapes the land, plants fields and watches where the water goes.
 
-Status: proof of concept. A 5-minute run: shape the land, place farms and keep them watered through a seeded year of weather. Notes are in [DESIGN.md](DESIGN.md).
+Status: proof of concept. Today's build is one 5-minute year with fields and a weather forecast, on the same valley for everyone each day. The rest of the daily challenge described in [BRIEF.md](BRIEF.md) is being built.
+
+## Read first
+
+- [BRIEF.md](BRIEF.md): what the game is for, what good looks like, and who owns which files. Read it before any work.
+- [AGENTS.md](AGENTS.md): how agents coordinate.
+- [DESIGN.md](DESIGN.md): what was measured and decided.
 
 ## Run
 
@@ -13,37 +19,17 @@ npm run dev
 
 Open the printed URL.
 
-- **Tools:** Look (1), Raise (2), Lower (3), Farm (4). Left drag uses the tool, right drag orbits, scroll zooms.
-- **Goal:** the forecast bar shows the year's weather. Rain waters every field. In calm and drought a field stays alive only with water nearby, and a flooded field drowns. Harvest grows while farms are damp.
+- **Tools:** Dig (1), Fill (2), Plant a field (3). Left drag or one finger uses the tool. Right drag or two fingers turn the view. Scroll or pinch zooms.
+- **Goal:** the curve at the bottom shows the year's weather: rain rises above the line, drying falls below it. Rain waters every field. In calm and drought a field stays alive only with water nearby, and a flooded field drowns. Harvest grows while fields are damp.
+- **Today's valley:** the plain address opens the valley for today's UTC date, the same for everyone, simulated at 256×256 on the CPU.
+- **Practice:** `?seed=123` opens a practice valley, simulated on the GPU at 512×512 where WebGPU is available.
+- **Other URL options:** `?cpu` runs as on a device without WebGPU, `?n=256` sets a practice valley's grid, `?debug` shows timings.
+- **Tests:** `npm test`.
 - **Metrics:** `npm run metrics` checks performance, simulation accuracy and balance against targets (see DESIGN.md).
-- **URL options:** `?seed=123` for a given map and weather, `?n=512` for a bigger grid. The readout shows simulation time per step.
-
-## Pillars
-
-- **One real system.** Water simulation is the game. Everything else reacts to it.
-- **Novel every play.** No two runs share a map, a climate or a set of tools.
-- **Calm to watch, tense to play.** Beautiful when idle, with decisions that matter when a storm is coming.
-
-## Mechanics
-
-- **Seeded worlds.** Each run generates terrain from a seed: alpine valleys, river deltas, desert canyons. Seeds can be shared.
-- **Weather as the opponent.** Seasons bring rain, snowmelt, drought and storms, with a short forecast so you can prepare.
-- **Living terrain.** Water erodes soil and deposits sediment, so rivers shift and floods carve new channels.
-- **Settlement needs.** Farms want steady water but drown in floods. Mills want flow. Towns downstream suffer for what you do upstream.
-- **Ecology.** Forests hold soil and slow runoff. Clear them and floods get worse.
-- **Seasonal drafts.** Each season you pick one of three new structures or abilities, so every run builds a different toolkit.
-- **Runs with goals.** A run lasts a set number of years, with a goal drawn per run (grow to a population, keep a wetland alive, survive a hundred-year flood).
 
 ## Stack
 
-- TypeScript, Vite, Three.js. Low-poly 3D with flat colors and soft light.
-- Simulation runs in Web Workers on typed arrays, so rendering stays smooth.
+- TypeScript, Vite and three.js (`WebGPURenderer`, which falls back to WebGL2).
+- Water runs in a Web Worker at 256×256 for today's valley, and on WebGPU compute at 512×512 for practice valleys.
+- Typefaces: National Park and Newsreader, both under the SIL Open Font License (`src/hud/fonts/`).
 - Static site, no backend.
-
-## Plan
-
-1. ~~Spike: water flowing over a 256×256 terrain in a worker, with timing per simulation step.~~ Done: TypeScript is fast enough.
-2. ~~Playable slice: terrain, camera, a raise/lower tool and rain.~~ Done as the proof of concept, with farms, a weather forecast and a scored run.
-3. Core loop: settlements, seasons, drafts and run goals.
-4. Beauty pass: water rendering, sky, lighting, sound.
-5. Mobile and touch controls, performance checks, static deploy.

@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en" data-phase="plan">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Watershed target frame</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=National+Park:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@1,6..72,400;1,6..72,500&display=swap" rel="stylesheet" />
+<style>
+  /* Tokens. The scene carries the colour; the interface is ink on cloud, plus one pink for the player's hand. */
+  :root {
+    --mist: #e3eaeb;      /* cloud and haze: the surface the interface is written on */
+    --peat: #1d2a27;      /* ink */
+    --melt: #5fa9b3;      /* water arriving */
+    --wheat: #d7b24a;     /* water leaving, dry ground, harvest */
+    --flag: #ff4f93;      /* survey-flag pink: everything the player does */
+    --slate: #66757c;     /* storm light */
+    --sun: #ffe9b5;       /* low sun: shafts through cloud, glint on water */
+    --sign: "National Park", "Avenir Next", "Trebuchet MS", sans-serif; /* things people made */
+    --water: "Newsreader", "Iowan Old Style", Georgia, serif;           /* water and weather, italic as on a map */
+    --bank: 148px;        /* height of the cloud bank that holds the controls */
+    --pad: 28px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--mist); color: var(--peat); font-family: var(--sign); overflow: hidden; -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--flag); outline-offset: 4px; }
+
+  #land { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .drift { animation: drift 90s linear infinite alternate; }
+  .drift.slow { animation-duration: 140s; animation-direction: alternate-reverse; }
+  @keyframes drift { from { transform: translateX(-40px); } to { transform: translateX(40px); } }
+
+  /* Storm light: the whole view cools and darkens with the weather. */
+  .light { position: fixed; inset: 0; background: var(--slate); mix-blend-mode: multiply; opacity: 0; transition: opacity 1.6s ease; pointer-events: none; }
+  [data-phase="watch"] .light { opacity: 0.62; }
+  .sun { transition: opacity 2.4s ease; }
+  [data-phase="watch"] .sun { opacity: 0; }
+  .flood { opacity: 0; transition: opacity 2.4s ease; }
+  [data-phase="watch"] .flood { opacity: 1; }
+  [data-phase="result"] .flood { opacity: 0.45; }
+
+  /* Top line: where and when on the left, what is at stake on the right. It sits on open sky. */
+  .top { position: fixed; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: flex-start; padding: 22px var(--pad); }
+  .when .day { font-size: 13px; font-weight: 600; letter-spacing: 0.01em; }
+  .when .season { font-family: var(--water); font-style: italic; font-size: 32px; line-height: 1.1; margin-top: 2px; }
+  .stakes { display: flex; align-items: center; gap: 22px; }
+  .homes { display: flex; gap: 5px; }
+  .homes svg { width: 17px; height: 17px; display: block; }
+  .homes .lost path { fill: none; stroke: var(--peat); stroke-width: 1.4; opacity: 0.55; }
+  .harvest { display: flex; align-items: baseline; gap: 7px; font-variant-numeric: tabular-nums; }
+  .harvest b { font-size: 30px; font-weight: 600; line-height: 1; }
+  .harvest span { font-size: 13px; font-weight: 500; }
+  [data-phase="watch"] .top { color: var(--mist); }
+  [data-phase="watch"] .homes path { fill: var(--mist); }
+  [data-phase="watch"] .homes .lost path { stroke: var(--mist); fill: none; }
+  .top, .homes path { transition: color 1.6s ease, fill 1.6s ease; }
+
+  /* The cloud bank: a flat band of cloud along the bottom edge. Controls and the year sit on it. */
+  .bank { position: fixed; left: 0; right: 0; bottom: 0; height: var(--bank); background: var(--mist); transition: height 0.9s cubic-bezier(0.2, 0.7, 0.2, 1), background-color 1.6s ease; }
+  .bank-edge { position: absolute; left: 0; right: 0; bottom: calc(100% - 26px); width: 100%; height: 120px; pointer-events: none; }
+  .bank-edge ellipse { fill: var(--mist); transition: fill 1.6s ease; }
+  [data-phase="watch"] .bank { background: #b9c4c8; --mist-now: #b9c4c8; }
+  [data-phase="watch"] .bank-edge ellipse { fill: #b9c4c8; }
+  [data-phase="watch"] { --bank: 104px; }
+
+  .controls { position: absolute; left: var(--pad); right: var(--pad); top: 6px; display: flex; align-items: center; gap: 34px; height: 44px; transition: opacity 0.4s ease; }
+  .tools { display: flex; gap: 26px; }
+  .tool { position: relative; font-size: 16px; font-weight: 600; padding: 10px 0 10px 16px; opacity: 0.62; }
+  .tool[aria-pressed="true"] { opacity: 1; }
+  .tool::before { content: ""; position: absolute; left: 0; top: 50%; width: 0; height: 0; margin-top: -6px; border-left: 9px solid var(--flag); border-top: 6px solid transparent; border-bottom: 6px solid transparent; transform: scaleX(0); transform-origin: left; transition: transform 0.18s ease-out; }
+  .tool[aria-pressed="true"]::before { transform: scaleX(1); }
+  .earth { display: flex; align-items: center; gap: 12px; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .earth .ticks { display: flex; gap: 3px; }
+  .earth .ticks i { width: 3px; height: 14px; background: var(--peat); }
+  .earth .ticks i.spent { opacity: 0.18; }
+  .earth b { font-size: 16px; font-weight: 600; }
+  .go { margin-left: auto; background: var(--flag); color: var(--peat); font-size: 16px; font-weight: 700; padding: 11px 20px; transition: transform 0.12s ease-out; }
+  .go:active { transform: translateY(1px); }
+  [data-phase="watch"] .controls, [data-phase="result"] .controls { opacity: 0; pointer-events: none; }
+
+  /* The year: one curve of water arriving (above the line) and water leaving (below it). */
+  .year { position: absolute; left: var(--pad); right: var(--pad); bottom: 14px; height: 78px; }
+  .year .names { position: absolute; left: 0; right: 0; top: 0; height: 18px; font-family: var(--water); font-style: italic; font-size: 14px; }
+  .year .names span { position: absolute; top: 0; }
+  .year svg { position: absolute; left: 0; bottom: 0; width: 100%; height: 58px; display: block; overflow: visible; }
+  .year .later { position: absolute; top: 18px; bottom: 0; right: 0; background: var(--mist); opacity: 0.66; transition: left 0.6s ease, background-color 1.6s ease; }
+  [data-phase="watch"] .year .later { background: #b9c4c8; }
+  .year .now { position: absolute; top: 12px; bottom: 0; width: 2px; margin-left: -1px; background: var(--flag); transition: left 0.6s ease; }
+  .year .now::before { content: ""; position: absolute; left: 2px; top: 0; border-left: 10px solid var(--flag); border-top: 6px solid transparent; border-bottom: 6px solid transparent; }
+  .weather { position: absolute; left: var(--pad); top: -40px; font-family: var(--water); font-style: italic; font-size: 34px; color: var(--mist); opacity: 0; transition: opacity 0.8s ease; }
+  [data-phase="watch"] .weather { opacity: 1; }
+
+  /* Result: the cloud rises over the valley and the year is read back on it. */
+  [data-phase="result"] { --bank: 392px; }
+  .result { position: absolute; left: var(--pad); right: var(--pad); top: 30px; bottom: 112px; display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 46ch); grid-template-areas: "sum list" "acts list"; column-gap: 72px; row-gap: 26px; align-content: start; opacity: 0; pointer-events: none; transition: opacity 0.5s ease 0.5s; }
+  [data-phase="result"] .result { opacity: 1; pointer-events: auto; }
+  .result .sum { grid-area: sum; }
+  .result ul { grid-area: list; }
+  .result .sum b { display: block; font-size: 88px; font-weight: 600; line-height: 0.9; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .result .sum span { display: block; font-size: 16px; font-weight: 500; margin-top: 10px; }
+  .result ul { list-style: none; margin: 4px 0 0; padding: 0; font-size: 16px; line-height: 1.5; }
+  .result li { padding: 9px 0; border-top: 1px solid rgb(29 42 39 / 0.16); }
+  .result li:first-child { border-top: 0; padding-top: 0; }
+  .result li em { font-family: var(--water); font-size: 17px; }
+  .result .acts { grid-area: acts; display: flex; gap: 26px; align-items: center; }
+  .result .go { margin-left: 0; }
+  .result .again { font-size: 16px; font-weight: 600; padding: 10px 0; border-bottom: 2px solid var(--peat); }
+
+  @media (max-width: 640px) {
+    :root { --pad: 18px; --bank: 204px; }
+    .top { padding-top: 16px; }
+    .when .season { font-size: 27px; }
+    .stakes { gap: 14px; }
+    .homes svg { width: 15px; height: 15px; }
+    .harvest b { font-size: 25px; }
+    .controls { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "tools tools" "earth go"; gap: 4px 16px; height: auto; top: 0; align-items: center; }
+    .tools { gap: 20px; grid-area: tools; }
+    .earth { grid-area: earth; gap: 9px; }
+    .earth .ticks i { width: 3px; height: 11px; }
+    .controls .go { grid-area: go; padding: 10px 16px; }
+    .year { height: 70px; bottom: 12px; }
+    .year svg { height: 50px; }
+    [data-phase="watch"] { --bank: 96px; }
+    [data-phase="result"] { --bank: 66vh; }
+    .result { grid-template-columns: 1fr; grid-template-areas: "sum" "list" "acts"; row-gap: 16px; top: 22px; bottom: 92px; }
+    .result .sum b { font-size: 68px; }
+    .result li { padding: 7px 0; font-size: 15px; }
+    .earth .ticks i { width: 2px; }
+    .earth .ticks { gap: 2px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .drift { animation: none; }
+    * { transition-duration: 0.01s !important; transition-delay: 0s !important; }
+  }
+</style>
+</head>
+<body>
+<svg id="land" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true"></svg>
+<div class="light"></div>
+
+<div class="top">
+  <div class="when">
+    <div class="day">Saturday 19 December</div>
+    <div class="season" id="season">Spring</div>
+  </div>
+  <div class="stakes">
+    <div class="homes" id="homes" role="img" aria-label="5 of 5 homes dry"></div>
+    <div class="harvest"><b id="harvest">0</b><span>harvest</span></div>
+  </div>
+</div>
+
+<div class="bank">
+  <svg class="bank-edge" viewBox="0 0 1600 120" preserveAspectRatio="none" aria-hidden="true"><g id="edge" class="drift slow" filter="url(#soft)"></g></svg>
+  <div class="weather" id="weather">Storm</div>
+
+  <div class="controls">
+    <div class="tools" role="group" aria-label="Tools">
+      <button class="tool" aria-pressed="true">Dig</button>
+      <button class="tool" aria-pressed="false">Fill</button>
+      <button class="tool" aria-pressed="false">Plant a field</button>
+    </div>
+    <div class="earth" aria-label="62 of 100 earth left"><span class="ticks" id="ticks"></span><span><b>62</b> earth left</span></div>
+    <button class="go" id="go">Start spring</button>
+  </div>
+
+  <div class="result">
+    <div class="sum"><b>348</b><span>harvest, with 4 of 5 homes dry</span></div>
+    <ul>
+      <li>The riverside field drowned in the first <em><i>spring rain</i></em>.</li>
+      <li>Three upland fields withered in the second <em><i>summer drought</i></em>.</li>
+      <li>The mill home flooded when the <em><i>autumn storm</i></em> topped the east bank.</li>
+    </ul>
+    <div class="acts"><button class="go" id="copy">Copy result</button><button class="again">Play again</button></div>
+  </div>
+
+  <div class="year" id="year" role="img" aria-label="The year's weather: rain above the line, drying below it">
+    <div class="names"><span style="left:0">Spring</span><span style="left:33.333%">Summer</span><span style="left:66.667%">Autumn</span></div>
+    <svg viewBox="0 0 300 58" preserveAspectRatio="none"><path id="wet" fill="var(--melt)" /><path id="dry" fill="var(--wheat)" /><rect x="0" y="40.6" width="300" height="0.8" fill="var(--peat)" opacity="0.4" /></svg>
+    <div class="later" id="later"></div>
+    <div class="now" id="now"></div>
+  </div>
+</div>
+
+<script>
+// ---- The landscape: a stand-in painting for the 3D view. Ridges fade into haze; cloud frames the valley. ----
+const NS = "http://www.w3.org/2000/svg";
+const land = document.getElementById("land");
+const el = (name, attrs, parent = land) => { const e = document.createElementNS(NS, name); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+let seed = 42;
+const rand = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 4294967296; };
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const mix = (a, b, t) => { const p = (h, i) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16); return "#" + [0, 1, 2].map((i) => Math.round(p(a, i) + (p(b, i) - p(a, i)) * t).toString(16).padStart(2, "0")).join(""); };
+function noise(octaves, sharp) {
+  const waves = Array.from({ length: octaves }, (_, k) => ({ f: (0.0026 + rand() * 0.002) * 1.9 ** k, p: rand() * 7, a: 0.55 ** k }));
+  const total = waves.reduce((s, w) => s + w.a, 0);
+  return (x) => waves.reduce((s, w) => s + w.a * (sharp ? 1 - Math.abs(Math.sin(x * w.f + w.p)) : 0.5 + 0.5 * Math.sin(x * w.f + w.p)), 0) / total;
+}
+const defs = el("defs", {});
+defs.innerHTML = `
+  <filter id="soft" x="-20%" y="-60%" width="140%" height="220%"><feGaussianBlur stdDeviation="16"/></filter>
+  <filter id="softer" x="-20%" y="-60%" width="140%" height="220%"><feGaussianBlur stdDeviation="30"/></filter>
+  <linearGradient id="floor" gradientUnits="userSpaceOnUse" x1="0" y1="445" x2="0" y2="800"><stop offset="0" stop-color="#cdd9d3"/><stop offset="0.4" stop-color="#a9bd8c"/><stop offset="1" stop-color="#7f9c5c"/></linearGradient>
+  <linearGradient id="floor2" gradientUnits="userSpaceOnUse" x1="0" y1="500" x2="0" y2="820"><stop offset="0" stop-color="#d3ddd0"/><stop offset="0.45" stop-color="#b3c592"/><stop offset="1" stop-color="#8ea865"/></linearGradient>
+  <linearGradient id="ray" gradientUnits="userSpaceOnUse" x1="1010" y1="90" x2="700" y2="800"><stop offset="0" stop-color="#ffe9b5" stop-opacity="0.62"/><stop offset="0.7" stop-color="#ffe9b5" stop-opacity="0.2"/><stop offset="1" stop-color="#ffe9b5" stop-opacity="0"/></linearGradient>
+  <filter id="shaft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="7"/></filter>`;
+
+el("rect", { width: 1600, height: 1000, fill: "#dfe7e9" });
+el("ellipse", { cx: 800, cy: 330, rx: 900, ry: 120, fill: "#f1f5f5", filter: "url(#softer)" });
+el("ellipse", { cx: 1010, cy: 120, rx: 330, ry: 120, fill: "#fff0cc", opacity: 0.95, filter: "url(#softer)", class: "sun" });
+
+// Far ranges, palest first. Each is a little darker, lower and nearer.
+const HAZE = "#c9d4d7", SPRUCE = "#3f5a4b";
+[[250, 190, 0.0], [300, 150, 0.14], [352, 130, 0.3], [404, 112, 0.47], [452, 96, 0.63]].forEach(([base, amp, t], k) => {
+  const n = noise(5, k < 3);
+  let d = `M0 1000`;
+  for (let x = 0; x <= 1600; x += 8) d += ` L${x} ${(base - amp * (n(x) - 0.35) * (1 - 0.5 * t * (1 - smooth(120, 620, Math.abs(x - 800))))).toFixed(1)}`;
+  el("path", { d: d + " L1600 1000 Z", fill: mix(HAZE, SPRUCE, t) });
+  if (k === 1 || k === 3) el("ellipse", { cx: 400 + k * 260, cy: base + 26, rx: 520, ry: 16, fill: "#eef3f3", opacity: 0.75, filter: "url(#soft)", class: k === 1 ? "drift" : "drift slow" });
+});
+
+// The valley floor, hazed toward its far end.
+el("path", { d: "M0 1000 L0 520 C300 470 560 452 800 450 C1040 452 1300 470 1600 520 L1600 1000 Z", fill: "url(#floor)" });
+el("path", { d: "M330 1000 C420 760 560 600 700 520 C760 500 860 500 930 524 C1090 610 1230 780 1320 1000 Z", fill: "url(#floor2)" });
+el("ellipse", { cx: 800, cy: 462, rx: 900, ry: 20, fill: "#e6eceb", opacity: 0.9, filter: "url(#soft)" });
+// Where the light lands: a warm patch on the valley floor.
+el("ellipse", { cx: 735, cy: 705, rx: 330, ry: 78, fill: "#f3ec9e", opacity: 0.42, filter: "url(#softer)", class: "sun" });
+
+// The river: narrow and pale where it leaves the mountains, wide where it reaches us.
+const course = (t) => ({ x: 806 + 150 * Math.sin(t * 5.4 + 0.5) * (0.25 + t) - 70 * t, y: 462 + t ** 1.45 * 560, w: 2.5 + t ** 1.7 * 44 });
+function riverPath(widen, extra = 0) {
+  const L = [], R = [];
+  for (let t = 0; t <= 1.001; t += 0.02) { const c = course(t), w = c.w * widen + extra * t; L.push(`${(c.x - w).toFixed(1)} ${c.y.toFixed(1)}`); R.unshift(`${(c.x + w).toFixed(1)} ${c.y.toFixed(1)}`); }
+  return `M${L.join(" L")} L${R.join(" L")} Z`;
+}
+const flood = el("g", { class: "flood" });
+el("path", { d: riverPath(3.1, 70), fill: "#a9d0d3", opacity: 0.92 }, flood);
+el("ellipse", { cx: 1010, cy: 742, rx: 150, ry: 34, fill: "#a9d0d3", opacity: 0.92 }, flood);
+el("ellipse", { cx: 560, cy: 838, rx: 190, ry: 44, fill: "#a9d0d3", opacity: 0.92 }, flood);
+el("ellipse", { cx: 872, cy: 508, rx: 78, ry: 9, fill: "#b9dadc" });
+el("path", { d: riverPath(1), fill: "#8fc6ca" });
+el("path", { d: riverPath(0.42), fill: "#b6dcde" });
+{
+  const glint = el("g", { class: "sun" });
+  const L = [], R = [];
+  for (let t = 0.42; t <= 0.86; t += 0.02) { const c = course(t), w = c.w * 0.62 * Math.sin(((t - 0.42) / 0.44) * Math.PI); L.push(`${(c.x - w).toFixed(1)} ${c.y.toFixed(1)}`); R.unshift(`${(c.x + w).toFixed(1)} ${c.y.toFixed(1)}`); }
+  el("path", { d: `M${L.join(" L")} L${R.join(" L")} Z`, fill: "#fff6d8", opacity: 0.92 }, glint);
+  for (let k = 0; k < 26; k++) { const t = 0.36 + rand() * 0.56, c = course(t), x = c.x + (rand() - 0.5) * c.w * 1.5; el("rect", { x: x - 3 * (0.4 + t), y: c.y, width: 6 * (0.4 + t), height: 1.3, fill: "#fffdf2", opacity: 0.9 }, glint); }
+  el("ellipse", { cx: 852, cy: 508, rx: 34, ry: 3.2, fill: "#fff6d8", opacity: 0.9 }, glint);
+}
+
+// Fields the player planted, each with a pink survey flag. Homes belong to the valley: no flag.
+const scale = (y) => 0.35 + ((y - 470) / 530) * 1.5;
+[[690, 640, "#6f9440"], [905, 612, "#c9ae55"], [1035, 700, "#6f9440"], [545, 742, "#c9ae55"], [852, 770, "#789b45"]].forEach(([x, y, fill]) => {
+  const s = scale(y);
+  el("ellipse", { cx: x, cy: y, rx: 46 * s, ry: 15 * s, fill });
+  el("ellipse", { cx: x, cy: y, rx: 46 * s, ry: 15 * s, fill: "none", stroke: "#1d2a27", "stroke-opacity": 0.18, "stroke-width": 1 });
+  el("line", { x1: x, y1: y, x2: x, y2: y - 46 * s, stroke: "#1d2a27", "stroke-width": 1.4 });
+  el("path", { d: `M${x} ${y - 46 * s} l${18 * s} ${6 * s} l${-18 * s} ${6 * s} Z`, fill: "#ff4f93" });
+});
+[[628, 574], [760, 598], [968, 636], [1118, 760], [470, 668]].forEach(([x, y]) => {
+  const s = scale(y) * 1.05, w = 17 * s, h = 10 * s;
+  el("rect", { x: x - w / 2, y: y - h, width: w, height: h, fill: "#f3f1ea" });
+  el("path", { d: `M${x - w / 2 - 2 * s} ${y - h} L${x} ${y - h - 9 * s} L${x + w / 2 + 2 * s} ${y - h} Z`, fill: "#46545a" });
+});
+
+// Near hills at either side: they hold the valley and send the eye up it.
+[[470, 150, 300, 720, "#56735c"], [300, 150, 520, 900, "#3b5544"]].forEach(([rise, amp, a, b, fill]) => {
+  const n = noise(5, false);
+  let d = "M0 1000";
+  for (let x = 0; x <= 1600; x += 8) { const side = smooth(a, b, Math.abs(x - 800)); d += ` L${x} ${(1000 - side * (rise + amp * n(x))).toFixed(1)}`; }
+  el("path", { d: d + " L1600 1000 Z", fill });
+});
+
+// Sunlight: shafts through one gap in the cloud, falling into the valley.
+{
+  const shafts = el("g", { class: "sun", filter: "url(#shaft)" });
+  [[975, 1000, 430, 560], [1005, 1040, 610, 800], [1040, 1062, 850, 930], [960, 972, 300, 350]].forEach(([a, b, c, d]) => el("path", { d: `M${a} 96 L${b} 96 L${d} 800 L${c} 800 Z`, fill: "url(#ray)" }, shafts));
+}
+// Cloud: thin sheets between us and the land, moving slowly.
+const cloud = (cx, cy, rx, ry, o, cls) => el("ellipse", { cx, cy, rx, ry, fill: "#f4f7f7", opacity: o, filter: "url(#softer)", class: cls });
+cloud(210, 150, 420, 60, 0.9, "drift"); cloud(1450, 120, 400, 66, 0.9, "drift slow"); cloud(700, 70, 260, 44, 0.85, "drift"); cloud(1180, 395, 330, 22, 0.7, "drift");
+cloud(360, 560, 300, 26, 0.55, "drift slow"); cloud(1330, 640, 260, 30, 0.5, "drift");
+const edge = document.getElementById("edge");
+for (let k = 0; k < 9; k++) el("ellipse", { cx: k * 200 + 40 * Math.sin(k * 2.1), cy: 96 + 10 * Math.sin(k * 1.3), rx: 190, ry: 30 + 12 * Math.sin(k * 3.7) }, edge);
+
+// ---- The year: seed 42's real forecast and the game's real rain and drying rates. ----
+const PHASES = [["calm", 0, 30], ["rain", 30, 54], ["drought", 54, 73], ["calm", 73, 100], ["drought", 100, 118], ["rain", 118, 144], ["drought", 144, 171], ["calm", 171, 196], ["drought", 196, 217], ["calm", 217, 244], ["rain", 244, 274], ["storm", 274, 285], ["rain", 285, 300]];
+const NET = { calm: -0.0004, rain: 0.0038, storm: 0.014, drought: -0.002 }; // rain minus evaporation, from weather.ts
+const level = (kind) => Math.sign(NET[kind]) * Math.sqrt(Math.abs(NET[kind]) / 0.014); // square-root scale so drying stays readable beside a storm
+const BASE = 41, UP = 40, EASE = 2.2;
+function curve(sign) {
+  let d = `M0 ${BASE}`;
+  let prev = 0;
+  for (const [kind, a, b] of PHASES) {
+    const v = Math.max(0, level(kind) * sign) * UP * sign;
+    const y = BASE - v, py = BASE - prev;
+    d += ` C${a + EASE} ${py} ${a + EASE} ${y} ${a + EASE * 2} ${y} L${b} ${y}`;
+    prev = v;
+  }
+  return d + ` L300 ${BASE} Z`;
+}
+document.getElementById("wet").setAttribute("d", curve(1));
+document.getElementById("dry").setAttribute("d", curve(-1));
+
+// ---- Phases of the screen. #plan, #watch or #result in the address picks one. ----
+const HOUSE = "M2 8.2 8.5 2.5 15 8.2V15H2Z";
+function show(phase) {
+  document.documentElement.dataset.phase = phase;
+  const t = phase === "plan" ? 0 : phase === "watch" ? 279 : 300;
+  const lost = phase === "plan" ? 0 : 1;
+  document.getElementById("now").style.left = (t / 300) * 100 + "%";
+  document.getElementById("later").style.left = (phase === "plan" ? 100 / 3 : t / 3) + "%";
+  document.getElementById("season").textContent = phase === "plan" ? "Spring" : "Autumn";
+  document.getElementById("harvest").textContent = phase === "plan" ? "0" : phase === "watch" ? "327" : "348";
+  const homes = document.getElementById("homes");
+  homes.innerHTML = Array.from({ length: 5 }, (_, k) => `<svg viewBox="0 0 17 17" class="${k >= 5 - lost ? "lost" : ""}"><path d="${HOUSE}" fill="#1d2a27"/></svg>`).join("");
+  homes.setAttribute("aria-label", `${5 - lost} of 5 homes dry`);
+}
+document.getElementById("ticks").innerHTML = Array.from({ length: 25 }, (_, k) => `<i class="${k >= 16 ? "spent" : ""}"></i>`).join("");
+for (const b of document.querySelectorAll(".tool")) b.onclick = () => document.querySelectorAll(".tool").forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
+document.getElementById("go").onclick = () => { location.hash = "watch"; };
+document.getElementById("copy").onclick = (e) => { e.target.textContent = "Copied"; };
+document.querySelector(".again").onclick = () => { location.hash = "plan"; };
+const fromHash = () => show(["plan", "watch", "result"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "plan");
+addEventListener("hashchange", fromHash);
+fromHash();
+</script>
+</body>
+</html>

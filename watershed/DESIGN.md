@@ -136,3 +136,20 @@ Answer: yes, with a wide margin. Go.
 - Measured headless (M4 Air, Chrome with Metal): both paths hold 60 fps and 240 steps/s; a full 5-minute run on the GPU held 60 fps through a storm. The frame-time metric now runs on the GPU path and still gives 17.3 ms p95.
 - The same seed plays differently at 512² and 256² (more lakes and river water at 512²; Codex found 25% of farm sites differ in moisture on seed 42, issue #10). Daily Valley's scored runs should use one grid for everyone, 256² on the CPU, with 512² for sandbox play.
 - 1024² leaves room for erosion (about 3× the work per step, per the research) inside the budget.
+
+## Brief, three streams and the view split (2026-12-19)
+
+- **Direction now lives in `BRIEF.md`:** the daily challenge, the rules we hold to, the look, the interface, what done means, and which of three streams owns each file. The target look is `design/target-frame.html`.
+- **Dropped from the README:** the pillars, mechanics and plan of the earlier sandbox idea. They contradicted the daily challenge (for example "no two runs share a map").
+- **`src/main.ts` no longer draws.** The renderer, camera, light and sky moved to `src/view/stage.ts`, the ground to `src/view/land.ts` and the water surface to `src/view/water.ts`, so the view can change without touching the game wiring. `src/contract.ts` holds the types the rules and the interface share.
+- **Check that nothing changed:** the same scripted shots (at 3 s, after two farms and a 1.5 s dam, and in rain at 40 s) on seed 42, on the GPU and CPU paths, in headless Chrome on Metal at 1280×800. Mean pixel difference between this build and the one before is 0.008 to 0.059 out of 255. Two runs of the build before differ from each other by 0.004 to 0.153, because the game is paced by the wall clock.
+
+## Stream notes
+
+Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`).
+
+### Stream 1: rules
+
+### Stream 2: view
+
+### Stream 3: interface

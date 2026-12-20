@@ -7,6 +7,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "check": "tsc",
+    "test": "node --experimental-strip-types --no-warnings --test tests/*.test.ts",
     "metrics": "node --experimental-strip-types --no-warnings metrics/run.ts"
   },
   "dependencies": {
