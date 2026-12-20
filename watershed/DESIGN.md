@@ -150,6 +150,10 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 
 ### Stream 1: rules
 
+- **The year** (`src/year.ts`): `createYear`, `act` and `advanceYear` from `src/contract.ts`. Three seasons, each planned with the water still, then played. The year's clock is the weather's run seconds from `forecast(seed)` (100 per season), so the forecast and the year curve keep their units. The rules update every 4 steps (`RULE_STEPS`) whatever batch the caller passes, so a worker that runs 16 steps one frame and 3 the next gets the same year as one that runs 1013 at a time (tested).
+- **A season is 4,800 steps** (`SEASON_STEPS` in `src/tuning.ts`, where every tuned number of the year lives): 20 s at the worker's 240 steps per second. Measured in Node on the M4 Air, load average about 9, one process: a whole season with the rules costs 2.8 to 3.6 s of CPU (0.6 to 0.75 ms per step) on seeds 42 and 20261220, so the worker is busy about 15 to 18% of the time. The browser's worker measured 0.9 to 1.1 ms per step earlier, about 25%.
+- **The weather's rates stay as they are.** I compared the ground under visible water (depth ≥ 0.35) at the end of every weather phase on seeds 42, 777 and 5. Scaling rain by 5 (to bring the same depth of rain per phase as the 24,000-step season) flooded 40,000 of 65,536 cells in every storm, a sheet of water over the whole valley, against 16,000 to 22,000 in the old five-minute run. Scaling by 2 or 3 gave 24,000 to 34,000. Unscaled gave 15,000 to 18,500 in storms and 7,000 to 10,000 in rain, close to the old run's 16,000 to 22,000 and 7,700 to 11,000, because the depth of the rain film follows the rate of rain, not its total.
+
 ### Stream 2: view
 
 - **Postcards.** Run `node --experimental-strip-types metrics/postcards.ts [directory]` from here. It reuses port 5192 or starts and closes its own Vite server. `look.html?seed=42&rain=1` shows the initial water without running the rules. Add `&still` to freeze the view clock. Default output goes to the system temp directory.
