@@ -8,7 +8,7 @@ import { basin, study } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
 
 import * as THREE from "three/webgpu";
-import { atmosphere, clearing, clock, storm } from "./atmosphere.ts";
+import { advanceAtmosphere, atmosphere, clearing, storm } from "./atmosphere.ts";
 import { uniform } from "three/tsl";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MAX_HEIGHT } from "../terrain.ts";
@@ -254,8 +254,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     setRain(rain: number, dt: number) {
       scene.userData.soak?.(dt);
       const cover = Math.sqrt(THREE.MathUtils.clamp(rain, 0, 1));
-      if (!still.matches && dt < 1) clock.value += dt;
       storm.value += (cover - storm.value) * (1 - Math.exp(-dt * 1.8));
+      if (!still.matches && dt < 1) advanceAtmosphere(dt);
       if (!showers && !still.matches && (study || document.documentElement.dataset.landed === "true")) {
         showers = fallingRain(scene, camera, renderer);
       }

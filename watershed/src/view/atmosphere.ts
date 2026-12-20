@@ -1,5 +1,5 @@
 import { lightPalette, optics } from "./materials.ts";
-import { cloudOffset } from "./wind.ts";
+import { cloudVelocity } from "./wind.ts";
 import { tiles } from "./tiles.ts";
 import { basin } from "./place.ts";
 import { bearing, elevation, pitch, warmth } from "./light.ts";
@@ -25,9 +25,23 @@ export const storm = uniform(0);
 export const clearing = uniform(0);
 export const sunshine = storm.oneMinus().mul(clearing.mul(0.4).add(1));
 export const lowSun = normalize(vec3(bearing, elevation, -1));
-const wind = cloudOffset(clock);
-function cloud(p: THREE.Node<"vec2">) {
-  return texture(field, p.add(wind)).r.add(storm.mul(0.23)).sub(clearing.mul(0.05));
+const wind = uniform(new THREE.Vector2());
+const velocity = new THREE.Vector2();
+
+// Integrate only the current step. Changing the weather must never move
+// the sky by the entire time spent in the valley. Reflections, light shafts
+// and shade all read the same displacement, even when the camera orbits.
+export function advanceAtmosphere(dt: number) {
+  wind.value.addScaledVector(cloudVelocity(clock.value + dt * .5, storm.value, velocity), dt);
+  clock.value += dt;
+}
+
+function cloud(p: THREE.Node<"vec2">, projected = false) {
+  const sample = texture(field, p.add(wind));
+  // Soften the projected edge over a few valley units using the existing
+  // mip chain. Retain the fine detail in the sky and its reflection.
+  const density = projected ? sample.level(float(2)) : sample;
+  return density.r.add(storm.mul(0.23)).sub(clearing.mul(0.05));
 }
 
 // Project the same gaps along the light path onto peaks and valley floor.
@@ -35,9 +49,11 @@ function cloudUV(point: THREE.Node<"vec3">) {
   const projected = point.xz.add(lowSun.xz.mul(float(95).sub(point.y).div(pitch)));
   return projected.div(360).add(vec2(0.145 - bearing * 0.37, (95 / pitch - 108) / 360 - 0.26));
 }
-const cover = cloud(cloudUV(positionWorld));
+const cover = cloud(cloudUV(positionWorld), true);
 export const daylight = smoothstep(0.403, 0.538, cover).oneMinus();
-const skylight = smoothstep(0.52, 0.75, cover).oneMinus().mul(storm);
+// Under full cloud, only diffuse light varies. Let the thicker parts
+// of the bank still cast a soft moving shade after direct sun is gone.
+const skylight = smoothstep(0.45, 0.83, cover).oneMinus().mul(storm);
 const p = positionWorld;
 // Preserve reflected light on the snow above the main cloud bank.
 const snowLight = smoothstep(80, 142, p.y).mul(sunshine).mul(0.38);
