@@ -2,6 +2,7 @@
 // so a sample at 4*x on the 1024 map coincides with x on the 256 map.
 import * as THREE from "three/webgpu";
 import { generateTerrain } from "../terrain.ts";
+import { incision, supportedCuts } from "./cuts.ts";
 import { seat } from "./seat.ts";
 import { subdivide } from "./subdivide.ts";
 import { basin, key } from "./place.ts";
@@ -99,13 +100,13 @@ function refine(source: THREE.BufferGeometry, mask: Float32Array) {
   return g;
 }
 
-function geology(field: Float32Array, scale: number) {
+function geology(field: Float32Array, scale: number, cuts?: Float32Array) {
   const width = n * scale,
     local = smooth(field, scale, 1),
     mass = smooth(field, scale, 3),
     region = smooth(field, scale, 7);
   const phase = key % 239;
-  return (x: number, z: number, h: number, runoff: number, bank: number) => {
+  return (x: number, z: number, h: number, runoff: number, bank: number, index: number) => {
     const read = (a: Float32Array, dx = 0, dz = 0) => sample(a, (x + dx) * scale, (z + dz) * scale, width);
     const short = read(local),
       body = read(mass),
@@ -127,6 +128,10 @@ function geology(field: Float32Array, scale: number) {
     const rock = s(grade, 0.35, 1.55);
     const wx = x - 127.5,
       wz = z - 127.5;
+    const weather = (height: number) => {
+      if (cuts) cuts[index] = incision(basin, key, wx, wz, height, bank, grade, u, v, orphan, short, body);
+      return height;
+    };
     if (basin) {
       // The long wave defines a single plateau. Keep the actual
       // face abrupt where several adjacent columns support its height.
@@ -158,7 +163,7 @@ function geology(field: Float32Array, scale: number) {
         bed + 1.2 - 0.051 * wx + 0.024 * wz + 1.25 * bank,
         0.61 * ledgeTop * (1 - s(Math.abs(level - 1.2), 1.1, 3.9)),
       );
-      return (
+      return weather(
         cap +
         rock * ((1.34 * ledge - 0.67 * alcove) * (1 - opening) - 1.23 * opening) -
         0.81 * slots * (1 - 0.57 * orphan) +
@@ -193,7 +198,7 @@ function geology(field: Float32Array, scale: number) {
     const fluting =
       (0.17 + 0.82 * rock) * (0.55 * spine + 0.98 * rib - 0.56 * s(-runoff, 0.22, 0.8)) * (1 - 0.76 * orphan);
     const shoulder = lerp(slope, broad, 0.065 + 0.42 * meadow);
-    return (
+    return weather(
       shoulder +
       (1 - meadow) * ((0.26 + 0.28 * rock) * (h - short) + fluting + 0.68 * crest * Math.max(0, spine)) +
       0.31 * trough
@@ -207,11 +212,13 @@ function variant(
   mask: Float32Array,
   fine: Float32Array | null,
   rules: boolean,
+  cuts: boolean,
 ) {
   const g = fine ? refine(base, mask) : base.clone();
   const { position: p, normal, uv, exposure, shoulder } = g.attributes;
   const scale = fine ? 4 : 1;
-  const shape = rules ? geology(fine ?? terrain, scale) : null;
+  const cut = cuts ? new Float32Array(p.count) : undefined;
+  const shape = rules ? geology(fine ?? terrain, scale, cut) : null;
   const mix = new Float32Array(p.count);
   for (let i = 0; i < p.count; i++) {
     const x = Math.round(uv.getX(i) * 1020) / 4,
@@ -229,13 +236,19 @@ function variant(
         ? terrain[j] * (1 - a - b) + terrain[j + 1] * a + terrain[j + n] * b
         : terrain[j + n + 1] * (a + b - 1) + terrain[j + n] * (1 - a) + terrain[j + 1] * (1 - b);
     const h = fine ? fine[Math.round(x * 4) + Math.round(z * 4) * 1024] : old;
-    const goal = shape ? shape(x, z, h, exposure.getX(i), shoulder.getX(i)) : p.getY(i) + h - old;
+    const goal = shape ? shape(x, z, h, exposure.getX(i), shoulder.getX(i), i) : p.getY(i) + h - old;
     p.setY(i, lerp(p.getY(i), goal, w));
     if (shape) {
       p.setX(i, lerp(p.getX(i), x - 127.5, w));
       p.setZ(i, lerp(p.getZ(i), z - 127.5, w));
     }
     mix[i] = w;
+  }
+  if (cut) {
+    const y = Float32Array.from(cut, (_, i) => p.getY(i));
+    for (let i = 0; i < p.count; i++) cut[i] *= mix[i];
+    const floor = supportedCuts(y, g.index!.array, cut);
+    for (let i = 0; i < p.count; i++) p.setY(i, floor[i]);
   }
   const before = normal.array.slice();
   g.computeVertexNormals();
@@ -280,9 +293,10 @@ export function structure(
   const cache = new Map([["A", base]]);
   return (id: string, plain: boolean) => {
     if (!cache.has(id)) {
-      const dense = id === "B" || id === "D";
+      const dense = id === "B" || id === "D" || id === "E";
       if (dense) fine ??= generateTerrain(1024, key);
-      cache.set(id, variant(base, terrain, mask, dense ? fine! : null, id === "C" || id === "D"));
+      const rules = id === "C" || id === "D" || id === "E";
+      cache.set(id, variant(base, terrain, mask, dense ? fine! : null, rules, id === "E"));
     }
     land.geometry = mesh.geometry = cache.get(id)!;
     if (!plain && seated !== id) {

@@ -39,7 +39,7 @@ const still = params.has("still");
 let inspection = still ? params.get("shot") : null;
 let orbitBank = false;
 const study = params.get("structure");
-const experiment = study && /^[ABCD]$/.test(study) && !params.has("cliff") ? await import("./structure.ts") : null;
+const experiment = study && /^[ABCDE]$/.test(study) && !params.has("cliff") ? await import("./structure.ts") : null;
 const drain = experiment && params.has("drain") ? await import("./outlets.ts") : null;
 const hydrology = drain ? await import("./inundation.ts") : null;
 let surface: ReturnType<NonNullable<typeof experiment>["structure"]> | undefined;

@@ -55,3 +55,19 @@ Storage can increase or decrease, including behind a player-made dam.
 These are look-page experiments. They do not change scored play, picking
 or replay. The dry surface can differ from brush and collision heights.
 Validate those, live edits, moving shadows and frame cost before promotion.
+
+## Weathered D
+
+Use `structure=E` for the weathered version and `structure=D` for the
+original. They share topology and the same eroded source. The first cut
+study produced too many parallel grooves. Joint planes broke up the walls
+but some cuts looked stepped. Branching helped, then smoothing the cut
+field and limiting overlapping cuts reduced those steps. The last pass
+preserves strict uphill and downhill routes even on nearly level Float32
+edges. Run `node --experimental-strip-types checks/slope-support.mjs`.
+
+On the twelve study maps the weathered meshes gained no new vertex
+extrema or flipped faces and moved no initially wet samples. This does
+not rule out every visually sharp ridge. The extra generation and
+height sorting run once per mesh, with no extra render pass. The version
+is still isolated from daily play.
