@@ -6,8 +6,9 @@ Both use the surveyed terrain and coupled river. Add `&cpu` to force
 WebGL2. Old links containing `integrated` still work. Only the
 `look.html` study keeps separate visual controls.
 
-The record carries `physics: "weathered-reach-1"` and uses `replayReach`.
-Use `replayYear` for legacy records without this tag. New daily results
+The record carries `physics: "weathered-reach-2"` and uses `replayReach`.
+`replayReach` also accepts `weathered-reach-1` and regenerates the original
+bed for those recordings. Use `replayYear` for untagged recordings. New daily results
 prefix the storage key with the physics version so earlier scores stay
 intact and never compete with different boundary conditions. Practice
 still skips the daily store, including practice on a date seed.
@@ -19,6 +20,11 @@ homes. It runs the same two edge splits, 1024² source, shape rules and
 supported erosion cuts as look variant E (weathered D). Preserve the
 original headwater samples for horizon placement. Protect occupied ground
 and align all horizontal coordinates with the hydraulic grid.
+
+Version 2 cuts a hollow into the best supported shoulder at each spring
+before the survey. This can change downstream inundation. The wet mask
+protects the hollow during meshing. It contributes no water to the solve.
+The original spring rates and warm-up fill it and determine where it spills.
 
 The first 65,536 elevations of this mesh drive the rules, flood solver
 and initial fertility. The finer points are visual detail. They fade to
@@ -35,6 +41,16 @@ throughflow for visibility and subtracts exactly that increase from
 the display bed. The original playable depth still feeds rules and homes.
 The untouched game for the results screen uses the same initial bed,
 home sites and hydraulic model. It starts after spring.
+
+After warm-up, group open weirs by wet cross-section. Use their measured
+heads to choose the main outflows. Outlets near the same level can share
+a lake across low ground. The distant channel and surrounding terrain
+follow a common cross-section, with local refinement at the banks. These
+surfaces share boundary vertices with the water grid and read live depth
+at the strongest active control among the initial outlets in each group.
+A depth margin avoids switching on small ripples. They add no storage or
+backwater beyond the weirs. A newly flooded bench gets a short extension
+only. Floods do not recarve the distant landscape.
 
 ## Clock and checks
 
@@ -55,6 +71,7 @@ From the watershed directory run the following checks.
 ```sh
 npm run check
 npm test
+node --experimental-strip-types checks/river-ends.mjs
 YEAR=1 REPLAY=1 node --experimental-strip-types checks/integrated.mjs b42 a42
 node --experimental-strip-types checks/integrated.mjs a9 b3 a777 b777 a5 b5 a913 b913
 npm run build

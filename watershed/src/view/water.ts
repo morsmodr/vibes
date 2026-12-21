@@ -1,10 +1,12 @@
+import type { Outlet } from "../reach/outfalls.ts";
 import { lightPalette, optics } from "./materials.ts";
 // The water surface, displaced in the vertex shader from the ground texture and the depth.
 // The surface slope tilts the reflection. Signed pipe flow carries its detail.
 
 import { basin } from "./place.ts";
 import * as THREE from "three/webgpu";
-import { clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, mix, normalize, positionLocal, positionWorld, pow, reflect, select, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
+import { extendWater } from "./downstream.ts";
+import { attribute, clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, mix, normalize, positionLocal, positionWorld, pow, reflect, select, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
 import { treeCover } from "./reflection.ts";
 import { gridGeometry } from "./land.ts";
 import { cloudOffset, windRipples } from "./wind.ts";
@@ -24,17 +26,18 @@ export function currentTexture(n: number) {
 const palette = lightPalette(basin);
 
 export function createWater(n: number, cell: number, terrainTex: THREE.DataTexture, depthAt: DepthAt,
-  current: THREE.DataTexture, apron = 12) {
+  current: THREE.DataTexture, apron = 12, outlets?: Outlet[]) {
   const last = int(n - 1);
   const clampI = clamp as unknown as (v: IntNode, lo: IntNode, hi: IntNode) => IntNode; // the typings only allow floats
   const clampXY = (x: IntNode, y: IntNode) => [clampI(x, int(0), last), clampI(y, int(0), last)] as const;
-  const i = int(vertexIndex);
+  const source = outlets && attribute("sourceCell", "vec2");
+  const i = source ? int(source.x) : int(vertexIndex);
   // Let the outer waterline meet the continuation of the hills. The
   // extra vertices only read edge samples, never extend the simulation.
   const width = int(n + 2 * apron);
   const [x, y] = clampXY(i.mod(width).sub(apron), i.div(width).sub(apron));
   const outside = positionLocal.x.abs().max(positionLocal.z.abs()).sub((n - 1) * cell / 2).max(0);
-  const reach = varying(outside.div(Math.max(1, apron) * cell));
+  const reach = varying(source ? source.y : outside.div(Math.max(1, apron) * cell));
   const d = depthAt(x, y);
   const ground = textureLoad(terrainTex, ivec2(x, y)).r;
   const center = ground.add(d);
@@ -56,7 +59,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   const bankLevel = select(weight.greaterThan(0.01), drop.min(-0.085), float(-2 * cell));
   const offset = select(d.greaterThan(0.06), d, bankLevel);
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true });
-  material.positionNode = vec3(positionLocal.x, ground.add(offset), positionLocal.z);
+  material.positionNode = vec3(positionLocal.x, ground.add(offset).add(positionLocal.y), positionLocal.z);
   const vDepth = varying(offset);
   const flow = varying(textureLoad(current, ivec2(x, y)).rg.mul(255 / 127).sub(128 / 127));
   const fall = varying(vec2(left.delta.sub(right.delta), back.delta.sub(front.delta))
@@ -206,5 +209,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const white = vec3(0.71, 0.866, 0.888).mul(storm.mul(-0.27).add(daylight.mul(0.34)).add(0.54));
     return vec4(mix(water, white, foam), mix(opacity, float(1), foam).mul(film));
   })();
-  return new THREE.Mesh(gridGeometry(n + 2 * apron, cell), material);
+  const geometry = gridGeometry(n + 2 * apron, cell);
+  const updateOutlets = outlets && extendWater(geometry, outlets);
+  return Object.assign(new THREE.Mesh(geometry, material), { updateOutlets });
 }

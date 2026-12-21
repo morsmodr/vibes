@@ -295,7 +295,7 @@ function workerSim() {
   let lastYield = 0;
   const current = currentTexture(width);
   const river = reachFrame();
-  let updateWater: ReturnType<typeof wetTiles>;
+  let updateWater: (frame: ReturnType<typeof reachFrame>) => void;
   function grid(source: Float32Array) {
     return new THREE.DataTexture(source, width, width, THREE.RedFormat, THREE.FloatType);
   }
@@ -310,11 +310,15 @@ function workerSim() {
       const tex = depthTex = floatTexture(n, depthData);
       terrain = msg.terrain;
       groundHistory.push(terrain.slice());
-      land = createLand(scene, n, CELL, terrain, mesh, outer, original);
+      land = createLand(scene, n, CELL, terrain, mesh, outer, original, msg.outlets);
       original = undefined;
       land.prepareGround();
-      const water = createWater(width, CELL, bed, (x, y) => textureLoad(depth, ivec2(x, y)).r, current.map, 0);
-      updateWater = wetTiles(water.geometry, width);
+      const water = createWater(width, CELL, bed, (x, y) => textureLoad(depth, ivec2(x, y)).r, current.map, 0, msg.outlets);
+      const updateTiles = wetTiles(water.geometry, width);
+      updateWater = frame => {
+        updateTiles(frame.tiles);
+        water.updateOutlets?.(frame.river);
+      };
       scene.add(water);
       markers = createMarkers(scene, camera, n, CELL, heightAt, (x, y) => textureLoad(tex, ivec2(x, y)).r);
       phases = msg.phases;
@@ -347,7 +351,7 @@ function workerSim() {
           lastYield = now;
         }
         const frame = reachFrame(msg.buffer);
-        updateWater(frame.tiles);
+        updateWater(frame);
         river.river.set(frame.river);
         river.bed.set(frame.bed);
         depth.needsUpdate = bed.needsUpdate = true;

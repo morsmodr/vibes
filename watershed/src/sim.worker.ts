@@ -3,6 +3,7 @@
 // an edit changed, and reports timing.
 //
 import { withSurveyKernel } from "./sim.ts";
+import { outfalls, type Outlet } from "./reach/outfalls.ts";
 import { loadKernels } from "./reach/kernel.ts";
 import { couple, type PlayableWater } from "./reach/year.ts";
 import type { Survey } from "./reach/survey.ts";
@@ -34,7 +35,7 @@ export interface Stats {
 
 export type FromWorker =
   | { type: "ground"; heights: Float32Array }
-  | { type: "terrain"; n: number; terrain: Float32Array; phases: Phase[]; mesh: Survey; outer: Float32Array }
+  | { type: "terrain"; n: number; terrain: Float32Array; phases: Phase[]; mesh: Survey; outer: Float32Array; outlets: Outlet[] }
   | { type: "patch"; rect: Rect; data: Float32Array }
   | { type: "water"; buffer: ArrayBuffer; step: number; target: number; sent: number }
   | { type: "game"; game: YearState; record?: YearRecord }
@@ -194,7 +195,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     worldMs = performance.now() - t0;
     const { n, terrain } = world.sim;
     spare = reachFrame();
-    post({ type: "terrain", n, terrain: terrain.slice(), phases: world.phases, mesh, outer }, Object.values(mesh).map(a => a.buffer));
+    post({ type: "terrain", n, terrain: terrain.slice(), phases: world.phases, mesh, outer, outlets: outfalls(coupled.reach) }, Object.values(mesh).map(a => a.buffer));
     dirty = true;
     flush();
     publish();

@@ -6,9 +6,11 @@ import { act, advanceYear, createYear, type YearRun, type YearRecord } from "../
 import type { Rect } from "../terrain.ts";
 import { at, Catchment, pad, size as n } from "./domain.ts";
 import { survey } from "./survey.ts";
+import { headwaters } from "./headwaters.ts";
 
-const version = "weathered-reach-1";
-export type ReachRecord = YearRecord & { physics: typeof version };
+const legacy = "weathered-reach-1";
+const version = "weathered-reach-2";
+export type ReachRecord = YearRecord & { physics: typeof version | typeof legacy };
 
 // The rules and runoff traces use playable coordinates. Only the full
 // solver owns the fluxes, including those crossing the playable boundary.
@@ -43,23 +45,24 @@ export class PlayableWater extends WaterSim {
   }
 }
 
-export function couple(year: YearRun, bed?: Float32Array, kernel?: Kernel) {
+export function couple(year: YearRun, bed?: Float32Array, kernel?: Kernel, physics: ReachRecord["physics"] = version) {
   const { seed } = year;
-  const mesh = bed ? undefined : survey(seed, year.natural, year.sim.depth, year.game.homes);
+  const source = !bed && physics === version ? headwaters(year) : undefined;
+  const mesh = bed ? undefined : survey(seed, source?.bed ?? year.natural, source?.mask ?? year.sim.depth, year.game.homes);
   const terrain = bed ?? Float32Array.from(year.natural, (_, i) => mesh!.position[3 * i + 1]);
   const sim = new PlayableWater(seed, terrain, kernel);
   year.sim = sim;
   year.natural = terrain.slice();
 
   year.fertility = fertilityMap(n, terrain, sim.depth);
-  const record: ReachRecord = { ...year.record, physics: version };
+  const record: ReachRecord = { ...year.record, physics };
   year.record = record;
   return { sim, mesh };
 }
 export function replayReach(record: ReachRecord) {
-  if (record.physics !== version) throw new Error("Unknown river version");
+  if (record.physics !== version && record.physics !== legacy) throw new Error("Unknown river version");
   const year = createYear(record.seed);
-  couple(year);
+  couple(year, undefined, undefined, record.physics);
   for (const { step, action } of record.actions) {
     advanceYear(year, step - year.played);
     if (year.played !== step || "problem" in act(year, action)) throw new Error("Invalid reach action");
