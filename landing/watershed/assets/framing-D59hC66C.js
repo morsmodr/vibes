@@ -1,0 +1,1 @@
+var e=new WeakMap;function t(e,t,n){let r=(e-1)/2,i=1/0,a=-1;for(let o=0;o<n.length;o++){let s=o%e,c=Math.floor(o/e);if(n[o]<.35||c<e*.48||c>e*.74)continue;let l=(s-r)**2+8*(c-.61*e)**2+.42*(s-t)**2;l<i&&(i=l,a=o)}return a}export{e as n,t};

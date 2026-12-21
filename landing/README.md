@@ -98,3 +98,16 @@ After that every push to `main` publishes. A Pages site is public even when the 
   in WebKit. Without WebGL the section shows its plain night colour.
 - **The wheel.** One notch of a mouse wheel is shorter than half a screen, so the browser snaps it back.
   The script finishes the move instead.
+
+## Branch-based Pages deployment
+
+While Pages serves the repository from the root of main, the root entry forwards to
+`landing/`. The Play link uses the relative Vite build in `landing/watershed/`.
+To refresh it, run `npm ci` then `npm run build -- --base=./` inside `watershed/`.
+Replace the previous contents of `landing/watershed/` with that clean dist folder.
+Remove this generated copy when switching to the Actions workflow above, which
+builds the game for each deployment.
+
+High Water III runs for 36 seconds. Keep the portrait sources ahead of landscape
+in the video element and version the posters and videos together. The camera
+and checked WebGPU export are documented in [the recording guide](../watershed/film/high-water/webgpu/README.md).
