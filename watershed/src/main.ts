@@ -84,6 +84,16 @@ function heightAt(x: number, y: number) {
 }
 
 /** Shows terrain cells that changed in rect (terrain already holds the new heights). */
+// Grading a pre-existing plot must refresh the refined terrain too. Do it
+// while the stage warms up behind the preview, not on the descent's first frame.
+let graded = false;
+function gradeFarms() {
+  if (graded || !terrain || !land) return;
+  graded = true;
+  for (const f of level.farms) applyPatch({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 });
+}
+scene.userData.beforeFirstFrame = gradeFarms;
+
 function applyPatch(rect: Rect) {
   if (!terrain || !land) return;
   edits++;
@@ -495,8 +505,7 @@ renderer.setAnimationLoop(() => {
   }
   if (game) markers?.update(game, dt, rescued, plan.raised);
   if (game && render() && !interactive) {
-    // Grading a pre-existing plot must refresh the refined terrain too.
-    for (const f of level.farms) applyPatch({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 });
+    gradeFarms();
     interactive = true;
     root.classList.add("arriving");
     root.inert = false;

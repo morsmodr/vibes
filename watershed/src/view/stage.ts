@@ -203,6 +203,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   };
   async function prepare() {
     startup = "warming";
+    // Last changes to the scene, made while the canvas is still hidden.
+    scene.userData.beforeFirstFrame?.();
     // Keep the browser from waiting on an unfinished swap chain while
     // it composites the clouds. Prime shadow and colour passes together.
     canvas.style.visibility = "hidden";

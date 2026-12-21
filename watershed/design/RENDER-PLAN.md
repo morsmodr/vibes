@@ -112,10 +112,7 @@ Alpine seed 42, 1280 x 800, WebGPU, load average 25 to 33 from other agents. "Ev
 
 ## What to do next
 
-The ground shader is now most of each frame: with a plain material on the land the landing frame fell from 22.2 to 7.7 ms. Two ways to cut it, which can combine:
-
-- **Temporal upscaling.** Draw at about 0.6 of the canvas and rebuild full resolution from previous frames, inside the existing resolution budget. Leaves `ground.ts` alone. Risks softness and ghosting on rain, water and swaying grass.
-- **Bake the ground.** Evaluate the slow, static part of the ground shader into a texture cache around the camera, refreshed in the background, and keep wetness, storm and wind live. The biggest saving and the AAA answer, but it restructures `ground.ts`, which other agents change daily and the film reads.
+An earlier version of this section put most of each frame in the ground shader and proposed temporal upscaling or baking the ground. The ground figure came from per-pass GPU timestamps, which overlap on Apple GPUs. Uncapped timing puts the whole direct frame at 4.4 to 9 ms on an M4, and temporal upscaling was built, measured and dropped (see `DESIGN.md`, stream 2). Measure a phone and a weaker GPU before spending more on per-pixel cost.
 
 ## Open decisions
 
