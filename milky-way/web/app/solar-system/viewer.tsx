@@ -4,6 +4,7 @@ import { enlargement, hostDisplayRadius, planetDisplayRadius } from "../astronom
 import { length, sunToGalacticCentre } from "../astronomy/frames";
 import { dateFromJulian, julianDate, positionAt } from "../astronomy/kepler";
 import type { PlanetarySystem } from "../astronomy/system";
+import { CompactControls, useCompactControls, type Panel } from "./compact-controls";
 import { PanHint } from "./pan-hint";
 import {
   clampJd, SPEEDS, type CameraInput, type CameraView, type SimulationClock,
@@ -46,6 +47,8 @@ export function Viewer({ system, breadcrumb }: { system: PlanetarySystem; breadc
   };
   const [ready, setReady] = useState(false);
   const surface = useRef<HTMLDivElement>(null);
+  const compact = useCompactControls();
+  const [panel, setPanel] = useState<Panel | null>(null);
   const mac = ready && /Mac/i.test(navigator.platform);
   const [view, setView] = useState<CameraView>({ selectedId: "host", mode: "free" });
   const { selectedId } = view;
@@ -109,7 +112,8 @@ export function Viewer({ system, breadcrumb }: { system: PlanetarySystem; breadc
 
   const select = useCallback((id: string, mode: CameraView["mode"] = "free") => {
     setView({ selectedId: id, mode });
-  }, []);
+    setPanel(compact && mode === "free" ? "body" : null);
+  }, [compact]);
 
   const release = useCallback((request: CameraView) => {
     // A finishing flight must not cancel a newer selection.
@@ -129,49 +133,77 @@ export function Viewer({ system, breadcrumb }: { system: PlanetarySystem; breadc
     setReadout((r) => ({ ...r, jd: clock.current.jd }));
   };
 
-  return (
-    <main className="fixed inset-0 overflow-hidden bg-black text-gray-100">
-      <div ref={surface} className="absolute inset-0">
-        {support === "supported" && ready ? (
-          <Suspense fallback={<CenteredNote>Loading the Solar System…</CenteredNote>}>
-            <SolarSystemScene
-              system={system}
-              clock={clock.current}
-              view={view}
-              onSelect={select}
-              onRelease={release}
-              input={input.current}
-            />
-          </Suspense>
-        ) : null}
-        {support === "checking" ? <CenteredNote>Preparing the view…</CenteredNote> : null}
-        {support === "unsupported" ? (
-          <CenteredNote>
-            This view needs WebGL, which this browser or device has turned off or doesn't support.
-          </CenteredNote>
-        ) : null}
-      </div>
+  const date = ready ? dateFormat.format(dateFromJulian(readout.jd)) : "—";
+  const hint = support === "supported" && <PanHint surface={surface} mac={mac} />;
+  const details = <SelectedPanel system={system} view={view} jd={readout.jd} onSelect={select} compact={compact} />;
+  const scale = <p className="text-xs font-medium text-amber-200/90">Distances to scale · Bodies enlarged · Approximate orbits</p>;
+  const location = (
+    <p className={compact ? "" : "hidden text-xs text-gray-400 sm:block"}>
+      Sun → Galactic centre {Math.round(galacticCentre.distanceLy).toLocaleString("en-US")} ly (
+      {(galacticCentre.distancePc / 1000).toFixed(3)} kpc) · {galacticCentre.heightAboveMidplanePc} pc
+      above the midplane
+    </p>
+  );
+  const sources = (
+    <>
+      <p>Retrieved {new Date(system.fetchedAt).toISOString().slice(0, 16).replace("T", " ")} UTC</p>
+      {system.sources.map(({ name, url }) => (
+        <a key={url} href={url} target="_blank" rel="noreferrer"
+          className="block text-sky-200 underline underline-offset-4 hover:text-white">
+          {name}
+        </a>
+      ))}
+      <p>Earth follows the Earth–Moon barycentre. Base colours approximate measured reflectance in three wavelength bands. Cloud patterns and ring shading are illustrative.</p>
+    </>
+  );
+  const attribution = <span>JPL orbits, {from}–{to} · Spectrum-based colours · Illustrative textures</span>;
+  const camera = (
+    <div role="group" aria-label="Camera roll" className="flex flex-wrap gap-1">
+      <RollButton label="Roll left" keys="Q" roll={-1} input={input.current}>↺</RollButton>
+      <button
+        type="button"
+        onClick={() => levelTo("ecliptic")}
+        title="Level the camera so the planets' orbits run left to right"
+        className="rounded-md bg-white/10 px-2 py-1 text-xs hover:bg-white/20 pointer-coarse:px-3 pointer-coarse:py-2.5"
+      >
+        Level
+      </button>
+      <RollButton label="Roll right" keys="E" roll={1} input={input.current}>↻</RollButton>
+      <button
+        type="button"
+        onClick={() => levelTo("galactic")}
+        title="Turn the view so Galactic north is up. The planets' orbits tilt about 60° to the Milky Way's disc."
+        className="rounded-md bg-white/10 px-2 py-1 text-xs text-amber-100 hover:bg-white/20 pointer-coarse:px-3 pointer-coarse:py-2.5"
+      >
+        Galactic north
+      </button>
+    </div>
+  );
 
+  const controls = compact ? (
+    <CompactControls
+      system={system} breadcrumb={breadcrumb} view={view} select={select}
+      panel={panel} setPanel={setPanel} details={details} camera={camera} hint={hint}
+      info={<>{scale}{location}{attribution}{sources}</>}
+      date={date} paused={readout.paused} togglePlayback={() => setPaused(!readout.paused)}
+      speed={readout.daysPerSecond} setSpeed={setSpeed} today={jumpToToday}
+    />
+  ) : (
+    <>
       <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-wrap items-start justify-between gap-3 p-4">
         <div className="pointer-events-auto max-w-md space-y-1 rounded-lg bg-black/55 px-4 py-3 backdrop-blur-sm">
           <p className="text-xs uppercase tracking-[0.2em] text-gray-400">
             {breadcrumb}
           </p>
           <h1 className="text-xl font-semibold tracking-tight">{system.name}</h1>
-          <p className="text-xs font-medium text-amber-200/90">
-            Distances to scale · Bodies enlarged · Approximate orbits
-          </p>
-          <p className="hidden text-xs text-gray-400 sm:block">
-            Sun → Galactic centre {Math.round(galacticCentre.distanceLy).toLocaleString("en-US")} ly (
-            {(galacticCentre.distancePc / 1000).toFixed(3)} kpc) · {galacticCentre.heightAboveMidplanePc} pc
-            above the midplane
-          </p>
+          {scale}
+          {location}
         </div>
-        <SelectedPanel system={system} view={view} jd={readout.jd} onSelect={select} />
+        {details}
       </header>
 
       <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-30 space-y-2 p-4">
-        {support === "supported" && <PanHint surface={surface} mac={mac} />}
+        {hint}
         <nav aria-label="Bodies" className="pointer-events-auto flex flex-wrap gap-1.5">
           {[{ id: "host", name: system.host.name }, ...system.planets].map((body) => (
             <button
@@ -216,31 +248,12 @@ export function Viewer({ system, breadcrumb }: { system: PlanetarySystem; breadc
             ))}
           </div>
           <span className="min-w-28 font-mono text-sm tabular-nums" aria-live="off">
-            {ready ? dateFormat.format(dateFromJulian(readout.jd)) : "—"}
+            {date}
           </span>
           <button type="button" onClick={jumpToToday} className="rounded-md bg-white/10 px-2 py-1 text-xs hover:bg-white/20">
             Today
           </button>
-          <div role="group" aria-label="Camera roll" className="flex gap-1">
-            <RollButton label="Roll left" keys="Q" roll={-1} input={input.current}>↺</RollButton>
-            <button
-              type="button"
-              onClick={() => levelTo("ecliptic")}
-              title="Level the camera so the planets' orbits run left to right"
-              className="rounded-md bg-white/10 px-2 py-1 text-xs hover:bg-white/20 pointer-coarse:px-3 pointer-coarse:py-2.5"
-            >
-              Level
-            </button>
-            <RollButton label="Roll right" keys="E" roll={1} input={input.current}>↻</RollButton>
-            <button
-              type="button"
-              onClick={() => levelTo("galactic")}
-              title="Turn the view so Galactic north is up. The planets' orbits tilt about 60° to the Milky Way's disc."
-              className="rounded-md bg-white/10 px-2 py-1 text-xs text-amber-100 hover:bg-white/20 pointer-coarse:px-3 pointer-coarse:py-2.5"
-            >
-              Galactic north
-            </button>
-          </div>
+          {camera}
           <button
             type="button"
             onClick={() => select("host", "home")}
@@ -255,27 +268,49 @@ export function Viewer({ system, breadcrumb }: { system: PlanetarySystem; breadc
               Data sources
             </summary>
             <div className="absolute bottom-full mb-2 max-h-[55dvh] w-72 max-w-[85vw] space-y-2 overflow-auto rounded-lg border border-white/20 bg-gray-950 p-4 text-sm text-gray-200">
-              <p>Retrieved {new Date(system.fetchedAt).toISOString().slice(0, 16).replace("T", " ")} UTC</p>
-              {system.sources.map(({ name, url }) => (
-                <a key={url} href={url} target="_blank" rel="noreferrer"
-                  className="block text-sky-200 underline underline-offset-4 hover:text-white">
-                  {name}
-                </a>
-              ))}
-              <p>Earth follows the Earth–Moon barycentre. Base colours approximate measured reflectance in three wavelength bands. Cloud patterns and ring shading are illustrative.</p>
+              {sources}
             </div>
           </details>
           {system.stale && <span role="status" className="text-amber-200">Refresh failed · Showing last good data</span>}
-          <span>JPL orbits, {from}–{to} · Spectrum-based colours · Illustrative textures</span>
-          <span className="hidden md:inline pointer-coarse:md:hidden">
+          {attribution}
+          <span>
             {view.mode === "free" ? `Drag to look · ${mac ? "Option" : "Alt"} + drag to orbit` : "Drag to orbit"}
             {" · "}{mac ? "⌘" : "Ctrl"} + drag or right-drag to pan · Scroll to zoom · Click to select · Double-click to focus · Q/E to roll
           </span>
-          <span className="hidden pointer-coarse:inline">
-            Drag to orbit · Two fingers to pan · Pinch to zoom · Tap to select · Roll and Level below
-          </span>
         </div>
       </footer>
+    </>
+  );
+
+  return (
+    <main className="fixed inset-x-0 top-0 h-dvh overflow-hidden bg-black text-gray-100">
+      <div ref={surface} className="absolute inset-0" onPointerDownCapture={() => setPanel(null)}>
+        {support === "supported" && ready ? (
+          <Suspense fallback={<CenteredNote>Loading the Solar System…</CenteredNote>}>
+            <SolarSystemScene
+              system={system}
+              compact={compact}
+              clock={clock.current}
+              view={view}
+              onSelect={select}
+              onRelease={release}
+              input={input.current}
+            />
+          </Suspense>
+        ) : null}
+        {support === "checking" ? <CenteredNote>Preparing the view…</CenteredNote> : null}
+        {support === "unsupported" ? (
+          <CenteredNote>
+            This view needs WebGL, which this browser or device has turned off or doesn't support.
+          </CenteredNote>
+        ) : null}
+      </div>
+      {controls}
+      {compact && system.stale && (
+        <span role="status" className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+54px)] z-30 text-center text-xs text-amber-200">
+          Refresh failed · Showing last good data
+        </span>
+      )}
     </main>
   );
 }
@@ -290,6 +325,9 @@ function RollButton({ label, keys, roll, input, children }: {
   const stop = () => {
     if (input.roll === roll) input.roll = 0;
   };
+  useEffect(() => () => {
+    if (input.roll === roll) input.roll = 0;
+  }, [input, roll]);
   return (
     <button
       type="button"
@@ -319,10 +357,11 @@ function RollButton({ label, keys, roll, input, children }: {
   );
 }
 
-function SelectedPanel({ system, view, jd, onSelect }: {
+function SelectedPanel({ system, view, jd, onSelect, compact }: {
   system: PlanetarySystem;
   view: CameraView;
   jd: number;
+  compact: boolean;
   onSelect: (id: string, mode: CameraView["mode"]) => void;
 }) {
   const { selectedId, mode } = view;
@@ -358,12 +397,23 @@ function SelectedPanel({ system, view, jd, onSelect }: {
     );
   }
 
+  const facts = (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+      {rows.map(([label, value]) => (
+        <div key={label} className="contents">
+          <dt className="text-gray-400">{label}</dt>
+          <dd className="whitespace-nowrap text-right font-mono tabular-nums">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+
   return (
     <section
       aria-label="Selected body"
-      className="pointer-events-auto w-full rounded-lg bg-black/55 px-4 py-2 text-xs backdrop-blur-sm sm:w-64 sm:py-3"
+      className={compact ? "[&_button]:min-h-11" : "pointer-events-auto w-64 rounded-lg bg-black/55 px-4 py-3 text-xs backdrop-blur-sm"}
     >
-      <h2 className="mb-1 text-sm font-semibold sm:mb-2 sm:text-base">
+      <h2 className="mb-2 text-base font-semibold">
         {name}
         {planet && (
           <span className="ml-2 text-xs font-normal text-gray-400">
@@ -371,15 +421,8 @@ function SelectedPanel({ system, view, jd, onSelect }: {
           </span>
         )}
       </h2>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 max-sm:grid-cols-[auto_1fr_auto_1fr] sm:gap-y-1">
-        {rows.map(([label, value]) => (
-          <div key={label} className="contents">
-            <dt className="text-gray-400">{label}</dt>
-            <dd className="whitespace-nowrap text-right font-mono tabular-nums">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-white/15 pt-2">
+      {!compact && facts}
+      <div className={`flex flex-wrap items-center gap-1.5 border-white/15 ${compact ? "border-b pb-2" : "mt-2 border-t pt-2"}`}>
         <span role="status" className={`mr-auto ${following ? "text-sky-200" : "text-gray-300"}`}>
           {following ? `Following ${name}` : mode === "focus" ? `Focusing ${name}…` : "Free Camera"}
         </span>
@@ -400,6 +443,14 @@ function SelectedPanel({ system, view, jd, onSelect }: {
           </button>
         )}
       </div>
+      {compact && (
+        <details key={selectedId}>
+          <summary className="cursor-pointer py-3 text-sky-200">
+            {planet ? `Planet details · ${rows[0][1]} from Sun` : "Sun details"}
+          </summary>
+          {facts}
+        </details>
+      )}
     </section>
   );
 }

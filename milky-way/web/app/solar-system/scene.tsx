@@ -15,11 +15,13 @@ import type { Planet, PlanetarySystem, RingSystem } from "../astronomy/system";
 import {
   cameraMove, eclipticNorth, homePosition, levelCamera, levelError, lookDrag, rollCamera,
 } from "./camera";
+import { placeMarker, type MarkerBox } from "./marker-layout";
 import { advance, type CameraInput, type CameraView, type SimulationClock } from "./simulation";
 import { bandedTexture, glowTexture, ringTexture } from "./textures";
 
 type SceneProps = {
   system: PlanetarySystem;
+  compact: boolean;
   clock: SimulationClock;
   view: CameraView;
   onSelect: (id: string, mode?: "free" | "focus") => void;
@@ -147,7 +149,8 @@ function SolarSystemScene(props: SceneProps) {
           onRelease={props.onRelease}
           input={props.input}
         />
-        <MarkerProjector system={props.system} clock={props.clock} markers={markers} />
+        <MarkerProjector system={props.system} clock={props.clock} markers={markers}
+          compact={props.compact} selectedId={props.view.selectedId} />
       </Canvas>
 
       <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
@@ -155,12 +158,13 @@ function SolarSystemScene(props: SceneProps) {
           <div key={body.id} ref={register(body.id)} className="invisible absolute left-0 top-0">
             <Marker
               name={body.name}
+              compact={props.compact}
               selected={props.view.selectedId === body.id}
               onSelect={(mode) => props.onSelect(body.id, mode)}
             />
           </div>
         ))}
-        <div ref={register(GALACTIC_CENTRE_MARKER)} className="invisible absolute left-0 top-0">
+        <div ref={register(GALACTIC_CENTRE_MARKER)} className="invisible absolute left-0 top-0 w-max">
           <div className="ml-2 -translate-y-1/2 whitespace-nowrap text-xs text-amber-200/80">
             Galactic centre → {Math.round(distanceLy).toLocaleString("en-US")} ly
           </div>
@@ -179,22 +183,51 @@ function MarkerProjector({
   system,
   clock,
   markers,
+  compact,
+  selectedId,
 }: {
   system: PlanetarySystem;
   clock: SimulationClock;
   markers: MarkerRegistry;
+  compact: boolean;
+  selectedId: string;
 }) {
   const point = useMemo(() => new THREE.Vector3(), []);
+  // Reserve space for the selection first. Hidden bodies remain available in the strip.
+  const order = useMemo(() => [
+    selectedId,
+    ...["host", ...system.planets.map((planet) => planet.id)].filter((id) => id !== selectedId),
+    GALACTIC_CENTRE_MARKER,
+  ], [system, selectedId]);
+  const widths = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    if (!compact) return;
+    const measure = () => {
+      for (const [id, element] of markers) widths.current.set(id, element.offsetWidth);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const element of markers.values()) observer.observe(element);
+    return () => observer.disconnect();
+  }, [compact, markers]);
   useFrame(({ camera, size }) => {
-    for (const [id, element] of markers) {
+    const placed: MarkerBox[] = [];
+    for (const id of order) {
+      const element = markers.get(id);
+      if (!element) continue;
       const planet = system.planets.find((p) => p.id === id);
       if (planet) point.set(...planetScenePosition(planet.orbit, clock.jd));
       else if (id === GALACTIC_CENTRE_MARKER) point.set(GALACTIC_CENTRE_GUIDE_LENGTH, 0, 0);
       else point.set(0, 0, 0);
       point.project(camera);
-      const onScreen = point.z > -1 && point.z < 1;
+      let onScreen = point.z > -1 && point.z < 1 && Math.abs(point.y) <= 1;
       const x = ((point.x + 1) / 2) * size.width;
       const y = ((1 - point.y) / 2) * size.height;
+      if (compact && onScreen) {
+        const side = placeMarker(placed, x, y, widths.current.get(id) ?? 85, size.width, id !== GALACTIC_CENTRE_MARKER);
+        onScreen = side !== null;
+        element.classList.toggle("marker-left", side === "left");
+      }
       element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
       element.style.visibility = onScreen ? "visible" : "hidden";
     }
@@ -371,9 +404,10 @@ function GalacticCentreGuide() {
   );
 }
 
-function Marker({ name, selected, onSelect }: {
+function Marker({ name, selected, compact, onSelect }: {
   name: string;
   selected: boolean;
+  compact: boolean;
   onSelect: (mode: "free" | "focus") => void;
 }) {
   return (
@@ -381,7 +415,9 @@ function Marker({ name, selected, onSelect }: {
       type="button"
       onClick={() => onSelect("free")}
       onDoubleClick={() => onSelect("focus")}
-      className={`pointer-events-auto flex -translate-x-[7px] -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded px-0.5 text-xs transition-colors ${
+      className={`pointer-events-auto flex -translate-x-[7px] -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded text-xs transition-colors ${
+        compact ? "h-10 [.marker-left_&]:translate-x-[calc(7px-100%)] [.marker-left_&]:flex-row-reverse" : "px-0.5"
+      } ${
         selected ? "text-sky-200" : "text-gray-400 hover:text-gray-100"
       }`}
     >
@@ -400,7 +436,7 @@ function CameraRig({
   view,
   onRelease,
   input,
-}: Omit<SceneProps, "onSelect">) {
+}: Omit<SceneProps, "onSelect" | "compact">) {
   const camera = useThree((state) => state.camera);
   const controls = useThree((state) => state.controls) as unknown as Controls | null;
   const move = useRef<ReturnType<typeof cameraMove> | null>(null);
