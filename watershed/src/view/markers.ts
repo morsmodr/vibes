@@ -74,7 +74,7 @@ function lamplight() {
   return map;
 }
 
-type Sign = "home" | "bags" | "saved" | "crop" | "flood" | "lost" | "withered";
+type Sign = "home" | "homeWarning" | "bags" | "bagsWarning" | "saved" | "crop" | "flood" | "lost" | "withered";
 const signs = new Map<Sign, THREE.CanvasTexture>();
 function symbol(kind: Sign) {
   const cached = signs.get(kind);
@@ -84,7 +84,9 @@ function symbol(kind: Sign) {
   const c = canvas.getContext("2d")!;
   const crop = kind === "crop";
   const saved = kind === "saved";
-  c.fillStyle = crop ? "#d6f699" : saved ? "#a8ffea" : kind === "lost" || kind === "withered" ? "#8e4127" : "#142d28";
+  const warning = kind === "homeWarning" || kind === "bagsWarning" || kind === "flood";
+  if (warning) c.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--flood").trim();
+  else c.fillStyle = crop ? "#d6f699" : saved ? "#a8ffea" : kind === "lost" || kind === "withered" ? "#8e4127" : "#142d28";
   c.strokeStyle = crop ? "#10231f" : saved ? "#103a34" : "#fff7d9";
   c.lineWidth = saved ? 4 : 3;
   c.beginPath();
@@ -92,7 +94,7 @@ function symbol(kind: Sign) {
   c.fill();
   c.stroke();
   c.fillStyle = "#fff7d9";
-  if (kind === "home") c.fill(new Path2D("M13 31 L32 14 L51 31 H46 V46 H35 V34 H29 V46 H18 V31 Z"));
+  if (kind === "home" || kind === "homeWarning") c.fill(new Path2D("M13 31 L32 14 L51 31 H46 V46 H35 V34 H29 V46 H18 V31 Z"));
   if (crop) {
     c.translate(10, 9);
     c.scale(1.83, 1.83);
@@ -100,7 +102,7 @@ function symbol(kind: Sign) {
     c.lineJoin = c.lineCap = "round";
     c.stroke(new Path2D(sprout));
   }
-  if (kind === "bags") {
+  if (kind === "bags" || kind === "bagsWarning") {
     c.translate(9, 8);
     c.scale(1.92, 1.92);
     c.fillStyle = "#ffe4aa";
@@ -415,8 +417,12 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         }
         site.placed = Math.max(0, site.placed - dt / .85);
         const saved = mode === "over" && rescued?.has(h.id);
-        const kind = h.loss ? "lost" : saved ? "saved" : h.sandbag && mode !== "over" ? "bags" : "home";
-        const size = saved ? 34 : kind === "bags" ? 22 + site.placed * 12 : kind === "home" ? 15 : 18;
+        const warning = mode === "playing" && h.light >= 0.9;
+        const bags = h.sandbag && mode !== "over";
+        const kind = h.loss ? "lost" : saved ? "saved"
+          : bags ? (warning ? "bagsWarning" : "bags")
+          : warning ? "homeWarning" : "home";
+        const size = saved ? 34 : h.loss ? 18 : bags ? 22 + site.placed * 12 : warning ? 22 : 15;
         locate(site, kind, Math.max(ROOF + lift + 0.34, depth), size);
         if(mode==="planning")site.sign.visible=false;
       }

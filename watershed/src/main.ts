@@ -31,8 +31,6 @@ import { createHomeFocus } from "./hud/focus.ts";
 // address opens today's valley, seeded by the UTC date. ?seed= opens a practice valley.
 // ?cpu draws with WebGL2, as on a device without WebGPU. ?debug shows timings.
 const params = new URLSearchParams(location.search);
-// A visual comparison only. Never include the accent in a plan or replay.
-document.documentElement.dataset.accent = params.get("accent") === "crimson" ? "crimson" : "gold";
 const preferGPU = !params.has("cpu") && !!navigator.gpu;
 const match = valleyMatch!;
 const { level } = match;

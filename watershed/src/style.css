@@ -26,21 +26,13 @@
   --flag-rim: #fff5ce;
   --flag-edge: #302108;
   --flag-cloth: #ffb619;
+  --flood: #c51d27;
+  --flood-ink: #fffbed;
   --sign: "National Park", "Avenir Next", "Trebuchet MS", sans-serif; /* things people made */
   --water: "Newsreader", "Iowan Old Style", Georgia, serif; /* water and weather, italic as on a map */
   --bank: 120px;
   --pad: clamp(18px, 2.8vw, 42px);
   --paper: #f6f7ec;
-}
-
-:root[data-accent="crimson"] {
-  --flag: #c51d27;
-  --flag-bright: #ff493b;
-  --flag-hover: #d52629;
-  --flag-ink: #fffbed;
-  --flag-rim: #fffbed;
-  --flag-edge: #490e10;
-  --flag-cloth: #e22a24;
 }
 
 * { box-sizing: border-box; }
@@ -174,9 +166,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .target span.house-sign,.target .farm-sign,.target .crossing {display:grid;place-items:center;position:relative;background:#182d28;color:#fffae8;border:1.5px solid currentColor}
 .target .house-sign {width:30px;height:30px;border-radius:50%;background:#10231f;box-shadow:0 0 0 1px #10231fbf}
 .house-sign svg {width:21px;height:21px;stroke-width:2.1}
-.target .house-sign.high-water {background:#ffd36a;color:#17221d;border-color:#17221d}
-.house-sign .duration {position:absolute;bottom:-4px;height:3px;background:#ffde84;border-radius:2px;outline:1px solid #17221d}
-.target b {position:absolute;right:0;top:0;font-size:14px;background:#ffe693;color:#162721;border-radius:50%;min-width:16px}
+.target .house-sign.high-water {background:var(--flood);color:var(--flood-ink)}
+.house-sign .duration {position:absolute;bottom:-4px;height:3px;background:var(--flood);border-radius:2px;outline:1px solid var(--flood-ink)}
+.home b {position:absolute;right:0;top:0;display:grid;place-items:center;width:17px;height:17px;font-size:14px;line-height:1;border-radius:50%;background:#10231f;color:var(--flag-bright);outline:1px solid var(--flag-rim)}
+.home .flood-warning + b {left:0;right:auto}
 .target.site .crossing {width:36px;height:36px;border-radius:50%;background:#fff2d4;color:#10231f;box-shadow:0 0 0 1px #10231fbf}
 .crossing svg {width:25px;height:25px;stroke-width:2.1}
 .site-action {display:inline-grid;place-items:center;vertical-align:middle;width:18px;height:18px;border-radius:50%;background:var(--flag);color:var(--flag-ink);box-shadow:0 0 0 1.25px var(--flag-rim)}
@@ -187,13 +180,11 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
  .target.site[aria-pressed=false]:hover .crossing {outline:2px solid var(--flag)}
 }
 .target[aria-pressed=true] span:is(.house-sign,.crossing) {background:var(--flag);color:var(--flag-ink);border-color:var(--flag-rim);outline:2px solid var(--flag-edge)}
-/* A raised home keeps a distinct badge even beside an amber flood mark. */
-:root[data-accent="gold"] .home[aria-pressed=true] b {background:#10231f;color:var(--flag-bright);outline:1px solid var(--flag-rim)}
-:root[data-accent="gold"] #now {filter:drop-shadow(0 0 1px #221a08)}
+#now {filter:drop-shadow(0 0 1px #221a08)}
 .target .farm-sign {width:28px;height:28px;border-radius:50%;background:#d6f699;color:#10231f;box-shadow:0 0 0 1px #10231fbf}
 .farm-sign svg {width:20px;height:20px;stroke-width:2.35}
 .field .risk {position:absolute;top:0;right:0;display:grid;place-items:center;width:19px;height:19px;border-radius:50%;background:#10231f;color:#ffdf79}
-.field .risk.flood {color:#a4efff}
+.home .flood-warning,.field .risk.flood {background:var(--flood);color:var(--flood-ink);outline:1px solid var(--flood-ink)}
 .field .risk + .risk {left:0;right:auto}
 .field .risk svg {width:16px;height:16px;stroke-width:2.5}
 .field .r2::after {content:"";position:absolute;bottom:0;width:10px;height:2px;border-radius:2px;background:currentColor}

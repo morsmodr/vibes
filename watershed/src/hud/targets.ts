@@ -81,7 +81,7 @@ export function createTargets(
           ? `<span class="duration" style="width:${Math.min(24, h.standing * 3)}px"></span>`
           : "";
         inside = `<span class="house-sign${reached ? " high-water" : ""}">${icon(glyph)}${duration}</span>` +
-          (risk ? "<b>!</b>" : selected ? "<b>↑</b>" : "");
+          (risk ? '<b class="flood-warning">!</b>' : "") + (selected ? "<b>↑</b>" : "");
       } else if (kind === "site") {
         const site = level.sites.find((s) => s.id === id)!;
         const action = selected ? "Remove dam" : chosen ? "Move dam here" : "Build dam here";
