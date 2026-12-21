@@ -1,8 +1,14 @@
 # Solar System source register
 
-The [FastAPI catalogue](api/app/solar_system.py) downloads published orbital elements, physical parameters and reflectance spectra. The [React Router loader](web/app/routes/solar-system.tsx) requests `GET /solar-system` through the server-only API client. It validates the response before hydrating the viewer. There is no static planet catalogue in the web app. Motion is computed locally from the returned elements, not queried per frame.
+The [FastAPI catalogue](api/app/solar_system.py) downloads published orbital elements, physical parameters and reflectance spectra. The [React Router loader](web/app/routes/solar-system.tsx) requests `GET /solar-system` through the server-only API client. It validates the response before hydrating the viewer. Motion is computed locally from the returned elements, not queried per frame.
 
 The API refreshes on demand after 24 hours. A validated snapshot is cached in memory and its source files are stored together under `api/.cache/` when writable. Failed refreshes preserve the last good snapshot and mark it stale. With no valid data, the API returns 503 and the viewer offers a retry. **Data sources** shows the retrieval time, not the observation date.
+
+## GitHub Pages
+
+The [public viewer](https://morsmodr.github.io/vibes/milky-way/) runs without an API. It uses a [catalogue snapshot](web/pages/solar-system.json) from the same Python code. The Pages build validates it against the same schema and bundles it with the viewer. Deployments do not depend on the upstream sites being available.
+
+To refresh the snapshot, run `uv run --frozen python export_pages.py` from `milky-way/api` and commit the resulting JSON. The exporter respects the API’s 24-hour cache and refuses stale results. To build locally, run `npm ci` and `npm run build:pages` from `milky-way/web`, then serve `build/pages/` with a static HTTP server.
 
 ## Data used in the prototype
 

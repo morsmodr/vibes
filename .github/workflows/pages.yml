@@ -41,6 +41,12 @@ jobs:
             (cd "$app" && npm ci && npm run build -- --base=./)
             cp -R "$app/dist" "_site/$app"
           done
+      - name: Publish the standalone Milky Way viewer
+        working-directory: milky-way/web
+        run: |
+          npm ci
+          npm run build:pages
+          cp -R build/pages ../../_site/milky-way
       - uses: actions/upload-pages-artifact@v5
 
   deploy:

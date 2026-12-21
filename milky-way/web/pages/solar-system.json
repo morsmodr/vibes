@@ -1,0 +1,373 @@
+{
+  "id": "sol",
+  "name": "Solar System",
+  "orbitFrame": "ecliptic-j2000",
+  "host": {
+    "id": "sun",
+    "name": "Sun",
+    "radiusKm": 695700.0,
+    "galactocentricPc": [
+      -8121.9733661223,
+      0,
+      20.8
+    ]
+  },
+  "validRangeJd": [
+    2378496.5,
+    2469807.5
+  ],
+  "planets": [
+    {
+      "id": "mercury",
+      "name": "Mercury",
+      "status": "confirmed",
+      "orbit": {
+        "epochJd": 2451545.0,
+        "at": {
+          "semiMajorAxisAu": 0.38709927,
+          "eccentricity": 0.20563593,
+          "inclinationDeg": 7.00497902,
+          "meanLongitudeDeg": 252.2503235,
+          "longitudeOfPerihelionDeg": 77.45779628,
+          "longitudeOfAscendingNodeDeg": 48.33076593
+        },
+        "ratePerCentury": {
+          "semiMajorAxisAu": 3.7e-07,
+          "eccentricity": 1.906e-05,
+          "inclinationDeg": -0.00594749,
+          "meanLongitudeDeg": 149472.67411175,
+          "longitudeOfPerihelionDeg": 0.16047689,
+          "longitudeOfAscendingNodeDeg": -0.12534081
+        }
+      },
+      "physical": {
+        "radiusKm": 2439.4,
+        "siderealOrbitYears": 0.2408467,
+        "siderealRotationHours": 1407.5088,
+        "obliquityDeg": 0.034
+      },
+      "appearance": {
+        "geometricAlbedo": 0.106,
+        "hasRings": false,
+        "reflectanceRgb": [
+          0.15886078267080786,
+          0.13742988945219758,
+          0.10944098447246371
+        ]
+      }
+    },
+    {
+      "id": "venus",
+      "name": "Venus",
+      "status": "confirmed",
+      "orbit": {
+        "epochJd": 2451545.0,
+        "at": {
+          "semiMajorAxisAu": 0.72333566,
+          "eccentricity": 0.00677672,
+          "inclinationDeg": 3.39467605,
+          "meanLongitudeDeg": 181.9790995,
+          "longitudeOfPerihelionDeg": 131.60246718,
+          "longitudeOfAscendingNodeDeg": 76.67984255
+        },
+        "ratePerCentury": {
+          "semiMajorAxisAu": 3.9e-06,
+          "eccentricity": -4.107e-05,
+          "inclinationDeg": -0.0007889,
+          "meanLongitudeDeg": 58517.81538729,
+          "longitudeOfPerihelionDeg": 0.00268329,
+          "longitudeOfAscendingNodeDeg": -0.27769418
+        }
+      },
+      "physical": {
+        "radiusKm": 6051.8,
+        "siderealOrbitYears": 0.61519726,
+        "siderealRotationHours": 5832.432,
+        "obliquityDeg": 177.4
+      },
+      "appearance": {
+        "geometricAlbedo": 0.65,
+        "hasRings": false,
+        "reflectanceRgb": [
+          0.6725318169999998,
+          0.6832330299999998,
+          0.5508408739999999
+        ]
+      }
+    },
+    {
+      "id": "earth",
+      "name": "Earth",
+      "status": "confirmed",
+      "orbit": {
+        "epochJd": 2451545.0,
+        "at": {
+          "semiMajorAxisAu": 1.00000261,
+          "eccentricity": 0.01671123,
+          "inclinationDeg": -1.531e-05,
+          "meanLongitudeDeg": 100.46457166,
+          "longitudeOfPerihelionDeg": 102.93768193,
+          "longitudeOfAscendingNodeDeg": 0.0
+        },
+        "ratePerCentury": {
+          "semiMajorAxisAu": 5.62e-06,
+          "eccentricity": -4.392e-05,
+          "inclinationDeg": -0.01294668,
+          "meanLongitudeDeg": 35999.37244981,
+          "longitudeOfPerihelionDeg": 0.32327364,
+          "longitudeOfAscendingNodeDeg": 0.0
+        }
+      },
+      "physical": {
+        "radiusKm": 6371.0084,
+        "siderealOrbitYears": 1.0000174,
+        "siderealRotationHours": 23.93447232,
+        "obliquityDeg": 23.4
+      },
+      "appearance": {
+        "geometricAlbedo": 0.367,
+        "hasRings": false,
+        "reflectanceRgb": [
+          0.19856512289602343,
+          0.2142898207981844,
+          0.269292757578321
+        ]
+      }
+    },
+    {
+      "id": "mars",
+      "name": "Mars",
+      "status": "confirmed",
+      "orbit": {
+        "epochJd": 2451545.0,
+        "at": {
+          "semiMajorAxisAu": 1.52371034,
+          "eccentricity": 0.0933941,
+          "inclinationDeg": 1.84969142,
+          "meanLongitudeDeg": -4.55343205,
+          "longitudeOfPerihelionDeg": -23.94362959,
+          "longitudeOfAscendingNodeDeg": 49.55953891
+        },
+        "ratePerCentury": {
+          "semiMajorAxisAu": 1.847e-05,
+          "eccentricity": 7.882e-05,
+          "inclinationDeg": -0.00813131,
+          "meanLongitudeDeg": 19140.30268499,
+          "longitudeOfPerihelionDeg": 0.44441088,
+          "longitudeOfAscendingNodeDeg": -0.29257343
+        }
+      },
+      "physical": {
+        "radiusKm": 3389.5,
+        "siderealOrbitYears": 1.8808476,
+        "siderealRotationHours": 24.62296224,
+        "obliquityDeg": 25.2
+      },
+      "appearance": {
+        "geometricAlbedo": 0.15,
+        "hasRings": false,
+        "reflectanceRgb": [
+          0.2617558480123844,
+          0.14448109966114256,
+          0.0488797070510586
+        ]
+      }
+    },
+    {
+      "id": "jupiter",
+      "name": "Jupiter",
+      "status": "confirmed",
+      "orbit": {
+        "epochJd": 2451545.0,
+        "at": {
+          "semiMajorAxisAu": 5.202887,
+          "eccentricity": 0.04838624,
+          "inclinationDeg": 1.30439695,
+          "meanLongitudeDeg": 34.39644051,
+          "longitudeOfPerihelionDeg": 14.72847983,
+          "longitudeOfAscendingNodeDeg": 100.47390909
+        },
+        "ratePerCentury": {
+          "semiMajorAxisAu": -0.00011607,
+          "eccentricity": -0.00013253,
+          "inclinationDeg": -0.00183714,
+          "meanLongitudeDeg": 3034.74612775,
+          "longitudeOfPerihelionDeg": 0.21252668,
+          "longitudeOfAscendingNodeDeg": 0.20469106
+        }
+      },
+      "physical": {
+        "radiusKm": 69911.0,
+        "siderealOrbitYears": 11.862615,
+        "siderealRotationHours": 9.92496,
+        "obliquityDeg": 3.1
+      },
+      "appearance": {
+        "geometricAlbedo": 0.52,
+        "hasRings": true,
+        "reflectanceRgb": [
+          0.5279515,
+          0.5305015000000001,
+          0.44770799999999994
+        ]
+      }
+    },
+    {
+      "id": "saturn",
+      "name": "Saturn",
+      "status": "confirmed",
+      "orbit": {
+        "epochJd": 2451545.0,
+        "at": {
+          "semiMajorAxisAu": 9.53667594,
+          "eccentricity": 0.05386179,
+          "inclinationDeg": 2.48599187,
+          "meanLongitudeDeg": 49.95424423,
+          "longitudeOfPerihelionDeg": 92.59887831,
+          "longitudeOfAscendingNodeDeg": 113.66242448
+        },
+        "ratePerCentury": {
+          "semiMajorAxisAu": -0.0012506,
+          "eccentricity": -0.00050991,
+          "inclinationDeg": 0.00193609,
+          "meanLongitudeDeg": 1222.49362201,
+          "longitudeOfPerihelionDeg": -0.41897216,
+          "longitudeOfAscendingNodeDeg": -0.28867794
+        }
+      },
+      "physical": {
+        "radiusKm": 58232.0,
+        "siderealOrbitYears": 29.447498,
+        "siderealRotationHours": 10.65624,
+        "obliquityDeg": 26.7
+      },
+      "appearance": {
+        "geometricAlbedo": 0.47,
+        "hasRings": true,
+        "rings": {
+          "innerKm": 74491,
+          "outerKm": 136770,
+          "gapKm": [
+            117500,
+            122050
+          ]
+        },
+        "reflectanceRgb": [
+          0.5544104999999999,
+          0.485379,
+          0.33624000000000004
+        ]
+      }
+    },
+    {
+      "id": "uranus",
+      "name": "Uranus",
+      "status": "confirmed",
+      "orbit": {
+        "epochJd": 2451545.0,
+        "at": {
+          "semiMajorAxisAu": 19.18916464,
+          "eccentricity": 0.04725744,
+          "inclinationDeg": 0.77263783,
+          "meanLongitudeDeg": 313.23810451,
+          "longitudeOfPerihelionDeg": 170.9542763,
+          "longitudeOfAscendingNodeDeg": 74.01692503
+        },
+        "ratePerCentury": {
+          "semiMajorAxisAu": -0.00196176,
+          "eccentricity": -4.397e-05,
+          "inclinationDeg": -0.00242939,
+          "meanLongitudeDeg": 428.48202785,
+          "longitudeOfPerihelionDeg": 0.40805281,
+          "longitudeOfAscendingNodeDeg": 0.04240589
+        }
+      },
+      "physical": {
+        "radiusKm": 25362.0,
+        "siderealOrbitYears": 84.016846,
+        "siderealRotationHours": 17.23992,
+        "obliquityDeg": 97.8
+      },
+      "appearance": {
+        "geometricAlbedo": 0.51,
+        "hasRings": true,
+        "reflectanceRgb": [
+          0.3339500000000002,
+          0.5315795,
+          0.577955
+        ]
+      }
+    },
+    {
+      "id": "neptune",
+      "name": "Neptune",
+      "status": "confirmed",
+      "orbit": {
+        "epochJd": 2451545.0,
+        "at": {
+          "semiMajorAxisAu": 30.06992276,
+          "eccentricity": 0.00859048,
+          "inclinationDeg": 1.77004347,
+          "meanLongitudeDeg": -55.12002969,
+          "longitudeOfPerihelionDeg": 44.96476227,
+          "longitudeOfAscendingNodeDeg": 131.78422574
+        },
+        "ratePerCentury": {
+          "semiMajorAxisAu": 0.00026291,
+          "eccentricity": 5.105e-05,
+          "inclinationDeg": 0.00035372,
+          "meanLongitudeDeg": 218.45945325,
+          "longitudeOfPerihelionDeg": -0.32241464,
+          "longitudeOfAscendingNodeDeg": -0.00508664
+        }
+      },
+      "physical": {
+        "radiusKm": 24622.0,
+        "siderealOrbitYears": 164.79132,
+        "siderealRotationHours": 16.11,
+        "obliquityDeg": 28.3
+      },
+      "appearance": {
+        "geometricAlbedo": 0.41,
+        "hasRings": true,
+        "reflectanceRgb": [
+          0.252158,
+          0.4617915000000001,
+          0.5741585
+        ]
+      }
+    }
+  ],
+  "sources": [
+    {
+      "name": "JPL orbital elements (Table 1)",
+      "url": "https://ssd.jpl.nasa.gov/planets/approx_pos.html"
+    },
+    {
+      "name": "JPL radii, periods and albedo",
+      "url": "https://ssd.jpl.nasa.gov/planets/phys_par.html"
+    },
+    {
+      "name": "NASA Planetary Fact Sheet",
+      "url": "https://nssdc.gsfc.nasa.gov/planetary/factsheet/"
+    },
+    {
+      "name": "PDS Saturn ring radii",
+      "url": "https://pds-rings.seti.org/saturn/saturn_rings_table.html"
+    },
+    {
+      "name": "Payne et al. reflectance spectra",
+      "url": "https://zenodo.org/records/17470005"
+    },
+    {
+      "name": "Astropy solar constants",
+      "url": "https://docs.astropy.org/en/stable/constants/index.html"
+    },
+    {
+      "name": "Astropy Galactic frame",
+      "url": "https://docs.astropy.org/en/stable/api/astropy.coordinates.Galactocentric.html"
+    }
+  ],
+  "fetchedAt": "2026-12-21T04:16:54.260096+00:00",
+  "stale": false
+}
