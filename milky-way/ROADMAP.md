@@ -6,11 +6,25 @@ Start with the stars within **10 light-years of the Sun**. Watch the atlas grow 
 
 Every star in the map must trace back to a real observation. Where reliable measurements run out, leave the sky dark. Darkness marks the limits of **this atlas**, not the limits of human observation or the absence of stars.
 
+**Data provenance is a release requirement.** For each physical property, orbit and visual asset, record the source, units or image bands, applicable epoch and any processing. Distinguish observations from model predictions and artistic choices in the viewer. Start with the [Solar System source register](SOLAR_SYSTEM_SOURCES.md).
+
 ## Phase 1 — Our stellar neighbourhood
 
 **First release:** Open on the Sun, explore the surrounding 10 light-years in 3D and zoom out to see how small our mapped neighbourhood is within the galaxy.
 
 **Where we are today:** The web app checks API health on load. On demand, `GET /gaia/sample` uses FastAPI and Astroquery to request five identifiers and sky positions from `gaiadr4.gaia_source`. This tests connectivity. It does not yet select nearby stars or place them in 3D.
+
+### First milestone — Our Solar System
+
+Before importing other stars, render the Sun and its eight planets at `/solar-system`. This proves the Three.js rendering approach, materials, React components, camera controls and animation. It also sets the template for a host star and its planets that Phase 4 reuses for exoplanet systems.
+
+- **Anchor the Sun in the galaxy.** Place the Sun at a documented Galactocentric position and show its distance and direction to the Galactic centre.
+- **Keep planetary scales precise.** Compute planet positions relative to the Sun in astronomical units, with the ecliptic oriented relative to the Galactic frame. Never send galaxy-sized coordinates to the GPU.
+- **Use real orbits.** Calculate positions from [NASA/JPL orbital elements](https://ssd.jpl.nasa.gov/planets/approx_pos.html) with an explicit epoch and supported date range.
+- **Label what is enlarged.** Show orbital distances to scale, but enlarge the Sun and planets so they stay visible. Label the view **Distances to scale · Bodies enlarged · Approximate orbits**.
+- **Explore the system.** Orbit, zoom, select and follow a planet, return to the Sun, pause and change the speed of time.
+
+**Optional follow-up — true-size view.** Draw the Sun and planets at true physical scale, with selectable markers and focus zoom so tiny planets can still be found. Decide whether to build it after reviewing the enlarged view and the zoom levels it needs.
 
 ### Explore
 
