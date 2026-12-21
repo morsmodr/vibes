@@ -91,5 +91,10 @@ After that every push to `main` publishes. A Pages site is public even when the 
   swipe crawled at a pixel a frame or less for half a second, short of the new end, then jumped 79 pixels in one
   frame. Inside a fixed `<main>` the window height never changed in 6 swipes and each one glided to its end.
   The cost: the bars no longer hide on a phone.
+- **Milky Way's stars are drawn with WebGL.** Painted one by one on a 2D canvas, its 22,000 stars took 6 to 8 ms a
+  frame in WebKit at phone size, and 95% of frames took up to 23 ms. Placed and shaded by the graphics chip, a frame
+  takes under 1 ms and 95% of frames take 17 ms, the same as with the drawing paused. Each star is still a small
+  square lit by how much of each pixel it covers, so the still frame matches the old one to within 3 of 255 levels
+  in WebKit. Without WebGL the section shows its plain night colour.
 - **The wheel.** One notch of a mouse wheel is shorter than half a screen, so the browser snaps it back.
   The script finishes the move instead.
