@@ -1,3 +1,5 @@
+import {active as raking,look as R} from "./high-water/preview.ts";
+import { filmSheet, surfaces as sceneSurfaces } from "./scene.ts";
 import { detailed, mode } from "./studyMode.ts";
 import { habitat, surfaces } from "./topsoil.ts";
 import { occlusion } from "./studyMode.ts";
@@ -5,7 +7,7 @@ import { sandstonePixels, sectionHeight } from "./materials.ts";
 import { rockSurface, debris } from "./strata.ts";
 import { basin, key, integrated } from "./place.ts";
 import * as THREE from "three/webgpu";
-import { attribute, cameraPosition, cross, dFdx, dFdy, dot, float, Fn, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, uniform, uv, varying, vec2, vec3 } from "three/tsl";
+import { textureLoad, ivec2, attribute, cameraPosition, cross, dFdx, dFdy, dot, float, Fn, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, uniform, uv, varying, vec2, vec3 } from "three/tsl";
 import { plantBreeze } from "./wind.ts";
 import { clock, daylight, field, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { yardMap } from "./yard.ts";
@@ -29,8 +31,26 @@ function reliefAttribute(name: "exposure" | "shoulder") {
 }
 
 // Shading only. The surface used for picking and flow stays at the simulated height.
-export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">) {
+export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">, sheet: THREE.DataTexture | undefined = filmSheet) {
   const p = positionWorld, n = normalWorldGeometry;
+  // The two bank meshes use different sources of soil and sub-cell detail.
+  // Sample the same coupled water field in world units on both. Interpolate
+  // manually because filterable R32F is optional on WebGPU.
+  let submerged: THREE.Node<"float"> = float(0);
+  if (sheet) {
+    const last = sheet.image.width - 1;
+    const local = p.xz.add(last / 2);
+    const q = local.clamp(0, last - 0.001);
+    const f = q.fract();
+    const tap = (i:number,j:number) => textureLoad(sheet, ivec2(q.floor().add(vec2(i,j)))).r;
+    const d = mix(mix(tap(0,0),tap(1,0),f.x),mix(tap(0,1),tap(1,1),f.x),f.y);
+    const valid = smoothstep(last/2, last/2+3,p.x.abs().max(p.z.abs())).oneMinus();
+    // Evaluate in the vertex stage. The terrain fragment shader already
+    // uses the full portable budget of sixteen sampled textures.
+    submerged = smoothstep(.014,.19,varying(d)).mul(valid);
+    wet = wet.max(submerged.mul(.82));
+    shore = shore.max(submerged);
+  }
   const close = smoothstep(145, 520, length(p.sub(cameraPosition))).oneMinus();
   const exposure = reliefAttribute("exposure");
   const turf = attribute("color", "vec3");
@@ -359,12 +379,30 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     bounce = land.mul(basin ? vec3(.16,.075,.043) : vec3(.046,.063,.080))
       .mul(site.r).mul(edge).mul(storm.mul(-.82).add(1));
   }
-  const albedo = land.mul(incident).mul(wet.max(stain).mul(-.47).add(1));
-  const viewNormal = transformNormalToView(normalize(wallNormal.add(tangent)));
+  if (sheet) {
+    // Uniform mineral response at the join. Retain world-space gravel,
+    // bedding and normal detail even as the inner survey runs out.
+    const edge = smoothstep(118, 127.5, p.x.abs().max(p.z.abs()));
+    const bed = mix(shingle.mul(1.33),stone,rock);
+    land = mix(land,bed,submerged.mul(.73));
+    roughness = mix(mix(roughness,float(.8),edge),float(.54),submerged);
+  }
+  const base = land.mul(wet.max(stain).mul(-.47).add(1));
+  if(raking){
+    const warmth=basin?vec3(1,.62,.44):vec3(.86,1,.96);
+    const floor=float(30).sub(p.y).div(25).clamp().mul(R.bounceFloor);
+    bounce=bounce.add(base.mul(warmth).mul(floor).mul(storm.mul(-.6).add(1)));
+  }
+  const albedo = base.mul(incident);
+  const normalWorld = normalize(wallNormal.add(tangent));
+  const viewNormal = transformNormalToView(normalWorld);
+  const kind = beyond ? "ranges" : "terrain";
   if(mapped || (integrated && beyond)){
     const material = new THREE.MeshStandardNodeMaterial();
     material.normalNode = viewNormal;
-    material.colorNode = albedo.mul(pores.mul(.52).add(.48));
+    const pigment = base.mul(pores.mul(.52).add(.48));
+    material.colorNode = pigment.mul(incident);
+    sceneSurfaces.set(material, { kind, base: pigment, normal: normalWorld, roughness });
     material.roughnessNode = roughness;
     material.aoNode = pores;
     material.emissiveNode = bounce;
@@ -375,5 +413,6 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   material.colorNode = albedo;
   if(occlusion) material.emissiveNode = bounce;
   material.specularNode = saturation.mul(.063).add(.002);
+  sceneSurfaces.set(material, { kind, base, normal: normalWorld, roughness: saturation.mul(-.55).add(.85) });
   return material;
 }

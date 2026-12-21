@@ -166,16 +166,31 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
   // A flood can move the main flow to a different mouth. Switch only
   // when the new weir has appreciably more head, or the old one dries.
   // Update only the distant rows. The seam always reads its own cells.
-  return (depth: Float32Array) => {
-    for (const strip of strips) {
-      let next = strip.control;
-      for (const i of strip.controls) if (depth[i] > depth[next]) next = i;
-      const current = depth[strip.control];
-      if (next === strip.control || (current > 0.07 && depth[next] < current + 0.12)) continue;
+  return (depth: Float32Array, recorded?: Uint32Array) => {
+    for (let k=0;k<strips.length;k++) {
+      const strip=strips[k];
+      const next=recorded ? recorded[k] : nextMouth(strip.control,strip.controls,depth);
+      if(next===strip.control) continue;
       strip.control = next;
       for (let i = strip.start; i < strip.end; i++) source[2 * i] = next;
       attribute.addUpdateRange(2 * strip.start, 2 * (strip.end - strip.start));
       attribute.needsUpdate = true;
     }
+  };
+}
+
+// Preserve normal hysteresis for play. During an edited replay choose each
+// mouth once in chronological order, even if only one late frame is drawn.
+function nextMouth(control:number,controls:number[],depth:Float32Array){
+  let next=control;
+  for(const i of controls) if(depth[i]>depth[next])next=i;
+  return depth[control]>.07 && depth[next]<depth[control]+.12 ? control : next;
+}
+export function mouthHistory(outlets:Outlet[]) {
+  const order=sides.flatMap(side=>outlets.filter(o=>o.side===side && o.last>o.first));
+  let state=Uint32Array.from(order,o=>o.control);
+  return (depth:Float32Array)=>{
+    state=state.map((old,k)=>nextMouth(old,order[k].controls,depth));
+    return state;
   };
 }

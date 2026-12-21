@@ -1,0 +1,15 @@
+{
+  "scene": "natural-warmup/1",
+  "carve": 0,
+  "section": 0,
+  "rock": 0.78,
+  "snow": 0.38,
+  "fill": 0.18,
+  "bounce": 0.23,
+  "chroma": 0.06,
+  "view": {
+    "seed": 777,
+    "offset": 0,
+    "tall": true
+  }
+}

@@ -391,3 +391,41 @@ Follow [Game design](design/GAME-DESIGN.md) for the player experience and [the b
 Plan once for five settled homes and five working farms. Choose one dam and decide how to use the available foundations. The historical study found that foundations chiefly affected households and the crossing chiefly affected crops. Keeping farms in place makes that trade visible and lets a retry isolate one change. The revised solver and human play still need validation.
 
 Retire freehand digging and filling, planting, earth budgets and tiebreaks, seasonal planning stops, manual sandbags and gate timing. Defer field moves. Release automatically for autumn. Compare homes kept, then unrounded grain, with equal scores tied. Preserve the shared UTC year, first attempt, sharing, replay and practice. Earlier measurements remain evidence for their recorded versions.
+
+## High Water III · Front page film (#35)
+
+The two 18-second passages are editorial excerpts of solved Year N plans.
+The raised cottage and the opening gate are the anchors. Preserve their
+positions between visits. Let the rivers carry the two dissolves and
+put the file boundary inside a continuous Alpine camera move.
+
+Use the shared camera, weather, water and materials for WebGPU and the
+Blender adapters. Derive small waves from current over the bed and wakes
+from submerged obstacles. Preserve the river and contact history even for
+out-of-order frames. These photographic effects run in the film view.
+The normal game retains its existing simulation and renderer budgets.
+
+The released WebGPU take used 2× linear supersampling, 4096² sun shadows
+and 1,080 exact frames at 30 fps in each aspect. The 95th percentile gap
+was 33.334 ms in both masters. The AV1 files preserve full output resolution
+and use more bytes than the original short-loop targets to retain detail
+through 36 seconds of motion. VMAF compares every fifth frame against the
+corresponding CRF 8 master. SSIM compares all 1,079 adjacent pairs and
+the last frame against the first.
+
+| Output | AV1 MB | VMAF | Wrap SSIM | Adjacent fifth percentile |
+| --- | ---: | ---: | ---: | ---: |
+| 2560 × 1440 | 16.30 | 87.67 | 0.9104 | 0.6424 |
+| 1080 × 1920 | 9.12 | 88.07 | 0.8829 | 0.6120 |
+
+See the [film guide](film/high-water/webgpu/README.md) for reproducible
+commands, the frozen capture identity and the two replay plans. Only the
+delivery encodes and posters belong in the front page. Keep masters,
+source frame buffers and the EEVEE production run outside the site.
+
+Chrome at device scale 2 reported zero dropped frames over eight seconds
+per file across the six delivery encodes. All six AV1 wrap tests passed.
+In the integrated tree, all 16 proof frames matched the frozen camera and
+solver checks. Nine PNGs matched byte for byte. The lowest image SSIM was
+0.998976 at the end of the portrait Alpine approach. The landing page
+uses the original approved take.

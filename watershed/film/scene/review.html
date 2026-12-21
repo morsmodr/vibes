@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watershed • Light studies</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111a1a;color:#f7f4e9;font:16px/1.5 system-ui}main{width:min(95vw,1280px);margin:3vh auto 65px}header,nav,footer,.caption{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}small,label,footer{font:12px/1.5 ui-monospace,monospace;letter-spacing:.02em}small{color:#efc789}h1{font:normal clamp(28px,4vw,52px) Georgia,serif;margin:3px 0 8px}a{color:#efc789;text-decoration-thickness:1px;text-underline-offset:.23em}select,button{background:#202e2e;color:#f7f4e9;border:1px solid #5a6967;border-radius:5px;font:inherit;padding:8px 12px;cursor:pointer}button[aria-pressed=true]{color:#162425;background:#f4dda9;border-color:#f4dda9}nav{margin:12px auto}nav div{display:flex;flex-wrap:wrap;gap:7px}.caption{margin-top:8px;color:#bfceca}.title{font:italic 25px Georgia}figure{position:relative;margin:0 auto;background:#243330;max-width:100%;aspect-ratio:16/9;--cut:47%;width:min(1280px,122vh)}figure.tall{width:min(93vw,42vh);aspect-ratio:9/16}figure img{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:contain}#base{clip-path:inset(0 calc(100% - var(--cut)) 0 0)}.divider{position:absolute;left:var(--cut);top:0;bottom:0;width:2px;background:#fff5dc;pointer-events:none}.divider:after{content:"↔";font:20px/32px system-ui;text-align:center;position:absolute;top:52%;width:32px;border-radius:50%;background:#fff5dc;color:#233030;left:-15px}figure:focus-within{outline:2px solid ivory}input{appearance:none;opacity:.001;position:absolute;inset:0;width:100%;height:100%;cursor:ew-resize;margin:0}input::-webkit-slider-thumb{appearance:none;width:1px;height:80vh}p{max-width:86ch;margin:6px 0 12px;color:#dae0dd}footer{border-top:1px solid #374845;padding:13px 0}a:hover{color:white}select{max-width:100%}[hidden]{display:none!important}@media(max-width:600px){nav{font-size:14px}.title{font-size:21px}}
+</style></head><body><main>
+<header><div><small>WATERSHED　 /　 EEVEE ON METAL</small><h1>Light on the river</h1></div><label>Scenery only · No gameplay replay</label></header>
+<nav><select id="view" aria-label="Comparison"></select><div><button data-mode="before">Before</button><button data-mode="split">Split</button><button data-mode="after">After</button><button data-mode="live">WebGPU</button></div></nav>
+<figure><img id="candidate" alt="Revised landscape"><img id="base" alt="Control landscape"><div class="divider"></div><input aria-label="Reveal the original landscape" type="range" min="0" max="100" value="47"></figure>
+<div class="caption"><span class="title"></span><label id="meta"></label></div>
+<p id="note"></p>
+<footer><a id="left">Before ↗</a><a id="right">After ↗</a><a id="gpu">WebGPU ↗</a><span id="cost"></span><a href="comparisons.json">Run details ↗</a></footer>
+<p>New landscapes start with the same CPU river warm-up in every comparison. Only lighting and ripple clocks advance. These studies show composition and material response. They depict no player decisions or outcomes.</p>
+</main><script>
+const pairs=/*PAIRS*/[],q=s=>document.querySelector(s),all=s=>document.querySelectorAll(s),selector=q('#view'),slider=q('input');
+for(const row of pairs)selector.add(new Option(row.title,row.id));
+let mode='split';
+function draw(){
+ const r=pairs.find(r=>r.id===selector.value),a=r.old,b=r.new;
+ const split=mode==='split';
+ q('#left').href=a.image;q('#right').href=b.image;q('#gpu').href=b.live;
+ q('figure').classList.toggle('tall',b.frame.height>b.frame.width);
+ q('#base').src=a.image;q('#candidate').src=mode==='live'?b.live:mode==='before'?a.image:b.image;
+ for(const el of [q('#base'),slider,q('.divider')])el.hidden=!split;
+ all('button').forEach(el=>el.setAttribute('aria-pressed',el.dataset.mode===mode));
+ q('#meta').textContent=b.landscape+' '+b.seed+'   ·   '+b.frame.width+' × '+b.frame.height+'   ·   '+(split?'Before on left · after on right':mode);
+ q('.title').textContent=r.title;q('#note').textContent=r.note;
+ q('#cost').textContent='32 samples · render and write '+a.seconds.toFixed(1)+' s → '+b.seconds.toFixed(1)+' s';
+ history.replaceState(null,'','#'+r.id);
+}
+for(const btn of all('button'))btn.onclick=()=>{mode=btn.dataset.mode;draw()};
+selector.onchange=draw;slider.oninput=()=>q('figure').style.setProperty('--cut',slider.value+'%');
+function load(){const id=location.hash.slice(1);if(pairs.some(r=>r.id===id))selector.value=id;draw()}
+window.onhashchange=load;if(pairs.length)load();
+</script></body></html>

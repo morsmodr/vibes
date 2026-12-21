@@ -1,0 +1,113 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Watershed • Basin field study</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#11191a;color:#ece9df;font:16px/1.5 system-ui}
+main{width:min(94%,1580px);margin:0 auto;padding:32px 0 70px}header,nav,.toolbar,footer{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+header{justify-content:space-between;padding-bottom:14px;border-bottom:1px solid #425050}
+header span,b,small{color:#f3bd83;font:600 13px/1.4 ui-monospace,monospace;letter-spacing:.04em}
+h1,h2{font:400 clamp(38px,5.1vw,78px)/1 Georgia;letter-spacing:-.04em;margin:28px 0 14px}
+h2{font-size:clamp(25px,2.5vw,40px);margin:28px 0 16px}
+p{max-width:85ch;color:#bbc9c6;margin:12px 0 20px}#lede{font-size:clamp(17px,1.3vw,23px);color:#eee5d5}
+nav{gap:5px;border-bottom:1px solid #475054;margin:22px 0 14px}
+button,select{font:inherit;background:#202d2e;color:inherit;border:1px solid #435456;padding:8px 12px;border-radius:5px;cursor:pointer}
+nav button{background:none;border:0;border-radius:0;border-bottom:3px solid transparent;color:#bbc9c6}
+button[aria-pressed=true]{border-bottom-color:#ffc17c;color:#ffc17c}button:hover,select:hover{background:#2b3d3e}
+a{color:#f3c996;text-underline-offset:4px}.toolbar{margin:15px 0}#context{margin-left:auto;color:#abc8bf}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:22px 16px}figure{margin:0;min-width:0}img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#0c1011}
+figcaption{margin:0 0 7px;color:#ede8dc;display:flex;justify-content:space-between;align-items:center}
+figcaption small{font-size:12px;color:#a7b9b5}#slide{position:relative;overflow:hidden;aspect-ratio:16/9}
+#top,#divider,#range{position:absolute;inset:0}#divider{border-right:2px solid #fff;width:50%;pointer-events:none}#range{width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
+#divider:after{content:'↔';float:right;position:relative;right:-21px;top:47%;background:#f2eee1;color:#121919;border-radius:50%;padding:6px 10px;font-size:20px}
+#slide:focus-within{outline:2px solid #f0b26c}#strip{display:flex;justify-content:space-between;padding:8px 0}
+.wrap{overflow:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap}td,th{padding:11px;text-align:right;border-bottom:1px solid #344344}th{color:#adc2bb;font-size:14px;font-weight:500}
+td:first-child,th:first-child{text-align:left;padding-left:0}.muted{color:#a1b5b1}.teal{color:#83d8cf}.sand{color:#ffc17c}svg{width:100%;height:auto;background:#172223;margin:10px 0}
+footer{border-top:1px solid #425050;padding-top:16px;gap:24px;margin-top:28px}[hidden]{display:none!important}
+@media(max-width:740px){.grid{grid-template-columns:1fr}.toolbar #context{margin-left:0}main{padding-top:14px}nav button{padding:7px 4px;font-size:14px}button,select{font-size:15px;padding:6px}}
+</style>
+<main>
+<header><span>WATERSHED &nbsp; / &nbsp; WORLD LAB &nbsp; / &nbsp; <span id="id"></span></span><a href="review/panel/index.html">Blind review ↗</a></header>
+<h1>The river comes first</h1>
+<p id="lede">Carve the river, protect its banks, then let a single resistant rock layer break through the canyon wall. See what changes from the same camera.</p>
+<nav id="tabs"></nav>
+<div class="toolbar">
+<select aria-label="Seed" id="seed"></select><select aria-label="Camera" id="view"></select>
+<select aria-label="Renderer" id="engine"><option value="live">WebGPU</option><option value="eevee">EEVEE</option><option value="cycles">Cycles</option></select>
+<select aria-label="Compare against" id="base"><option value="game">Game control</option><option value="pilot">Previous pilot</option></select>
+<small id="context"></small></div>
+<div id="panel"></div><p id="note"></p><div id="numbers" class="wrap"></div>
+<section id="section"><h2>Through the cliff</h2><div class="toolbar"><select id="slice" aria-label="Cross section"></select>
+<span class="teal">━ Game</span><span class="sand">━ Candidate</span><span class="muted">Same scale on both axes</span></div><svg viewBox="0 0 1030 258" id="profile" role="img" aria-label="Terrain cross section from west to east"></svg></section>
+<h2 id="verdict"></h2><p id="reason"></p>
+<footer><a href="../../../basin-form/index.html#clay/1259/across">Previous pilot</a><a href="review/lit-panel/index.html">Blind lighting review</a><a href="summary.json">Run summary</a><a href="archive.json">Search history</a><a href="votes-clay-study.json">Review evidence</a></footer>
+</main>
+<script src="data.js"></script><script>
+const $=id=>document.getElementById(id),r=result,metric=r.metrics;
+const modes={clay:'Clay',wipe:'Before / after',lit:'Reference + renders',match:'Lit wipe',results:'Experiment'};
+const shots={across:'Across the wash',rim:'Rim',reverse:'Reverse',ledge:'Ledge',bend:'Bend'};
+const engines={live:'WebGPU',eevee:'EEVEE',cycles:'Cycles'};
+const keys=Object.keys,fmt=x=>x.toFixed(2),seeds=[1259,777,...keys(metric).map(Number).filter(s=>s!==777&&s!==1259)];
+const opt=(id,list,labels,chosen)=>{const e=$(id);e.innerHTML=list.map((x,j)=>'<option value="'+x+'">'+labels[j]+'</option>').join('');if(list.map(String).includes(String(chosen)))e.value=chosen};
+opt('seed',seeds,seeds.map(s=>'Seed '+s+' · '+metric[s].stage),1259);
+opt('slice',[0,1,2,3,4],[58,85,111,132,159].map(z=>'Row '+z),1);
+$('id').textContent=r.plan.id.toUpperCase();
+$('tabs').innerHTML=keys(modes).map(m=>'<button id="tab'+m+'">'+modes[m]+'</button>').join('');
+$('verdict').textContent=r.decision?.status==='rejected'?'Retain the game generator':'Under review';
+$('reason').textContent=r.decision?r.decision.reason+' '+r.decision.next:'The candidate is isolated from scored play.';
+const img=(path,label,info)=>'<figure><figcaption>'+label+'<small>'+info+'</small></figcaption><a href="'+path+'"><img src="'+path+'" alt="'+label+'"></a></figure>';
+const table=(h,rows)=>'<table><thead><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+let mode='clay';
+function section(){
+ const s=$('seed').value,j=$('slice').value;
+ $('profile').innerHTML=[0,10,20,30,40,50,60].map(y=>'<path stroke="#344344" d="M4 '+(250-y*4)+'h1020"/>').join('')+
+ r.sections[s].map((a,i)=>'<polyline stroke-width="2.3" stroke="'+(i?'#ffc17c':'#83d8cf')+'" fill="none" points="'+a[j].map((y,x)=>[4+4*x,250-4*y].join(',')).join(' ')+'"/>').join('');
+}
+function wipe(a,b,label){
+ $('panel').innerHTML='<div id="strip"><a href="'+a+'">'+label+'</a><a href="'+b+'">Candidate</a></div><div id="slide"><img alt="Candidate" src="'+b+'"><img id="top" alt="'+label+'" src="'+a+'"><div id="divider"></div><input type="range" id="range" aria-label="Move comparison divider" value="50"></div>';
+ ($('range').oninput=()=>{const x=$('range').value;$('divider').style.width=x+'%';$('top').style.clipPath='inset(0 '+(100-x)+'% 0 0)'})();
+}
+function draw(request){
+ const lit=['match','lit'].includes(mode),stats=mode==='results',s=lit?'777':$('seed').value;
+ const d=metric[s],e=$('engine').value;
+ for(const m of keys(modes))$('tab'+m).setAttribute('aria-pressed',m===mode);
+ $('seed').hidden=lit||stats;$('view').hidden=stats;$('engine').hidden=mode!=='match';
+ const views=lit?['ledge','rim','bend']:s==='777'?keys(shots):['across','rim','reverse'];
+ opt('view',views,views.map(x=>shots[x]),request||$('view').value);
+ const v=$('view').value,allowed=lit||[777,183,642,319,1259,2063,4817].includes(+s);
+ $('base').hidden=!allowed||!['match','clay','wipe'].includes(mode);
+ const pilot=!$('base').hidden&&$('base').value==='pilot',label=pilot?'Previous pilot':'Game control';
+ const a=lit?(pilot?'../../../basin-form/lit/'+v+'/':'control/tuned-'+v+'/')+e+'.png':
+ (pilot?'../../../basin-form/cap/':'clay/')+s+'-'+v+'-'+(pilot?'winner':'control')+'.png';
+ const b=lit?'lit/'+v+'/'+e+'.png':'clay/'+s+'-'+v+'-winner.png';
+ $('section').hidden=lit||stats;
+ $('context').textContent=stats?r.source.revision.slice(0,7):lit?'777   /   1280 × 720   /   '+(v==='rim'?19:32)+' s':'960 × 540   /   DRY CLAY';
+ const show=html=>$('panel').innerHTML='<div class="grid">'+html+'</div>';
+ if(stats){
+   const g=r.groups.validation.total;
+   $('panel').innerHTML='<h2>Four fresh seeds</h2><div class="wrap">'+table(['Measure','Control','Candidate','Change'],Object.entries({coherent:'Connected shelf cells',cliffs:'Steep cells',stairs:'Repeated step detections',spikes:'Isolated peaks',quiet:'Flat lowland',fill:'Initial water volume'}).map(([k,n])=>[n,...g[k].map(Math.round),((g[k][1]/g[k][0]-1)*100).toFixed(1)+'%']))+'</div><h2>One spring per world</h2>';
+   $('note').textContent=r.variants+' variants screened on '+r.plan.dev.length+' seeds. '+r.failed+' failed a geometry check. '+r.pairs+' spring pairs completed. Home survival changed on '+r.changed+'. Blind clay votes on fresh seeds gave '+r.blind.candidate+' wins, '+r.blind.control+' losses and '+r.blind.tie+' ties. Median rule time was '+fmt(r.overhead.median)+' ms.';
+   $('numbers').innerHTML=table(['Seed','Set','Shelf cells','Steep cells','Planting sites','Outlets','Homes saved','Replay'],seeds.map(x=>{const m=metric[x];return ['<a href="#clay/'+x+'/across">'+x+'</a>',m.stage,...['coherent','cliffs'].map(k=>m.b[k]+' → '+m.v[k]),...[a=>a.sites,a=>a.spring.connected,a=>a.surviving].map(f=>m.sims.map(f).join(' → ')),m.sims.length?'Exact':'Pending']}));
+   return;
+ }
+ if(mode==='match'||mode==='wipe')wipe(a,b,label);
+ if(mode==='clay')show(img(a,label,'Bare ground')+img(b,'Candidate','Bare ground'));
+ if(mode==='lit')show(img('../../../'+v+'/target.png','Generated reference','Style guide')+keys(engines).map(k=>img('lit/'+v+'/'+k+'.png',engines[k],{live:'4× MSAA',eevee:'32 samples',cycles:'24 samples · denoised'}[k])).join(''));
+ if(lit){
+   const t=r.stills[v],timing=r.timings[v];
+   $('note').textContent='Lower distance is closer to the generated target. Tables always compare the game control and candidate. WebGPU uses warmed completion times. Blender times include file writing and exclude setup.';
+   $('numbers').innerHTML=t?table(['Engine','Control','Candidate','Rock crop','Control time','Candidate time'],keys(engines).map(k=>[engines[k],fmt(t.before[k]),fmt(t.after[k]),t.afterRock?fmt(t.beforeRock[k])+' → '+fmt(t.afterRock[k]):'—',...timing.map(x=>fmt(x[k])+(k==='live'?' ms':' s'))])):'Pending';
+ }else{
+   $('note').textContent=(s==='1259'?'Trace the central shelf around the corner. The earlier pilot made three evenly spaced steps here. ':'')+'The table and section compare the original game with the new candidate. Open either image at full size.';
+   $('numbers').innerHTML=table(['Terrain','Shelf cells','Steep cells','Isolated peaks','Initial fill','Lowland cells'],[d.b,d.v].map((m,j)=>[j?'Candidate':'Game',m.coherent,m.cliffs,m.spikes,Math.round(m.fill),m.quiet]));
+   section();
+ }
+}
+function navigate(){
+ const [m,s,v,base]=location.hash.slice(1).split('/');
+ mode=Object.hasOwn(modes,m)?m:'clay';
+ if(Object.hasOwn(metric,s))$('seed').value=s;
+ $('base').value=base==='pilot'?'pilot':'game';draw(v);
+}
+for(const m of keys(modes))$('tab'+m).onclick=()=>{mode=m;draw()};
+for(const k of ['seed','view','engine','base'])$(k).onchange=()=>draw();
+$('slice').onchange=section;window.onhashchange=navigate;navigate();
+</script></html>

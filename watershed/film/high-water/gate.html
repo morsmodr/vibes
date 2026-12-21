@@ -1,0 +1,76 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>Water VII · Inside the release</title>
+<style>
+@font-face{font-family:Park;src:url(fonts/national-park.woff2)}
+@font-face{font-family:River;src:url(fonts/newsreader-italic.woff2)}
+*{box-sizing:border-box}body{background:#0e1d1c;color:#f0f1e5;font:16px/1.45 Park,system-ui;margin:auto;padding:clamp(13px,3vh,36px) 16px;width:min(100%,1000px)}
+main,header,section,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}p{margin:0 0 10px;max-width:74ch;color:#bccfc9}
+h1{font:clamp(38px,5vw,56px)/1.1 River,Georgia;margin:14px 0 2px}
+header,small{font-size:14px;letter-spacing:.1em;color:#edc585;text-transform:uppercase}
+a{color:#95d8ce;letter-spacing:normal;text-transform:none;font-size:16px}button,select{font:inherit;border:0;border-radius:5px;padding:7px 14px;background:#25443e;color:#f2f4ec;cursor:pointer}
+#play{background:#c7e7d6;color:#112321;min-width:84px}select{padding:6px}nav{margin:10px 0 24px}output{font-variant-numeric:tabular-nums}
+figure{margin:14px 0 8px;background:#142927;position:relative;border-radius:6px;overflow:hidden}
+canvas{width:100%;display:block}#wait{position:absolute;inset:46% 0;text-align:center}input{flex:1;min-width:90px;accent-color:#efd4a1}
+b{display:inline-block;width:.8em;height:.8em;margin-right:.35em;border-radius:50%}section{gap:8px;color:#b9d0cb}section span{white-space:nowrap}
+@media(max-width:580px){nav{gap:6px}input{width:100%;flex:auto;order:-1}section{font-size:14px}header{letter-spacing:0;font-size:12px}}
+</style>
+<header>Watershed &nbsp; / &nbsp; Water VII <a href="./?live&play&repeat=gate&close">Open cinematic view ↗</a></header>
+<h1>Inside the release</h1>
+<p>Follow the opening from left to right. The current runs down the map. White shows how much air the flow entrains as it crosses the sill and breaks around the piers.</p>
+<figure><canvas width="920" height="520" aria-label="Plan view of the Basin gate"></canvas><div id="wait" role="status">Solving the year on the CPU…</div></figure>
+<section><span><b style="background:#189599"></b>Current</span><span><b style="background:#f3efe1"></b>Air</span><span><b style="background:#cc915c"></b>Timber</span><span id="stats"></span></section>
+<nav><button id="play" disabled>Pause</button><input aria-label="Film time" type="range" min="786" max="900" value="786" disabled><output></output><select aria-label="Playback rate"><option value=".25">¼ speed</option><option value=".5" selected>½ speed</option><option value="1">Full speed</option></select></nav>
+<small>Flow diagnostic &nbsp; / &nbsp; Basin 7668520166</small>
+<p>23 × 13 m around crossing 126078. This overhead diagram runs the game’s CPU solver with the cinematic plan. It isolates the two piers and the gate, with false color for water speed and bubble coverage. The cinematic view also includes trees, foundations, small waves, reflections and lighting.</p>
+<script type="module">
+const $=s=>document.querySelector(s),ctx=$('canvas').getContext('2d',{alpha:false,willReadFrequently:true})
+const w=new Worker(new URL('./gate-worker.js',import.meta.url),{type:'module'}), frames=[]
+let at=786,start=0,playing=false,shown=-1
+const layer=document.createElement('canvas');layer.width=47;layer.height=27
+const map=layer.getContext('2d',{willReadFrequently:true}),pixels=map.createImageData(47,27)
+function draw(){
+ if(shown===at)return
+ shown=at
+ const b=frames.find(f=>f.tick>=at),a=frames[Math.max(0,frames.indexOf(b)-1)]
+ const t=(at-a.tick)/(b.tick-a.tick||1),mix=(x,y)=>x+(y-x)*t
+ const air=pixels.data
+ for(let i=0;i<a.depth.length;i++){
+   const d=mix(a.depth[i],b.depth[i]), wet=Math.min(1,Math.max(0,(d-.06)*6))
+   const p=Math.min(1,mix(a.speed[i],b.speed[i])*2.2)
+   const e=Math.pow(mix(a.air[i],b.air[i]),.64)*wet
+   air[i*4]=(101*(1-wet)+wet*(11+p*13))*(1-e)+e*248
+   air[i*4+1]=(68*(1-wet)+wet*(53+112*p))*(1-e)+e*249
+   air[i*4+2]=(45*(1-wet)+wet*(63+105*p))*(1-e)+e*243
+   air[i*4+3]=255
+ }
+ map.putImageData(pixels,0,0)
+ ctx.drawImage(layer,-10,-10,940,540)
+ const open=mix(a.opening,b.opening)
+ ctx.fillStyle='#08242288';ctx.fillRect(220+(12.24*40)*open,228,Math.max(0,480-12.24*40*open),35)
+ ctx.fillStyle='#cc915c';ctx.fillRect(220+(12.24*40)*open,222,Math.max(0,480-12.24*40*open),36)
+ for(const k of [-1,1]){
+   const x=460+6.43*40*k
+   ctx.fillStyle='#332925';ctx.fillRect(x-23,184,46,117)
+   ctx.fillStyle='#b6a488';ctx.fillRect(x-21,185,42,110)
+   ctx.fillStyle='#412e24';ctx.fillRect(x-5,235,10,10)
+ }
+ ctx.strokeStyle='#ebfafa';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(36,480);ctx.lineTo(116,480);ctx.stroke()
+ ctx.fillStyle='#ebfafa';ctx.font='20px system-ui';ctx.fillText('2 m',54,465)
+ $('#stats').textContent=Math.round(open*100)+'% open  ·  '+b.jets+' active jets'
+ $('output').textContent=(at/30).toFixed(2)+' s';$('input').value=at
+}
+const now=()=>performance.now()*.03*Number($('select').value)
+function run(on){playing=on;$('#play').textContent=on?'Pause':'Play';start=now()-at}
+function tick(){if(playing){at=786+Math.floor(now()-start-786+115)%115;draw()}requestAnimationFrame(tick)}
+w.onerror=e=>$('#wait').textContent=e.message
+w.onmessage=({data})=>{
+ if(data.error){$('#wait').textContent=data.error;return}
+ if(data!=='ready'){frames.push(data);return}
+ $('#wait').hidden=true;$('#play').disabled=$('input').disabled=false
+ $('#play').onclick=()=>run(!playing)
+ $('input').oninput=e=>{run(false);at=+e.target.value;draw()}
+ $('select').onchange=()=>run(playing)
+ document.onvisibilitychange=()=>{if(document.hidden)run(false)}
+ draw();run(!matchMedia('(prefers-reduced-motion:reduce)').matches);tick()
+}
+</script></html>

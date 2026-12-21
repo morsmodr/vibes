@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Watershed / High Water · Motion studies</title>
+<style>
+@font-face{font-family:Park;src:url('fonts/national-park.woff2')}
+@font-face{font-family:River;src:url('fonts/newsreader-italic.woff2');font-style:italic}
+@font-face{font-family:Title;src:url('fonts/bricolage-grotesque.woff2');font-weight:200 800}
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#0b1c1a;--ink:#e7eee6;--honey:#edcc90;--soft:#afd0c9;--wash:#213835}
+body{background:var(--bg);color:var(--ink);font:16px/1.4 Park,system-ui,sans-serif;margin:0}
+main{width:min(95%,1570px);margin:0 auto 44px}
+header,nav,footer,.playback,section,.group,.bar{display:flex;align-items:center;gap:10px}
+header,footer,.playback{justify-content:space-between;flex-wrap:wrap}
+header{padding:17px 0 15px}
+h1,h2,p{margin:0}h1{font-size:20px;letter-spacing:-.05em}em,h2{font:italic 35px/1 River,Georgia,serif}
+em{margin-left:12px;color:var(--soft);font-size:28px}
+small{color:var(--soft);letter-spacing:.04em}
+nav{gap:0;border-bottom:1px solid #36504b;margin-bottom:15px}
+nav button{flex:1;text-align:left;background:none;border-radius:0;padding:12px 12px 11px;border-bottom:3px solid transparent}
+nav button span{color:var(--honey);margin-right:10px}
+nav button[aria-pressed=true]{border-color:var(--honey);color:var(--ink);background:#19302d}
+button,select,a{font:inherit;color:inherit;cursor:pointer}
+button,select{background:var(--wash);border-radius:5px;border:0;padding:8px 13px}
+button:hover,select:hover{background:#35544e}
+button[aria-pressed=true],#play{background:#c6e2d6;color:#12211a}
+#play{min-width:85px;font-weight:650}a{color:var(--soft);text-underline-offset:4px}
+button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--honey);outline-offset:2px}
+section{background:#04110f;gap:10px;justify-content:center;height:min(60dvh,39.9vw)}
+figure{margin:0;position:relative;aspect-ratio:16/9;container-type:inline-size;height:100%;overflow:hidden}
+figure:last-child{aspect-ratio:9/16}
+video{width:100%;height:100%;object-fit:contain;display:block;cursor:pointer}
+.guide{display:none;background:linear-gradient(to top,#080c12eb,#080c12cc 20%,#080c12a3 35%,#080c124d 49%,#080c1214 59%,transparent 66%),radial-gradient(ellipse 33% 27% at top left,#080c12d1,transparent);font-family:Title;color:#f4f2ec;font-size:1.53cqw;line-height:1.45;padding:2.95%;position:absolute;inset:0;flex-direction:column;justify-content:end;align-items:start;pointer-events:none}
+.guide strong{font-size:9.72cqw;line-height:.88;letter-spacing:-.035em;margin-bottom:.14em}.guide span{max-width:37.8cqw}.guide b{margin-top:1.2cqw;font-size:1.25cqw;border-bottom:.16em solid #ff4f93}
+figure:last-child .guide{padding:4.62% 4.62% 14.88%;font-size:4.4cqw}figure:last-child strong{font-size:15.2cqw}figure:last-child .guide b{font-size:4.62cqw;margin-top:4.51cqw}figure:last-child .guide span{max-width:100%}
+.guides .guide{display:flex}
+.wide figure:last-child,.tall figure:first-child{display:none}
+.wide section{height:min(66dvh,53vw)}.tall section{height:min(68dvh,160vw)}
+.bar{margin:10px 0;gap:16px}
+#seek{width:100%;margin:0;height:24px;cursor:ew-resize;accent-color:var(--honey)}
+output{min-width:13ch;color:var(--honey);font-variant-numeric:tabular-nums;white-space:nowrap}
+.group{flex-wrap:wrap;gap:6px}
+footer{margin-top:20px;padding-top:18px;border-top:1px solid #36504b;align-items:start;gap:15px}
+footer p{max-width:66ch;color:var(--soft);margin-top:9px}
+#note{color:var(--honey)}
+[hidden]{display:none!important}
+@media(max-width:760px){main{width:94%}header{padding:12px 0 6px}button,select{font-size:14px;padding:8px 10px}nav{display:grid;grid-template-columns:1fr 1fr}nav button{font-size:15px;padding:8px 4px}nav button span{margin-right:5px}.playback{gap:8px}.bar{gap:6px;font-size:14px}header small{font-size:12px}h2{font-size:29px}.tall section{height:min(53dvh,156vw)}}
+details{margin-top:26px;padding-top:16px;border-top:1px solid #36504b}
+summary{cursor:pointer;color:var(--honey);font-size:18px}
+details p{max-width:79ch;color:var(--soft);margin:12px 0}
+details img{width:100%;max-width:1200px;display:block;margin-bottom:16px}
+table{border-spacing:0;width:min(100%,800px);margin:14px 0}
+th,td{padding:8px 8px 8px 0;border-bottom:1px solid #36504b;text-align:left;font-variant-numeric:tabular-nums}
+th{color:var(--soft)}.choice{color:var(--honey)}
+@media(max-width:650px){th,td{font-size:14px}}
+</style>
+<main>
+<header><h1>Watershed <em>High Water</em></h1><small>EEVEE · Raking &nbsp; / &nbsp; Motion tests &nbsp; / &nbsp; 30 fps</small></header>
+<nav aria-label="Excerpt"></nav>
+<section aria-label="Two camera compositions">
+<figure><video id="wide" playsinline muted loop preload="auto" aria-label="Landscape preview"></video></figure>
+<figure><video id="tall" playsinline muted loop preload="auto" aria-label="Portrait preview"></video></figure>
+</section>
+<div class="bar"><output id="time"></output><input id="seek" aria-label="Frame" type="range" min="0" step="1" value="0"><output id="count"></output></div>
+<div class="playback"><div class="group"><button id="play">Play</button><button id="prev">−1</button><button id="next">+1</button>
+<select id="speed" aria-label="Speed"><option value="1">1×</option><option value="0.5">½×</option><option value="0.25">¼×</option></select>
+<button id="key">Waterline</button></div>
+<div class="group"><button hidden id="alt">Short dissolve</button><button id="overlay">Title guide</button>
+<select id="format" aria-label="Composition"><option value="">Side by side</option><option value="wide">Landscape</option><option value="tall">Portrait</option></select></div></div>
+<footer><div><h2></h2><p id="text"></p><p id="note"></p></div><div><div class="group"><a id="wl">Landscape MP4</a> · <a id="tl">Portrait MP4</a></div>
+<p>768 × 432 and 432 × 768 · 4 samples</p><small>Space to play &nbsp; / &nbsp; Arrows to step</small></div></footer>
+<details><summary>Production timing and sample comparisons</summary>
+<p>All moving clips above use four samples. These matched crops compare four on the left and twelve on the right. Look at the reflection below the door, then at the fine grain along the bank.</p>
+<img src="quality-3-360.jpg" alt="Cottage at 12 seconds, four samples left and twelve right" loading="lazy">
+<img src="quality-7-832.jpg" alt="Gate at frame 832, four samples left and twelve right" loading="lazy">
+<table><thead><tr><th>Samples per frame</th><th>EEVEE only</th><th>Both formats with finishing</th></tr></thead>
+<tbody id="cost"></tbody></table>
+<p>The middle option uses twelve samples during the flood and gate opening, four elsewhere. The projections cover 1,080 frames per format and both moving layers of the original dissolves. They include allowances for setup, transfer, grading, encoding and checks.</p>
+<p>We timed 36 changing frames across the cottage, gate and skyline at 2560 × 1440 and 1080 × 1920. The water maps and atmospheric pass still use the test settings. Ground colour and vegetation remain fixed per shot. The storm affects light, water and cloud shadows. Individual falling rain particles are absent.</p>
+</details>
+</main>
+<script src="budget.js"></script>
+<script>
+for(const [key,label] of [['four','4 throughout'],['selective','12 on two shots'],['twelve','12 throughout']]){
+ const row=window.estimates?.[key];if(!row)continue;
+ const tr=document.createElement('tr');if(key==='selective')tr.className='choice';
+ for(const value of [label,Math.round(row.renderMinutes)+' min',row.estimatedTotalMinutes.join('–')+' min']){
+   const cell=document.createElement('td');cell.textContent=value;tr.appendChild(cell)
+ }
+ document.getElementById('cost').appendChild(tr);
+}
+const shots=[
+ ['cottage','The doorstep',312,102,360,'Waterline','Watch the stone below the red roof. The yard floods while the raised doorway stays above the water.',''],
+ ['gate','The release',798,69,810,'Gate opens','The sill drops at 27 seconds. The boards withdraw into the bank as water reaches the downstream channel. The shower follows.',''],
+ ['pass','Alpine to Basin',516,42,537,'Midpoint','Track the bright water between the two ridges. The landscape changes at 17.9 seconds.',''],
+ ['return','Basin to Alpine',1035,60,1080,'Loop seam','The sunlit pass changes before the film wraps. Frame zero is inside a continuous Alpine descent.','The clip repeats at its own ends. The actual film seam is 1.5 seconds into this test.']
+];
+const $=id=>document.getElementById(id),v=[$('wide'),$('tall')],tabs=[];
+const url=new URLSearchParams(location.search);
+let index=0,frame=0,run=false,alt=false,version=0;
+if(innerWidth<700)$('format').value='tall';
+function layout(){document.body.className=$('format').value+($('overlay').ariaPressed==='true'?' guides':'')}
+function show(f){
+ const s=shots[index];frame=Math.min(s[3]-1,Math.max(0,f));$('seek').value=frame;
+ const n=(s[2]+frame)%1080;
+ $('time').textContent=String(Math.floor(n/30)).padStart(2,'0')+'s '+String(n%30).padStart(2,'0')+'f';
+ $('count').textContent='Frame '+String(n).padStart(4,'0');
+}
+function stop(){run=false;v.forEach(el=>el.pause());$('play').textContent='Play'}
+function seek(f){stop();show(f);v.forEach(el=>el.currentTime=(frame+.1)/30)}
+async function play(){
+ const id=version;run=true;$('play').textContent='Pause';
+ try{await Promise.all(v.map(el=>el.play()))}
+ catch(e){if(version===id&&run){stop();$('note').textContent='Playback paused. Try the individual MP4 links.'}}
+}
+function load(i,keep=false){
+ const was=run,oldFrame=frame;stop();version++;index=i;
+ const s=shots[i];if(!keep)alt=false;
+ tabs.forEach((b,k)=>b.ariaPressed=String(k===i));
+ const name=s[0]+(alt?'-short':'');
+ v.forEach((el,k)=>{
+  el.src=name+'-'+el.id+'.mp4';el.muted=true;el.playbackRate=+$('speed').value;
+  $(k?'tl':'wl').href=el.src;
+ });
+ $('alt').hidden=i<2;$('alt').ariaPressed=String(alt);
+ $('seek').max=s[3]-1;$('key').textContent=s[5];document.querySelector('h2').textContent=s[1];
+ $('text').textContent=s[6];$('note').textContent=s[7]+(i>=2?'  Dissolve length is '+(alt?(i===2?9:12):(i===2?24:27))+' frames.':'');
+ show(keep?oldFrame:0);
+ if(keep)seek(oldFrame);
+ if(was)play();
+}
+shots.forEach((s,i)=>{const b=document.createElement('button');b.innerHTML='<span>0'+(i+1)+'</span>'+s[1];b.onclick=()=>load(i);tabs.push(b);document.querySelector('nav').append(b)});
+function tick(){if(run){const [a,b]=v;show(Math.floor(a.currentTime*30));if(!a.seeking&&!b.seeking&&Math.abs(a.currentTime-b.currentTime)>.065&&a.readyState>=3&&b.readyState>=3)b.currentTime=a.currentTime}requestAnimationFrame(tick)}
+$('play').onclick=()=>run?stop():play();
+v.forEach(el=>{el.onclick=$('play').onclick;el.insertAdjacentHTML('afterend','<div class="guide"><strong>Watershed</strong><span>A daily water game. Shape the valley, then watch a year of weather run through it.</span><b>Play today’s valley</b></div>')});
+$('speed').onchange=()=>v.forEach(el=>el.playbackRate=+$('speed').value);
+$('prev').onclick=()=>seek((frame+shots[index][3]-1)%shots[index][3]);$('next').onclick=()=>seek((frame+1)%shots[index][3]);
+$('key').onclick=()=>seek(shots[index][4]-shots[index][2]);
+$('overlay').onclick=()=>{$('overlay').ariaPressed=String($('overlay').ariaPressed!=='true');layout()};
+$('alt').onclick=()=>{alt=!alt;load(index,true)};$('format').onchange=layout;
+$('seek').oninput=e=>seek(+e.target.value);
+document.addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;const id={Space:'play',ArrowLeft:'prev',ArrowRight:'next'}[e.code];if(id){e.preventDefault();$(id).click()}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
+layout();load(Math.max(0,shots.findIndex(s=>s[0]===url.get('shot'))));tick();
+</script>
+</html>

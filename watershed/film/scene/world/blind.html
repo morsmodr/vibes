@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watershed • Blind screening</title>
+<style>
+*{box-sizing:border-box}body{max-width:1640px;margin:auto;background:#101719;color:#eee7d8;font:16px/1.4 system-ui;padding:2.5vw}
+header,nav,.pair,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #384448;padding-bottom:12px}
+b,small{font:600 13px ui-monospace,monospace;letter-spacing:.06em;color:#ecc188}h1{font:400 clamp(24px,3vw,44px) Georgia;margin:15px 0}
+button,textarea{font:inherit;background:#202c2f;color:inherit;border:1px solid #526366;padding:9px 15px;border-radius:6px;cursor:pointer}button:disabled{opacity:.38}
+button[aria-pressed=true],button:hover:enabled{color:#172121;background:#efc68c}textarea{width:100%;margin:14px 0;cursor:text}
+figure{margin:0;flex:1;min-width:280px}figure div{overflow:hidden;aspect-ratio:16/9}img{display:block;width:100%}
+#ref{width:min(40vw,470px);margin:0 auto 12px;text-align:center}figcaption{margin:4px 0;color:#c2cccc;font-size:14px}
+.crop img{transform:scale(2.2);transform-origin:var(--focus)}nav{margin-top:16px}footer{justify-content:space-between}
+@media(max-width:720px){figure,#ref{flex-basis:100%;width:100%}}
+</style>
+<header><b>WATERSHED &nbsp; / &nbsp; SCREENING</b><small id="progress"></small></header>
+<h1>Which canyon feels more convincing?</h1>
+<figure id="ref"><img id="reference" alt="Generated cinematic reference"><figcaption id="hint"></figcaption></figure>
+<section class="pair"><figure><div><img id="A" alt="View A"></div><figcaption>A</figcaption></figure><figure><div><img id="B" alt="View B"></div><figcaption>B</figcaption></figure></section>
+<nav><button id="a">Prefer A</button><button id="tie">Tie</button><button id="b">Prefer B</button><span style="flex:1"></span>
+<button id="full">Full frame</button><button id="left">Left wall</button><button id="middle">Centre</button><button id="right">Right wall</button></nav>
+<textarea id="evidence" rows="2" aria-label="Visible evidence" placeholder="Point to a specific feature, where it is, and why it convinces or breaks the illusion."></textarea>
+<footer><button id="back">Previous</button><small id="state"></small><button id="next">Next pair</button><button id="export">Save review</button></footer>
+<script src="frames.js"></script>
+<script>
+const $=id=>document.getElementById(id),{serial,cases}=study;
+let i=0,items=cases.map(()=>({choice:'',evidence:''}));
+try{items=JSON.parse(localStorage.getItem(serial))||items}catch{}
+const done=v=>v.choice&&v.evidence.trim().length>=12;
+function update(){
+  for(const [k,c] of [['a','A'],['b','B'],['tie','tie']])$(k).setAttribute('aria-pressed',items[i].choice===c);
+  $('next').disabled=!done(items[i])||i===items.length-1;$('back').disabled=!i;
+  $('export').disabled=!items.every(done);
+  $('state').textContent=items.filter(done).length+' judgments complete';
+  try{localStorage.setItem(serial,JSON.stringify(items))}catch{$('state').textContent+=' · Session only'}
+}
+function zoom(k){
+ const pair=document.querySelector('.pair');pair.classList.toggle('crop',k!=='full');
+ pair.style.setProperty('--focus',({left:'22%',right:'78%'})[k]||'50%');
+ for(const id of ['full','left','middle','right'])$(id).setAttribute('aria-pressed',id===k);
+}
+function show(){
+ $('progress').textContent='PAIR '+(i+1)+' / '+items.length;
+ $('hint').textContent=cases[i].mode==='clay'?'Generated style guide · Judge rock shapes alone. The viewpoints differ.':'Generated target · Compare landforms, water and light.';
+ ['A','B','reference'].forEach((el,j)=>$(el).src=cases[i].images[j]);$('evidence').value=items[i].evidence;
+ zoom('full');update();
+}
+for(const id of ['full','left','middle','right'])$(id).onclick=()=>zoom(id);
+for(const [k,c] of [['a','A'],['b','B'],['tie','tie']])$(k).onclick=()=>{items[i].choice=c;update()};
+$('evidence').oninput=()=>{items[i].evidence=$('evidence').value;update()};
+$('next').onclick=()=>{i++;show()};$('back').onclick=()=>{i--;show()};
+$('export').onclick=()=>{const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([JSON.stringify({serial,items},null,2)],{type:'application/json'}));link.download='review-'+serial.slice(0,8)+'.json';link.click()};
+show();
+</script></html>

@@ -1,0 +1,85 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Watershed • The depth study</title>
+<link rel="stylesheet" href="field.css">
+<style>
+#frame{width:100%}#stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:26px 0}
+#stats div{border-top:1px solid #566261;padding-top:12px;color:#bcd1c9}
+strong{display:block;color:#efe3ce;font:400 clamp(28px,3vw,52px) Georgia}
+#plot{background:#172022;padding:8px;display:grid;grid-template-columns:repeat(64,1fr);gap:3px;height:170px}
+#plot div{position:relative}#plot span{display:block;width:100%;background:#607477;position:absolute;border-top:5px solid #ffc17c;border-bottom:5px solid #83d8cf}
+#plot div:hover{background:#344446}#compare{margin-left:auto}
+.refs{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px}.refs figure small{display:none}
+@media(max-width:760px){#stats{font-size:13px;gap:8px}.refs{grid-template-columns:1fr}.toolbar #compare{margin-left:0}#plot{gap:1px}}
+</style><main>
+<header><span>WATERSHED &nbsp; / &nbsp; WORLD LAB &nbsp; / &nbsp; BASIN 005</span><a href="review/panel/index.html">Blind clay review ↗</a></header>
+<h1>How deep is the canyon?</h1>
+<p id="lede">One change to the brief, tested on 64 fresh worlds. The same springs cut through the same valley. Pull the divider to see how the walls rise around them.</p>
+<nav id="nav"></nav>
+<div class="toolbar"><select id="seed" aria-label="World"></select><select id="view" aria-label="View"><option value="rim">Rim</option><option value="across">Across the wash</option><option value="reverse">Reverse</option></select>
+<select id="engine" aria-label="Renderer"><option value="live">WebGPU</option><option value="eevee">EEVEE</option><option value="cycles">Cycles</option></select>
+<select id="left" aria-label="Left comparison"><option value="moderate">Moderate depth</option><option value="prior">Basin 004</option><option value="control">Game control</option></select>
+<button id="compare">Side by side</button><small id="label"></small></div>
+<div id="frame"></div><p id="caption"></p><div id="shotTable" class="wrap"></div>
+<div id="stats"><div><strong>64 / 64</strong>deeper on the high setting</div><div><strong>+8.46</strong>median change in world units</div><div><strong>43 / 64</strong>high-depth terrain passes</div></div>
+<section id="results"><h2>The same seeds in the same order</h2>
+<p>Each bar represents one world. The <span class="teal">lower mark</span> shows moderate depth and the <span class="sand">upper mark</span> shows high depth. Depth is the difference between the 90th and 10th elevation percentiles across the first 180 terrain rows. It measures regional relief, not river depth.</p>
+<div id="plot" role="img" aria-label="All 64 worlds show higher land relief at the high setting"></div>
+<p>Scale from 25 to 50 world units. The brief asks for 29–36 at moderate depth and 38–46 at high depth. Each setting met its own depth band in 63 worlds.</p>
+<h2>What passed the terrain checks?</h2><div id="population" class="wrap"></div>
+<p>These are provisional structural criteria. The interval is a 95% Wilson interval for each pass rate. The score measures how far a world strays from seven bands, with 100 for any complete pass. It saturates quickly. Neither measure establishes cinematic quality.</p>
+<div id="failures" class="wrap"></div>
+<p>Six previously failing worlds passed and three previously passing worlds failed with the revised high setting. Tip erosion fixed seven spike failures, while three more worlds missed the shelf requirement. The moderate setting often lost the ledges as its walls compressed. Failures can overlap.</p>
+<h2>Four random worlds, one spring each</h2><div id="spring" class="wrap"></div>
+<p>Seed order was fixed before generation. Each run uses the same fill on all three beds. Planting counts sample the legal sites on an eight-cell grid. The first world’s original film planting site was wet. Its stills use the legal test fill. Home placement changes with the bed. The other 60 worlds have only terrain checks.</p>
+<h2>Keep the generator experimental</h2><p>The next rule should move the rock contacts with the valley floor and vary how far each layer retreats. Preserve the ledge as the canyon gets shallower. Recheck home placement, the smooth foreground wash and grooves on the cliffs before considering gameplay changes.</p>
+<details><summary>Generated references for the Basin family</summary><div class="refs" id="refs"></div><p>These synthetic views guide geology, lighting and scale. The random worlds have their own layouts.</p></details>
+</section>
+<footer><a href="../basin-004/index.html#lit/777/rim">Basin 004 study</a><a href="plan.json">Brief and seeds</a><a href="summary.json">All metrics</a><a href="trials.json">18 training trials</a><a href="depth.json">Still timings</a><a href="decision.json">Decision</a></footer>
+</main><script src="data.js"></script><script src="checks.js"></script><script>
+const $=s=>document.getElementById(s),{plan,rows,weakest,summary:s}=population,stats=checks.depth;
+const fixed=x=>x.toFixed(2),pct=x=>(100*x).toFixed(1)+'%',names={game:'Game',prior:'Basin 004',high:'005 · High',moderate:'005 · Moderate'};
+const engines={live:'WebGPU',eevee:'EEVEE',cycles:'Cycles'},tabs={lit:'Depth wipe',all:'Three renderers',sample:'Random sample',weak:'Weak cases',regression:'Regression cases',stats:'Results'};
+const table=(h,rs)=>'<table><thead><tr>'+h.map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rs.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+const img=(p,title,note='')=>'<figure><figcaption>'+title+'<small>'+note+'</small></figcaption><a href="'+p+'"><img src="'+p+'" alt="'+title+'"></a></figure>';
+$('nav').innerHTML=Object.entries(tabs).map(([k,label])=>'<button id="tab'+k+'">'+label+'</button>').join('');
+$('refs').innerHTML=plan.brief.targets.map(k=>img('../../../'+k+'/target.png',k)).join('');
+const val=rows.slice(0,plan.validation.length);
+$('plot').innerHTML=val.map(r=>'<div title="Seed '+r.seed+' · '+fixed(r.moderate.depth)+' to '+fixed(r.high.depth)+'"><span style="bottom:'+((r.moderate.depth-25)*4)+'%;height:'+((r.high.depth-r.moderate.depth)*4)+'%"></span></div>').join('');
+const keys=Object.keys(names);
+$('population').innerHTML=table(['Generator','Pass','Rate','95% interval','Median score','Lowest decile¹','Extra time²'],keys.map(k=>[names[k],s[k].pass+' / '+s[k].n,pct(s[k].pass/s[k].n),s[k].interval.map(pct).join(' – '),fixed(s[k].quality.median),fixed(s[k].quality.p10),fixed(s[k].ms.median)+' ms']))+'<p>¹ 10th percentile &nbsp; ² Median time for the extra rules, excluding the base terrain and solver.</p>';
+$('failures').innerHTML=table(['Failure count','Shelves','Spikes','Steps','Depth','Steep area','Openness','Lowland'],keys.map(k=>[names[k],...['coherent','spikes','stairs','depth','cliffs','width','quiet'].map(x=>s[k].failures[x]||0)]));
+$('spring').innerHTML=table(['Seed','Sites · game / high / moderate','Homes saved · game / high / moderate','Replays'],checks.pairs.map(({seed,sites,homes})=>['<a href="#sample/'+seed+'/rim">'+seed+'</a>',sites.join(' / '),homes.join(' / '),'Exact']));
+let mode='lit',split=false;
+function draw(request){
+ const lit=['lit','all'].includes(mode),data=mode==='stats',list=mode==='weak'?weakest:mode==='regression'?plan.regression:plan.review;
+ for(const k in tabs)$('tab'+k).setAttribute('aria-pressed',mode===k);
+ const old=Number(request||$('seed').value);
+ $('seed').innerHTML=list.map(k=>'<option value="'+k+'">Seed '+k+'</option>').join('');
+ if(list.includes(old))$('seed').value=old;
+ const seed=lit?plan.review[0]:+$('seed').value,row=rows.find(x=>x.seed===seed),e=$('engine').value,v=$('view').value;
+ $('engine').hidden=mode!=='lit';$('compare').hidden=mode==='all'||data;
+ for(const k of ['seed','view','left'])$(k).hidden=lit||data;
+ $('frame').hidden=$('caption').hidden=$('shotTable').hidden=data;
+ $('label').textContent=data?'64 WORLDS':lit?'RIM  /  '+seed+'  /  19 s':'NEUTRAL CLAY';
+ if(data)return;
+ const first=lit?'moderate':$('left').value,key=first==='control'?'game':first;
+ const path=(k,engine=e)=>lit?k+'/rim/'+engine+'.png':'clay/'+seed+'-'+v+'-'+(k==='high'?'winner':k)+'.png';
+ const a=path(first),b=path('high'),left=names[key]+' · '+fixed(row[key].depth),right='High · '+fixed(row.high.depth);
+ $('compare').textContent=split?'Wipe':'Side by side';
+ if(mode==='all')$('frame').innerHTML='<div class="grid">'+Object.keys(engines).flatMap(k=>['moderate','high'].map(x=>img(path(x,k),engines[k],names[x]))).join('')+'</div>';
+ else if(split)$('frame').innerHTML='<div class="grid">'+img(a,left)+img(b,right)+'</div>';
+ else{
+   $('frame').innerHTML='<div id="strip"><a href="'+a+'">'+left+'</a><a href="'+b+'">'+right+'</a></div><div id="slide"><img src="'+b+'" alt="High"><img id="top" src="'+a+'" alt="'+left+'"><div id="divider"></div><input id="range" type="range" aria-label="Reveal depth change" value="50"></div>';
+   ($('range').oninput=()=>{const x=$('range').value;$('divider').style.width=x+'%';$('top').style.clipPath='inset(0 '+(100-x)+'% 0 0)'})();
+ }
+ $('caption').textContent=lit?'The first random seed, with identical camera, sun, weather and edit. Watch the right skyline, waterfall and shadows. Simulation and placement run again on each bed. WebGPU reports warmed completion time. Blender includes file writing and excludes setup.':
+ mode==='weak'?'Three lowest scores outside the random sample. These worlds remain in the 64-world denominator. Look for short ledges that disappear along the walls.':
+ mode==='regression'?'Known failures from earlier trials, kept separate from the random cohort.':'The first four random seeds, in draw order. Each camera shows the same bare, carved bed before player edits.';
+ $('shotTable').innerHTML=lit?table(['Renderer','Moderate','High'],Object.keys(engines).map(k=>[engines[k],...['moderate','high'].map(t=>fixed(stats[t][k==='live'?'completion':k])+(k==='live'?' ms':' s'))])):table(['Terrain','Depth','Shelf cells','Steep cells','Spikes','Missed checks'],keys.map(k=>[names[k],fixed(row[k].depth),row[k].coherent,row[k].cliffs,row[k].spikes,row[k].fail.join(', ')||'None']));
+}
+for(const k in tabs)$('tab'+k).onclick=()=>{mode=k;draw()};
+for(const k of ['seed','view','engine','left'])$(k).onchange=()=>draw();
+$('compare').onclick=()=>{split=!split;draw()};
+window.onhashchange=()=>{const [m,seed,v]=location.hash.slice(1).split('/');mode=Object.hasOwn(tabs,m)?m:'lit';if(['rim','across','reverse'].includes(v))$('view').value=v;draw(seed)};
+window.onhashchange();
+</script></html>

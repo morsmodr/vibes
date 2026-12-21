@@ -1,3 +1,4 @@
+import { surfaces } from "./scene.ts";
 import { habitat } from "./topsoil.ts";
 import { detailed, mode } from "./studyMode.ts";
 import { woodland, treeLimit } from "./woodland.ts";
@@ -145,7 +146,9 @@ export function groves(n: number, cell: number, heights: Float32Array, depth: Fl
   const bend = air.mul(flex.x).mul(exposure.mul(2.65).add(.86));
   const movement = varying(bend.length().mul(5).min(1));
   material.positionNode = positionLocal.add(vec3(bend.x, 0, bend.y));
-  const spray = texture(foliage());
+  const leaves = foliage();
+  surfaces.set(material, { kind: "tree", leaves: leaves.image });
+  const spray = texture(leaves);
   material.opacityNode = spray.a;
   material.colorNode = attribute("color", "vec3").mul(spray.r).mul(groundLight).mul(storm.mul(-0.22).add(1));
   // Warm light passing through the outer needles, strongest at the tips.

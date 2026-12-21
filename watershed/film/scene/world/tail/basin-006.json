@@ -1,0 +1,2715 @@
+{
+  "plan": {
+    "id": "basin-006",
+    "parent": "basin-005",
+    "version": "basin-members/1",
+    "train": [
+      3598589127,
+      684395129,
+      31217829,
+      583720632,
+      2849695172,
+      4121689204,
+      3882143006,
+      1256138550,
+      1063506252,
+      2529530131,
+      114558574,
+      3285066715,
+      3481475659,
+      3556364134,
+      2830776300,
+      650107183
+    ],
+    "known": {
+      "high": [
+        3598589127,
+        684395129,
+        31217829,
+        583720632,
+        2849695172,
+        4121689204,
+        3882143006
+      ],
+      "moderate": [
+        1256138550,
+        1063506252,
+        2529530131,
+        684395129,
+        114558574,
+        3285066715,
+        3481475659
+      ]
+    },
+    "regression": [
+      2529530131,
+      3088813920,
+      4144666875,
+      648082641,
+      1063506252,
+      3959688905,
+      3598589127,
+      2839031988,
+      1257374531,
+      1507239886,
+      684395129,
+      2030426587,
+      2246426692,
+      2152106226,
+      2051337118,
+      31217829,
+      3554608609,
+      1594144336,
+      4027876439,
+      1934939928,
+      3745766307,
+      583720632,
+      1520542966,
+      2849320649,
+      2374832431,
+      3669244315,
+      3983121496,
+      45913609,
+      2680305879,
+      3285066715,
+      4045226017,
+      2050021645,
+      1127774501,
+      3481475659,
+      898607598,
+      3606265687,
+      2452192443,
+      175509220,
+      3203894545,
+      2783239643,
+      4121689204,
+      3464631718,
+      182772765,
+      1518791406,
+      2092321123,
+      114558574,
+      1160325410,
+      1638301092,
+      1816657677,
+      3882143006,
+      2787212765,
+      3133782800,
+      953435493,
+      3211728505,
+      3919777161,
+      2321504640,
+      1283608535,
+      2859270155,
+      1205912221,
+      2849695172,
+      1495396821,
+      2222401880,
+      1256138550,
+      1762637162
+    ],
+    "validation": [
+      1344750106,
+      3035601704,
+      3067979085,
+      1291094679,
+      1768328388,
+      2805221339,
+      3593025468,
+      3943118259,
+      3147513355,
+      1461466342,
+      3784513766,
+      3548163457,
+      2673439239,
+      2451610603,
+      2867516389,
+      3797384814,
+      3201150147,
+      1642914889,
+      1372775835,
+      2706499147,
+      780261479,
+      2754307713,
+      3617553788,
+      1043123684,
+      1435753388,
+      4063221567,
+      298735675,
+      2212757183,
+      2058908677,
+      4079299897,
+      2261182840,
+      651253004,
+      2188031412,
+      1331143834,
+      3277035128,
+      2181372022,
+      7526035,
+      246670243,
+      707846848,
+      4218931060,
+      1890685368,
+      307277723,
+      4091168010,
+      3557838423,
+      1719851002,
+      3016536388,
+      2573227382,
+      3927264945,
+      1001039184,
+      2400372944,
+      387766612,
+      183891631,
+      808049503,
+      1661329726,
+      996907855,
+      1212790414,
+      2911990146,
+      4153375250,
+      23853300,
+      2967322126,
+      3834891648,
+      961798449,
+      3955856107,
+      3943127553
+    ],
+    "random": [
+      1344750106,
+      3035601704,
+      3067979085,
+      1291094679
+    ],
+    "before": {
+      "high": {
+        "brief": {
+          "schema": "watershed.brief/1",
+          "landscape": "basin",
+          "geology": "layered_sandstone",
+          "landform": "grand_canyon",
+          "valley": {
+            "depth": "high",
+            "openness": "medium"
+          },
+          "erosion": "mature",
+          "river": {
+            "routing": "preserve",
+            "spring_count": 3
+          },
+          "homes": 5,
+          "targets": [
+            "rim",
+            "ledge",
+            "bend"
+          ],
+          "bands": {
+            "depth": {
+              "high": [
+                38,
+                46
+              ],
+              "moderate": [
+                29,
+                36
+              ]
+            },
+            "openness": {
+              "medium": [
+                46,
+                92
+              ]
+            },
+            "steep_cells": {
+              "high": [
+                3900,
+                6400
+              ],
+              "moderate": [
+                2700,
+                5400
+              ]
+            },
+            "connected_shelves": 745,
+            "max_spikes": 7,
+            "max_steps": 3150,
+            "min_quiet": 16500
+          },
+          "cohort": {
+            "seed": 70815921,
+            "development": 16,
+            "validation": 64,
+            "random_review": 4
+          }
+        },
+        "profile": {
+          "cap": 1,
+          "stretch": 0.025,
+          "limit": 0.7
+        }
+      },
+      "moderate": {
+        "brief": {
+          "schema": "watershed.brief/1",
+          "landscape": "basin",
+          "geology": "layered_sandstone",
+          "landform": "grand_canyon",
+          "valley": {
+            "depth": "moderate",
+            "openness": "medium"
+          },
+          "erosion": "mature",
+          "river": {
+            "routing": "preserve",
+            "spring_count": 3
+          },
+          "homes": 5,
+          "targets": [
+            "rim",
+            "ledge",
+            "bend"
+          ],
+          "bands": {
+            "depth": {
+              "high": [
+                38,
+                46
+              ],
+              "moderate": [
+                29,
+                36
+              ]
+            },
+            "openness": {
+              "medium": [
+                46,
+                92
+              ]
+            },
+            "steep_cells": {
+              "high": [
+                3900,
+                6400
+              ],
+              "moderate": [
+                2700,
+                5400
+              ]
+            },
+            "connected_shelves": 745,
+            "max_spikes": 7,
+            "max_steps": 3150,
+            "min_quiet": 16500
+          },
+          "cohort": {
+            "seed": 70815921,
+            "development": 16,
+            "validation": 64,
+            "random_review": 4
+          }
+        },
+        "profile": {
+          "cap": 1,
+          "stretch": 0.025,
+          "limit": 0.7
+        }
+      }
+    },
+    "review": [
+      3598589127,
+      684395129,
+      31217829,
+      1256138550
+    ],
+    "hypothesis": "One dipping sequence compressed with local relief, not fixed world heights. Recessive beds retreat between unbroken contacts. Keep the channel and plain fixed.",
+    "hashes": {
+      "study.mjs": "e00ac9f7ced72bf7d249dd5dd6a2c02327d8251add6149a6f64fdd25dd02289f",
+      "measure.mjs": "5414f3537d68958d334b75de342f17220742af252ab71a1c56528632a25aed28",
+      "geology.mjs": "3f7fbcccb4af3e85c596c24d1c06ffa268a4cb797bb8e70c2d0c0509707fff0b",
+      "trace.mjs": "6249c0644f4891b10ad8f7aeb6d0baa5dd44992bfb47a29c08ef486c7e7ba54f",
+      "../adapter.mjs": "389a24a80983aa8691bbf93831b1ad735917dfcd6dba58571b96b842d7a5a984",
+      "../scenario.mjs": "b801ab44990534ce4e96827dd055ac9a6edc0bf2d3e13cd002fed0803a69d2aa",
+      "../rules.mjs": "2ec715d730dd33cff23478daa72290a8df2ae5a080a75f3c5e0d7f6c9921cfcf",
+      "../benchmark.mjs": "c34059bbf8f8388fdf198a9e54cfcabc15e1a68822b29b3c84ab1d6493695ac5",
+      "../metrics.mjs": "bc279ea56be95f7f9b8db6f493985c752cefda26504e5d08bda64e9912deab22",
+      "../../basin/model.mjs": "28d3896ab4cf98a34790c3c2194c1bdb4c0a0ca25e1911a7a224b42c481a5b37",
+      "../../../../src/terrain.ts": "aeac68dff4afb883182b9acc8a9d6c61e08538629f33a29c2bce4fc74527fd46",
+      "../../../../src/random.ts": "02433853edf15e4e5ee9faf138bd6505b424924a02c12e4fe959122ebda7d36c",
+      "../../../../src/view/landscape.ts": "a959042259414e16cef2ee47411ce75e9e9587fef9ca4d7f18565001c860028c",
+      "../../../../src/weather.ts": "0cd9342a6465e15b8b19ca389f1463d77617670a9897cc88047d44f726e05196"
+    }
+  },
+  "run": {
+    "build": "b372b32c5fde4eea16e6952bae314f47e3b29d4e634a560600da139e96bd4f47",
+    "locked": {
+      "high": 19,
+      "moderate": 21,
+      "evidence": "training/review.json",
+      "reason": "Same structural passes within each pair. Strong retreat preferred in two high and all four moderate comparisons. Prior won high 3598589127. Four A selections warrant swap controls."
+    },
+    "configs": {
+      "high": {
+        "version": "basin-members/1",
+        "recipe": {
+          "brief": {
+            "schema": "watershed.brief/1",
+            "landscape": "basin",
+            "geology": "layered_sandstone",
+            "landform": "grand_canyon",
+            "valley": {
+              "depth": "high",
+              "openness": "medium"
+            },
+            "erosion": "mature",
+            "river": {
+              "routing": "preserve",
+              "spring_count": 3
+            },
+            "homes": 5,
+            "targets": [
+              "rim",
+              "ledge",
+              "bend"
+            ],
+            "bands": {
+              "depth": {
+                "high": [
+                  38,
+                  46
+                ],
+                "moderate": [
+                  29,
+                  36
+                ]
+              },
+              "openness": {
+                "medium": [
+                  46,
+                  92
+                ]
+              },
+              "steep_cells": {
+                "high": [
+                  3900,
+                  6400
+                ],
+                "moderate": [
+                  2700,
+                  5400
+                ]
+              },
+              "connected_shelves": 745,
+              "max_spikes": 7,
+              "max_steps": 3150,
+              "min_quiet": 16500
+            },
+            "cohort": {
+              "seed": 70815921,
+              "development": 16,
+              "validation": 64,
+              "random_review": 4
+            }
+          },
+          "profile": {
+            "cap": 1,
+            "stretch": 0.025,
+            "limit": 0.7
+          },
+          "p": {
+            "lip": 1,
+            "joint": 0.68,
+            "retreat": 0.7,
+            "talus": 0.42,
+            "mix": 0.86,
+            "breaks": 0.65,
+            "slabs": 1.32
+          }
+        }
+      },
+      "moderate": {
+        "version": "basin-members/1",
+        "recipe": {
+          "brief": {
+            "schema": "watershed.brief/1",
+            "landscape": "basin",
+            "geology": "layered_sandstone",
+            "landform": "grand_canyon",
+            "valley": {
+              "depth": "moderate",
+              "openness": "medium"
+            },
+            "erosion": "mature",
+            "river": {
+              "routing": "preserve",
+              "spring_count": 3
+            },
+            "homes": 5,
+            "targets": [
+              "rim",
+              "ledge",
+              "bend"
+            ],
+            "bands": {
+              "depth": {
+                "high": [
+                  38,
+                  46
+                ],
+                "moderate": [
+                  29,
+                  36
+                ]
+              },
+              "openness": {
+                "medium": [
+                  46,
+                  92
+                ]
+              },
+              "steep_cells": {
+                "high": [
+                  3900,
+                  6400
+                ],
+                "moderate": [
+                  2700,
+                  5400
+                ]
+              },
+              "connected_shelves": 745,
+              "max_spikes": 7,
+              "max_steps": 3150,
+              "min_quiet": 16500
+            },
+            "cohort": {
+              "seed": 70815921,
+              "development": 16,
+              "validation": 64,
+              "random_review": 4
+            }
+          },
+          "profile": {
+            "cap": 1,
+            "stretch": 0.025,
+            "limit": 0.7
+          },
+          "p": {
+            "lip": 0.94,
+            "joint": 0.44,
+            "retreat": 0.28,
+            "talus": 0.2,
+            "mix": 0.94,
+            "breaks": 0.82,
+            "slabs": 1.32
+          }
+        }
+      }
+    }
+  },
+  "decision": {
+    "id": "basin-006",
+    "parent": "basin-005",
+    "build": "b372b32c5fde4eea16e6952bae314f47e3b29d4e634a560600da139e96bd4f47",
+    "reuse": [],
+    "accepted": false,
+    "status": "rejected",
+    "reason": "Reject both for scored play. High adds stairs. Moderate changes settlement survival and misses visual defects.",
+    "next": "Test broken contacts on high walls and decouple settlement choice from remote dry terrain. Isolate the floor before altering erosion.",
+    "locked": {
+      "high": 19,
+      "moderate": 21,
+      "evidence": "training/review.json",
+      "reason": "Same structural passes within each pair. Strong retreat preferred in two high and all four moderate comparisons. Prior won high 3598589127. Four A selections warrant swap controls."
+    },
+    "swaps": 8,
+    "consistent": 8,
+    "high": {
+      "votes": {
+        "known": [
+          5,
+          0,
+          2
+        ],
+        "random": [
+          2,
+          2,
+          0
+        ],
+        "baseline": [
+          4,
+          0,
+          3
+        ],
+        "candidate": [
+          6,
+          0,
+          1
+        ],
+        "visual": [
+          1,
+          2,
+          4
+        ]
+      },
+      "calibration": [
+        {
+          "mark": 1,
+          "n": 14,
+          "passed": 8,
+          "means": {
+            "score": 99.77552828852363,
+            "stairs": 3076.214285714286,
+            "grooved": 0.1526870226260131,
+            "smooth": 0.025304757042537446,
+            "coherent": 965.7857142857143,
+            "rms": 0.606569930682346
+          }
+        },
+        {
+          "mark": 2,
+          "n": 30,
+          "passed": 17,
+          "means": {
+            "score": 99.50668108923142,
+            "stairs": 3008.3,
+            "grooved": 0.15476109403270266,
+            "smooth": 0.024585428400825927,
+            "coherent": 933.7666666666667,
+            "rms": 0.594038606287971
+          }
+        },
+        {
+          "mark": 3,
+          "n": 20,
+          "passed": 11,
+          "means": {
+            "score": 99.78049886621315,
+            "stairs": 3054,
+            "grooved": 0.15414355060899684,
+            "smooth": 0.023404251043562592,
+            "coherent": 932.45,
+            "rms": 0.5906199572543915
+          }
+        },
+        {
+          "mark": 4,
+          "n": 0,
+          "passed": 0,
+          "means": {
+            "score": null,
+            "stairs": null,
+            "grooved": null,
+            "smooth": null,
+            "coherent": null,
+            "rms": null
+          }
+        },
+        {
+          "mark": 5,
+          "n": 0,
+          "passed": 0,
+          "means": {
+            "score": null,
+            "stairs": null,
+            "grooved": null,
+            "smooth": null,
+            "coherent": null,
+            "rms": null
+          }
+        }
+      ],
+      "overlap": 0,
+      "visualPass": 5,
+      "total": [
+        15,
+        3,
+        9
+      ],
+      "fresh": {
+        "a": {
+          "n": 64,
+          "pass": 46,
+          "interval": [
+            0.598658376004965,
+            0.8140677389451542
+          ],
+          "hardFailures": 0,
+          "failures": {
+            "depth": 2,
+            "stairs": 6,
+            "cliffs": 1,
+            "coherent": 10
+          },
+          "quality": {
+            "p10": 98.94534995206136,
+            "median": 100,
+            "p90": 100
+          },
+          "depth": {
+            "p10": 39.88137245178223,
+            "median": 42.73964977264404,
+            "p90": 44.128684997558594
+          },
+          "openness": {
+            "p10": 58.964467005076145,
+            "median": 67.1725888324873,
+            "p90": 76.49746192893402
+          },
+          "cliffs": {
+            "p10": 4561,
+            "median": 5006,
+            "p90": 5519
+          },
+          "unique": 64,
+          "ms": {
+            "p10": 33.28712499999892,
+            "median": 34.373916999997164,
+            "p90": 36.65508300000147
+          },
+          "minimum": 95.45541706615532,
+          "tail": 97.53845451448521,
+          "detail": {
+            "grooved": 0.15382840699505745,
+            "smooth": 0.027176026602685952,
+            "rms": 0.5957115056762472,
+            "peak": 0.08844775826566696,
+            "coherent": 883.875,
+            "stairs": 2816.53125,
+            "spikes": 1.46875,
+            "cliffs": 5049.140625
+          }
+        },
+        "b": {
+          "n": 64,
+          "pass": 36,
+          "interval": [
+            0.4408599177828787,
+            0.6770618293457267
+          ],
+          "hardFailures": 0,
+          "failures": {
+            "depth": 2,
+            "stairs": 22,
+            "cliffs": 1,
+            "coherent": 5
+          },
+          "quality": {
+            "p10": 98.79365079365078,
+            "median": 100,
+            "p90": 100
+          },
+          "depth": {
+            "p10": 39.64790725708008,
+            "median": 42.61038875579834,
+            "p90": 43.9699592590332
+          },
+          "openness": {
+            "p10": 58.9492385786802,
+            "median": 67.1725888324873,
+            "p90": 76.48223350253807
+          },
+          "cliffs": {
+            "p10": 4716,
+            "median": 5235,
+            "p90": 5682
+          },
+          "unique": 64,
+          "ms": {
+            "p10": 36.209375000000364,
+            "median": 37.63629199999923,
+            "p90": 39.92804199999955
+          },
+          "minimum": 97.28288713523612,
+          "tail": 98.20003615675442,
+          "detail": {
+            "grooved": 0.15411440859258124,
+            "smooth": 0.024373663617055532,
+            "rms": 0.5957115056762472,
+            "peak": 0.08844775826566696,
+            "coherent": 940.359375,
+            "stairs": 3037.4375,
+            "spikes": 1.265625,
+            "cliffs": 5197.109375
+          }
+        },
+        "gain": 5,
+        "loss": 15
+      },
+      "regression": [
+        43,
+        42
+      ],
+      "pairs": {
+        "1344750106": {
+          "a": {
+            "plantable": true,
+            "sites": 194,
+            "homes": 5,
+            "actions": [
+              {
+                "step": 0,
+                "action": {
+                  "type": "fill",
+                  "x": 127,
+                  "y": 205,
+                  "radius": 4,
+                  "amount": 0.7
+                }
+              },
+              {
+                "step": 0,
+                "action": {
+                  "type": "start"
+                }
+              }
+            ]
+          },
+          "b": {
+            "plantable": true,
+            "sites": 198,
+            "homes": 5,
+            "actions": [
+              {
+                "step": 0,
+                "action": {
+                  "type": "fill",
+                  "x": 127,
+                  "y": 205,
+                  "radius": 4,
+                  "amount": 0.7
+                }
+              },
+              {
+                "step": 0,
+                "action": {
+                  "type": "start"
+                }
+              }
+            ]
+          }
+        },
+        "2805221339": {
+          "a": {
+            "plantable": true,
+            "sites": 192,
+            "homes": 5,
+            "actions": [
+              {
+                "step": 0,
+                "action": {
+                  "type": "fill",
+                  "x": 127,
+                  "y": 205,
+                  "radius": 4,
+                  "amount": 0.7
+                }
+              },
+              {
+                "step": 0,
+                "action": {
+                  "type": "start"
+                }
+              }
+            ]
+          },
+          "b": {
+            "plantable": true,
+            "sites": 195,
+            "homes": 5,
+            "actions": [
+              {
+                "step": 0,
+                "action": {
+                  "type": "fill",
+                  "x": 127,
+                  "y": 205,
+                  "radius": 4,
+                  "amount": 0.7
+                }
+              },
+              {
+                "step": 0,
+                "action": {
+                  "type": "start"
+                }
+              }
+            ]
+          }
+        },
+        "3598589127": {
+          "a": {
+            "plantable": true,
+            "sites": 170,
+            "homes": 5,
+            "actions": [
+              {
+                "step": 0,
+                "action": {
+                  "type": "fill",
+                  "x": 127,
+                  "y": 205,
+                  "radius": 4,
+                  "amount": 0.7
+                }
+              },
+              {
+                "step": 0,
+                "action": {
+                  "type": "start"
+                }
+              }
+            ]
+          },
+          "b": {
+            "plantable": true,
+            "sites": 163,
+            "homes": 5,
+            "actions": [
+              {
+                "step": 0,
+                "action": {
+                  "type": "fill",
+                  "x": 127,
+                  "y": 205,
+                  "radius": 4,
+                  "amount": 0.7
+                }
+              },
+              {
+                "step": 0,
+                "action": {
+                  "type": "start"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "lit": {
+        "build": "b372b32c5fde4eea16e6952bae314f47e3b29d4e634a560600da139e96bd4f47",
+        "sample": {
+          "seed": 3598589127,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 10.399999991059303,
+          "cadence": 16.649999991059303,
+          "eevee": 5.499056708998978,
+          "cycles": 10.994590957998298
+        },
+        "b": {
+          "completion": 12.649999991059303,
+          "cadence": 16.69999998807907,
+          "eevee": 6.0453958330035675,
+          "cycles": 14.513948417006759
+        }
+      }
+    },
+    "moderate": {
+      "votes": {
+        "known": [
+          4,
+          2,
+          1
+        ],
+        "random": [
+          3,
+          0,
+          1
+        ],
+        "baseline": [
+          3,
+          3,
+          1
+        ],
+        "candidate": [
+          4,
+          1,
+          2
+        ],
+        "visual": [
+          1,
+          3,
+          3
+        ]
+      },
+      "calibration": [
+        {
+          "mark": 1,
+          "n": 6,
+          "passed": 5,
+          "means": {
+            "score": 99.94092555273147,
+            "stairs": 2719.6666666666665,
+            "grooved": 0.13781564145136693,
+            "smooth": 0.029031891135265275,
+            "coherent": 1061.5,
+            "rms": 0.6122813410109726
+          }
+        },
+        {
+          "mark": 2,
+          "n": 23,
+          "passed": 21,
+          "means": {
+            "score": 99.96822339680203,
+            "stairs": 2587.1304347826085,
+            "grooved": 0.13662388288097121,
+            "smooth": 0.03291544875724638,
+            "coherent": 973.304347826087,
+            "rms": 0.6088387113983361
+          }
+        },
+        {
+          "mark": 3,
+          "n": 35,
+          "passed": 33,
+          "means": {
+            "score": 99.92536855333448,
+            "stairs": 2585,
+            "grooved": 0.13789626796483848,
+            "smooth": 0.030633591163019665,
+            "coherent": 1001.8571428571429,
+            "rms": 0.5842445130014925
+          }
+        },
+        {
+          "mark": 4,
+          "n": 0,
+          "passed": 0,
+          "means": {
+            "score": null,
+            "stairs": null,
+            "grooved": null,
+            "smooth": null,
+            "coherent": null,
+            "rms": null
+          }
+        },
+        {
+          "mark": 5,
+          "n": 0,
+          "passed": 0,
+          "means": {
+            "score": null,
+            "stairs": null,
+            "grooved": null,
+            "smooth": null,
+            "coherent": null,
+            "rms": null
+          }
+        }
+      ],
+      "overlap": 2,
+      "visualPass": 6,
+      "total": [
+        12,
+        7,
+        5
+      ],
+      "fresh": {
+        "a": {
+          "n": 64,
+          "pass": 16,
+          "interval": [
+            0.16014791974174092,
+            0.36816509174383727
+          ],
+          "hardFailures": 0,
+          "failures": {
+            "coherent": 40,
+            "spikes": 23,
+            "depth": 2,
+            "cliffs": 1
+          },
+          "quality": {
+            "p10": 86.77715381454595,
+            "median": 97.25790987535954,
+            "p90": 100
+          },
+          "depth": {
+            "p10": 32.23185682296753,
+            "median": 34.1865348815918,
+            "p90": 35.322535037994385
+          },
+          "openness": {
+            "p10": 58.964467005076145,
+            "median": 67.1725888324873,
+            "p90": 76.49746192893402
+          },
+          "cliffs": {
+            "p10": 3002,
+            "median": 3384,
+            "p90": 3910
+          },
+          "unique": 64,
+          "ms": {
+            "p10": 33.2790419999983,
+            "median": 34.37262499999997,
+            "p90": 36.585290999999415
+          },
+          "minimum": 78.65771812080537,
+          "tail": 83.44453793022483,
+          "detail": {
+            "grooved": 0.11986317978539257,
+            "smooth": 0.05279743047779451,
+            "rms": 0.5957115056762472,
+            "peak": 0.08844775826566696,
+            "coherent": 702.84375,
+            "stairs": 2587.375,
+            "spikes": 6.671875,
+            "cliffs": 3438.578125
+          }
+        },
+        "b": {
+          "n": 64,
+          "pass": 59,
+          "interval": [
+            0.8298024712135222,
+            0.9661693219045645
+          ],
+          "hardFailures": 0,
+          "failures": {
+            "coherent": 2,
+            "depth": 3
+          },
+          "quality": {
+            "p10": 100,
+            "median": 100,
+            "p90": 100
+          },
+          "depth": {
+            "p10": 32.20409059524536,
+            "median": 34.02113962173462,
+            "p90": 35.35536813735962
+          },
+          "openness": {
+            "p10": 58.95939086294416,
+            "median": 67.18274111675127,
+            "p90": 76.49746192893402
+          },
+          "cliffs": {
+            "p10": 4210,
+            "median": 4522,
+            "p90": 4934
+          },
+          "unique": 64,
+          "ms": {
+            "p10": 36.22045799999796,
+            "median": 37.703417000004265,
+            "p90": 39.93674999999712
+          },
+          "minimum": 97.5647171620326,
+          "tail": 99.4717986870775,
+          "detail": {
+            "grooved": 0.13743144583968575,
+            "smooth": 0.031303474358342916,
+            "rms": 0.5957115056762472,
+            "peak": 0.08844775826566696,
+            "coherent": 997.1875,
+            "stairs": 2598.390625,
+            "spikes": 1.28125,
+            "cliffs": 4560.703125
+          }
+        },
+        "gain": 43,
+        "loss": 0
+      },
+      "regression": [
+        14,
+        63
+      ],
+      "pairs": {
+        "1256138550": {
+          "a": {
+            "plantable": false,
+            "sites": 194,
+            "homes": 4,
+            "actions": [
+              {
+                "step": 0,
+                "action": {
+                  "type": "fill",
+                  "x": 127,
+                  "y": 205,
+                  "radius": 4,
+                  "amount": 0.7
+                }
+              },
+              {
+                "step": 0,
+                "action": {
+                  "type": "start"
+                }
+              }
+            ]
+          },
+          "b": {
+            "plantable": false,
+            "sites": 192,
+            "homes": 4,
+            "actions": [
+              {
+                "step": 0,
+                "action": {
+                  "type": "fill",
+                  "x": 127,
+                  "y": 205,
+                  "radius": 4,
+                  "amount": 0.7
+                }
+              },
+              {
+                "step": 0,
+                "action": {
+                  "type": "start"
+                }
+              }
+            ]
+          }
+        },
+        "1344750106": {
+          "a": {
+            "plantable": false,
+            "sites": 199,
+            "homes": 5,
+            "actions": [
+              {
+                "step": 0,
+                "action": {
+                  "type": "fill",
+                  "x": 127,
+                  "y": 205,
+                  "radius": 4,
+                  "amount": 0.7
+                }
+              },
+              {
+                "step": 0,
+                "action": {
+                  "type": "start"
+                }
+              }
+            ]
+          },
+          "b": {
+            "plantable": true,
+            "sites": 195,
+            "homes": 5,
+            "actions": [
+              {
+                "step": 0,
+                "action": {
+                  "type": "fill",
+                  "x": 127,
+                  "y": 205,
+                  "radius": 4,
+                  "amount": 0.7
+                }
+              },
+              {
+                "step": 0,
+                "action": {
+                  "type": "start"
+                }
+              }
+            ]
+          }
+        },
+        "2805221339": {
+          "a": {
+            "plantable": true,
+            "sites": 194,
+            "homes": 4,
+            "actions": [
+              {
+                "step": 0,
+                "action": {
+                  "type": "fill",
+                  "x": 127,
+                  "y": 205,
+                  "radius": 4,
+                  "amount": 0.7
+                }
+              },
+              {
+                "step": 0,
+                "action": {
+                  "type": "start"
+                }
+              }
+            ]
+          },
+          "b": {
+            "plantable": true,
+            "sites": 197,
+            "homes": 3,
+            "actions": [
+              {
+                "step": 0,
+                "action": {
+                  "type": "fill",
+                  "x": 127,
+                  "y": 205,
+                  "radius": 4,
+                  "amount": 0.7
+                }
+              },
+              {
+                "step": 0,
+                "action": {
+                  "type": "start"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "lit": {
+        "build": "b372b32c5fde4eea16e6952bae314f47e3b29d4e634a560600da139e96bd4f47",
+        "sample": {
+          "seed": 1256138550,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 14.349999994039536,
+          "cadence": 16.700000002980232,
+          "eevee": 6.512712374998955,
+          "cycles": 13.26694483400206
+        },
+        "b": {
+          "completion": 13.299999997019768,
+          "cadence": 16.600000008940697,
+          "eevee": 6.110154499998316,
+          "cycles": 13.758850207988871
+        }
+      }
+    },
+    "digest": "9bb1c8c44660742c1ce272bbc2c5934df43fde2f88bc0936f880ea8ae17a4221"
+  },
+  "training": [
+    [
+      "A",
+      "Upper left layer is interrupted by linked chutes. Wide central ramp remains untouched."
+    ],
+    [
+      "A",
+      "More variation at the foot of the left buttress. C carved deep pinstripes."
+    ],
+    [
+      "A",
+      "B and C both cut conspicuous rows of steps in the middle wall."
+    ],
+    [
+      "A",
+      "Small plane changes along the centre right break up the smooth wall."
+    ],
+    [
+      "A",
+      "Clearer upper ledge on the right and blocks receding into the pass."
+    ],
+    [
+      "B",
+      "Small cuts erode the top of the central ledge and abrupt top left edge."
+    ],
+    [
+      "C",
+      "More broken silhouette through the middle ledge. Left grooves remain strong."
+    ],
+    [
+      "C",
+      "Lower step on the right recedes in chunks. The main ramp is still smooth."
+    ]
+  ],
+  "trainingOrder": [
+    {
+      "depth": "high",
+      "seed": 684395129,
+      "arms": [
+        "two",
+        "base",
+        "one"
+      ]
+    },
+    {
+      "depth": "high",
+      "seed": 1256138550,
+      "arms": [
+        "one",
+        "base",
+        "two"
+      ]
+    },
+    {
+      "depth": "high",
+      "seed": 3598589127,
+      "arms": [
+        "base",
+        "one",
+        "two"
+      ]
+    },
+    {
+      "depth": "moderate",
+      "seed": 3598589127,
+      "arms": [
+        "two",
+        "base",
+        "one"
+      ]
+    },
+    {
+      "depth": "high",
+      "seed": 31217829,
+      "arms": [
+        "two",
+        "base",
+        "one"
+      ]
+    },
+    {
+      "depth": "moderate",
+      "seed": 684395129,
+      "arms": [
+        "one",
+        "two",
+        "base"
+      ]
+    },
+    {
+      "depth": "moderate",
+      "seed": 1256138550,
+      "arms": [
+        "base",
+        "one",
+        "two"
+      ]
+    },
+    {
+      "depth": "moderate",
+      "seed": 31217829,
+      "arms": [
+        "one",
+        "base",
+        "two"
+      ]
+    }
+  ],
+  "ballots": [
+    {
+      "order": [
+        {
+          "depth": "moderate",
+          "seed": 3067979085,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 3943118259,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 3277035128,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 1331143834,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 7526035,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 1212790414,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 1344750106,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 4153375250,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 3927264945,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 1291094679,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 31217829,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 3943118259,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 3593025468,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 3882143006,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 684395129,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 2805221339,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 1344750106,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 2805221339,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 2967322126,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 4153375250,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 2529530131,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 4121689204,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 3927264945,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 651253004,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 1256138550,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 2181372022,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 3035601704,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 3598589127,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 3035601704,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 3067979085,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 3834891648,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 2212757183,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 307277723,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 684395129,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 2849695172,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 583720632,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 2261182840,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 3285066715,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 1291094679,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 3481475659,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 114558574,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 1063506252,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 3067979085,
+          "arms": [
+            "b",
+            "a"
+          ],
+          "repeat": 0
+        },
+        {
+          "depth": "high",
+          "seed": 1331143834,
+          "arms": [
+            "a",
+            "b"
+          ],
+          "repeat": 3
+        },
+        {
+          "depth": "moderate",
+          "seed": 3277035128,
+          "arms": [
+            "a",
+            "b"
+          ],
+          "repeat": 2
+        },
+        {
+          "depth": "moderate",
+          "seed": 3943118259,
+          "arms": [
+            "a",
+            "b"
+          ],
+          "repeat": 1
+        }
+      ],
+      "votes": [
+        [
+          2,
+          3,
+          "B links the low mesas across the middle. A dissolves into knobs on the right."
+        ],
+        [
+          2,
+          3,
+          "B interrupts the second ledge on the left. A has two parallel combs of flutes."
+        ],
+        [
+          3,
+          3,
+          "The central wedge and double spire dominate both. The gully reads equally well."
+        ],
+        [
+          2,
+          3,
+          "The left ledge projects cleanly in B. The central chute remains excessively smooth."
+        ],
+        [
+          3,
+          2,
+          "The clustered vertical seams on the right of B look pinched. A has a clearer middle mass."
+        ],
+        [
+          2,
+          3,
+          "Left of the main chute B carries a clearer rock bed, though a needle sticks up in front."
+        ],
+        [
+          2,
+          2,
+          "Both leave a flat, blank centre-right wall and a sharp ramp in the middle."
+        ],
+        [
+          3,
+          2,
+          "A has a fractured transition above the long bench. The right edge of B has melted away."
+        ],
+        [
+          3,
+          2,
+          "Left wall in B is a grid of columns. A breaks up the pattern around the gully."
+        ],
+        [
+          2,
+          2,
+          "The front slabs look saw-cut in A and the central grooves in B look pinched."
+        ],
+        [
+          3,
+          2,
+          "A has a separate shelf above the right bluff. B has a rounded shoulder."
+        ],
+        [
+          2,
+          1,
+          "The middle wall in B has two aligned curtains of grooves. A breaks the top edge."
+        ],
+        [
+          3,
+          2,
+          "The far right buttress in A reads as a coherent block. B has a fan of pointed fins."
+        ],
+        [
+          3,
+          2,
+          "The low ledge on the left of A ties the towers together more clearly."
+        ],
+        [
+          2,
+          3,
+          "B exposes a lip left of the wide smooth central ramp. The lower blocks are better separated."
+        ],
+        [
+          2,
+          3,
+          "B gives the small bluff at left an abrupt edge and breaks up the rear flutes."
+        ],
+        [
+          2,
+          1,
+          "B cuts three suspiciously even steps into the rear shelf. A only slightly better."
+        ],
+        [
+          2,
+          3,
+          "Lower edge at right in B lines up across the slope and the left spire splits."
+        ],
+        [
+          2,
+          2,
+          "The main trough is an unnaturally smooth chute in both. A adds layers but leaves the chute."
+        ],
+        [
+          2,
+          3,
+          "The right bench reads clearly across multiple faces in B. Floor grooves remain very visible."
+        ],
+        [
+          3,
+          2,
+          "A has a long ledge at the right. The smaller blocks in B look melted together."
+        ],
+        [
+          2,
+          3,
+          "B improves shadow and separation along the deeply split foreground ridge."
+        ],
+        [
+          3,
+          2,
+          "The left of the central ravine in A looks like coherent rock. In B it has become a round funnel."
+        ],
+        [
+          3,
+          2,
+          "A shows breaks in the facing right slope and more believable irregular ledges. B has rounded tops."
+        ],
+        [
+          2,
+          2,
+          "A has a clear centre contact but evenly spaced upright bars. B has a distracting foreground knob."
+        ],
+        [
+          2,
+          3,
+          "B trims the lower shelf at the central turn, reducing the appearance of identical teeth."
+        ],
+        [
+          2,
+          3,
+          "B builds a more angular rim behind the small pinnacles at right."
+        ],
+        [
+          1,
+          2,
+          "A has a very regular shelf spanning the entire central wall. B breaks its lower edge in places."
+        ],
+        [
+          2,
+          3,
+          "The small outcrops at right are clearer in B. The plain is corrugated in both."
+        ],
+        [
+          2,
+          3,
+          "B holds a broad bench above the slope where A has rounded mounds."
+        ],
+        [
+          2,
+          2,
+          "Both show a featureless triangular front wall and a rippled valley floor."
+        ],
+        [
+          2,
+          3,
+          "Deep cracks along the wall and the side pass in B give the right corner a sharper end."
+        ],
+        [
+          2,
+          3,
+          "More irregularities along the left shelf in B. The high narrow spire in A looks detached."
+        ],
+        [
+          3,
+          2,
+          "The step at left in A continues across a well defined bed. B rounds off the shoulder."
+        ],
+        [
+          1,
+          2,
+          "The vertical grooves are very uniform across A. B varies the height of the row on the right."
+        ],
+        [
+          2,
+          3,
+          "The right wall in B has broader planes and a cleaner top edge. A is corrugated at the base."
+        ],
+        [
+          2,
+          3,
+          "B has a distinct narrow ledge wrapping around the right face that is missing in A."
+        ],
+        [
+          2,
+          1,
+          "A has a better connected block to the left. The enormous smooth U in the centre still dominates."
+        ],
+        [
+          3,
+          2,
+          "A breaks up the long ledge beside the central chute. B resembles organ pipes."
+        ],
+        [
+          2,
+          3,
+          "B separates the base of the narrow left tower from the long second tier. Valley ripples are prominent."
+        ],
+        [
+          2,
+          2,
+          "Both cut three very evenly spaced steps on the left. The extra little blocks in B do little for that."
+        ],
+        [
+          2,
+          3,
+          "The foreground mass in A looks soft. B separates several faces vertically."
+        ],
+        [
+          3,
+          2,
+          "A makes a joined bed across the centre. B has an undulating base without clear layers."
+        ],
+        [
+          3,
+          2,
+          "The corner at far left looks better defined in A. The blank ramp remains."
+        ],
+        [
+          3,
+          3,
+          "The foreground wedge is still too soft. Rear spires and left pedestal give both similar character."
+        ],
+        [
+          3,
+          2,
+          "A softens the duplicate bands of columns on the far left. Both have a ribbed plain."
+        ]
+      ]
+    },
+    {
+      "order": [
+        {
+          "depth": "moderate",
+          "seed": 780261479,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 3016536388,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 1768328388,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 3834891648,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 2451610603,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "moderate",
+          "seed": 2706499147,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 2706499147,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 780261479,
+          "arms": [
+            "b",
+            "a"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 387766612,
+          "arms": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "depth": "high",
+          "seed": 1768328388,
+          "arms": [
+            "a",
+            "b"
+          ],
+          "repeat": 2
+        },
+        {
+          "depth": "high",
+          "seed": 3834891648,
+          "arms": [
+            "b",
+            "a"
+          ],
+          "repeat": 3
+        },
+        {
+          "depth": "moderate",
+          "seed": 3016536388,
+          "arms": [
+            "b",
+            "a"
+          ],
+          "repeat": 1
+        },
+        {
+          "depth": "moderate",
+          "seed": 780261479,
+          "arms": [
+            "a",
+            "b"
+          ],
+          "repeat": 0
+        }
+      ],
+      "votes": [
+        [
+          1,
+          1,
+          "Two soft curtains on the front mesa. A has stronger grooves, B a longer flat slab."
+        ],
+        [
+          1,
+          2,
+          "B splits the long middle apron with a ledge. Both have waves on the floor."
+        ],
+        [
+          1,
+          2,
+          "B has a clearer break below the main wall, though vertical streaks persist."
+        ],
+        [
+          2,
+          1,
+          "A has broader irregular ribs. B turns the right half into a comb."
+        ],
+        [
+          1,
+          1,
+          "Both have a thin pin on the left and a sagging center spur."
+        ],
+        [
+          1,
+          2,
+          "A has fine parallel lines like drapery on the near wall. B breaks up the center."
+        ],
+        [
+          1,
+          2,
+          "B interrupts the long upper band at the center. Lower bench is still too smooth."
+        ],
+        [
+          1,
+          1,
+          "The foreground reads as a single flowing mass on both sides."
+        ],
+        [
+          2,
+          1,
+          "A has staggered smaller ledges left of center. B has a deep straight cut and a swollen right shoulder."
+        ],
+        [
+          2,
+          1,
+          "A gives a shallow bench under the crest. B loses the edge."
+        ],
+        [
+          1,
+          2,
+          "B has wider ribs on the right wall and fewer sharp foreground pins."
+        ],
+        [
+          2,
+          1,
+          "A breaks the middle bench with small recesses. Both have parallel floor waves."
+        ],
+        [
+          1,
+          1,
+          "Foreground blocks on both sides are too soft and vertical."
+        ]
+      ]
+    }
+  ],
+  "screen": [
+    [
+      [
+        2754307713,
+        3
+      ],
+      [
+        3784513766,
+        3
+      ],
+      [
+        1291094679,
+        1
+      ],
+      [
+        3955856107,
+        2
+      ],
+      [
+        1461466342,
+        2
+      ],
+      [
+        3617553788,
+        2
+      ],
+      [
+        2673439239,
+        2
+      ],
+      [
+        387766612,
+        1
+      ],
+      [
+        2805221339,
+        2
+      ],
+      [
+        996907855,
+        2
+      ],
+      [
+        1768328388,
+        1
+      ],
+      [
+        4063221567,
+        2
+      ],
+      [
+        780261479,
+        1
+      ],
+      [
+        4079299897,
+        2
+      ],
+      [
+        1890685368,
+        2
+      ],
+      [
+        2212757183,
+        2
+      ],
+      [
+        3943118259,
+        1
+      ],
+      [
+        3834891648,
+        1
+      ],
+      [
+        2867516389,
+        3
+      ],
+      [
+        3201150147,
+        3
+      ],
+      [
+        707846848,
+        2
+      ],
+      [
+        3797384814,
+        3
+      ],
+      [
+        3277035128,
+        3
+      ],
+      [
+        2400372944,
+        2
+      ],
+      [
+        1043123684,
+        3
+      ],
+      [
+        23853300,
+        2
+      ],
+      [
+        3067979085,
+        2
+      ],
+      [
+        4218931060,
+        3
+      ],
+      [
+        298735675,
+        2
+      ],
+      [
+        3593025468,
+        3
+      ],
+      [
+        2706499147,
+        1
+      ],
+      [
+        808049503,
+        2
+      ],
+      [
+        3927264945,
+        2
+      ],
+      [
+        4153375250,
+        1
+      ],
+      [
+        3035601704,
+        3
+      ],
+      [
+        183891631,
+        2
+      ],
+      [
+        2573227382,
+        3
+      ],
+      [
+        1001039184,
+        2
+      ],
+      [
+        1435753388,
+        2
+      ],
+      [
+        3147513355,
+        3
+      ],
+      [
+        2058908677,
+        2
+      ],
+      [
+        1212790414,
+        1
+      ],
+      [
+        7526035,
+        3
+      ],
+      [
+        3548163457,
+        3
+      ],
+      [
+        1372775835,
+        1
+      ],
+      [
+        1661329726,
+        2
+      ],
+      [
+        2451610603,
+        2
+      ],
+      [
+        307277723,
+        3
+      ],
+      [
+        651253004,
+        3
+      ],
+      [
+        3016536388,
+        1
+      ],
+      [
+        1331143834,
+        1
+      ],
+      [
+        2188031412,
+        3
+      ],
+      [
+        2181372022,
+        2
+      ],
+      [
+        2967322126,
+        1
+      ],
+      [
+        2911990146,
+        2
+      ],
+      [
+        1344750106,
+        1
+      ],
+      [
+        3557838423,
+        2
+      ],
+      [
+        2261182840,
+        2
+      ],
+      [
+        961798449,
+        3
+      ],
+      [
+        1719851002,
+        2
+      ],
+      [
+        3943127553,
+        3
+      ],
+      [
+        4091168010,
+        2
+      ],
+      [
+        246670243,
+        3
+      ],
+      [
+        1642914889,
+        2
+      ]
+    ],
+    [
+      [
+        2451610603,
+        2
+      ],
+      [
+        1372775835,
+        2
+      ],
+      [
+        808049503,
+        3
+      ],
+      [
+        2911990146,
+        3
+      ],
+      [
+        1890685368,
+        2
+      ],
+      [
+        3016536388,
+        1
+      ],
+      [
+        1642914889,
+        3
+      ],
+      [
+        1212790414,
+        2
+      ],
+      [
+        3201150147,
+        3
+      ],
+      [
+        2706499147,
+        1
+      ],
+      [
+        3067979085,
+        3
+      ],
+      [
+        996907855,
+        2
+      ],
+      [
+        3617553788,
+        3
+      ],
+      [
+        2867516389,
+        3
+      ],
+      [
+        1043123684,
+        3
+      ],
+      [
+        298735675,
+        3
+      ],
+      [
+        2188031412,
+        3
+      ],
+      [
+        3277035128,
+        3
+      ],
+      [
+        2058908677,
+        2
+      ],
+      [
+        3943118259,
+        1
+      ],
+      [
+        2805221339,
+        3
+      ],
+      [
+        2967322126,
+        1
+      ],
+      [
+        1768328388,
+        2
+      ],
+      [
+        4218931060,
+        3
+      ],
+      [
+        651253004,
+        3
+      ],
+      [
+        780261479,
+        1
+      ],
+      [
+        4079299897,
+        3
+      ],
+      [
+        246670243,
+        3
+      ],
+      [
+        3035601704,
+        3
+      ],
+      [
+        3927264945,
+        2
+      ],
+      [
+        1331143834,
+        2
+      ],
+      [
+        2573227382,
+        3
+      ],
+      [
+        3784513766,
+        3
+      ],
+      [
+        2212757183,
+        3
+      ],
+      [
+        4063221567,
+        3
+      ],
+      [
+        4091168010,
+        3
+      ],
+      [
+        7526035,
+        3
+      ],
+      [
+        3943127553,
+        3
+      ],
+      [
+        2400372944,
+        2
+      ],
+      [
+        3955856107,
+        2
+      ],
+      [
+        1001039184,
+        3
+      ],
+      [
+        1719851002,
+        2
+      ],
+      [
+        1461466342,
+        2
+      ],
+      [
+        387766612,
+        2
+      ],
+      [
+        3593025468,
+        3
+      ],
+      [
+        1435753388,
+        3
+      ],
+      [
+        2261182840,
+        2
+      ],
+      [
+        2181372022,
+        2
+      ],
+      [
+        1344750106,
+        1
+      ],
+      [
+        183891631,
+        3
+      ],
+      [
+        3147513355,
+        3
+      ],
+      [
+        3548163457,
+        3
+      ],
+      [
+        3834891648,
+        2
+      ],
+      [
+        961798449,
+        3
+      ],
+      [
+        2673439239,
+        3
+      ],
+      [
+        3797384814,
+        3
+      ],
+      [
+        307277723,
+        3
+      ],
+      [
+        1661329726,
+        2
+      ],
+      [
+        3557838423,
+        2
+      ],
+      [
+        23853300,
+        2
+      ],
+      [
+        1291094679,
+        2
+      ],
+      [
+        707846848,
+        2
+      ],
+      [
+        2754307713,
+        3
+      ],
+      [
+        4153375250,
+        2
+      ]
+    ]
+  ]
+}

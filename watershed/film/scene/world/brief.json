@@ -1,0 +1,59 @@
+{
+  "schema": "watershed.brief/1",
+  "landscape": "basin",
+  "geology": "layered_sandstone",
+  "landform": "grand_canyon",
+  "valley": {
+    "depth": "high",
+    "openness": "medium"
+  },
+  "erosion": "mature",
+  "river": {
+    "routing": "preserve",
+    "spring_count": 3
+  },
+  "homes": 5,
+  "targets": [
+    "rim",
+    "ledge",
+    "bend"
+  ],
+  "bands": {
+    "depth": {
+      "high": [
+        38,
+        46
+      ],
+      "moderate": [
+        29,
+        36
+      ]
+    },
+    "openness": {
+      "medium": [
+        46,
+        92
+      ]
+    },
+    "steep_cells": {
+      "high": [
+        3900,
+        6400
+      ],
+      "moderate": [
+        2700,
+        5400
+      ]
+    },
+    "connected_shelves": 745,
+    "max_spikes": 7,
+    "max_steps": 3150,
+    "min_quiet": 16500
+  },
+  "cohort": {
+    "seed": 70815921,
+    "development": 16,
+    "validation": 64,
+    "random_review": 4
+  }
+}

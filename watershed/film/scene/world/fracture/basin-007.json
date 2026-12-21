@@ -1,0 +1,4169 @@
+{
+  "plan": {
+    "id": "basin-007",
+    "parent": "basin-006",
+    "weak": {
+      "high": [
+        1291094679,
+        387766612,
+        1768328388,
+        780261479,
+        3943118259,
+        3834891648,
+        2706499147
+      ],
+      "moderate": [
+        3016536388,
+        2706499147,
+        3943118259,
+        2967322126,
+        780261479,
+        1344750106,
+        2451610603
+      ]
+    },
+    "train": [
+      3598589127,
+      684395129,
+      31217829,
+      1256138550,
+      1259
+    ],
+    "fresh": [
+      2227524865,
+      3804832851,
+      237488434,
+      390046962,
+      2543006050,
+      3328065053,
+      841893043,
+      2914214927,
+      3882776150,
+      489746948,
+      1836975164,
+      314804928,
+      283957933,
+      4238266705,
+      4029195115,
+      1827903593,
+      3760735574,
+      4175221751,
+      920802918,
+      4194018897,
+      722065897,
+      380293011,
+      2756284383,
+      603358662,
+      2592714817,
+      1018758689,
+      2480417791,
+      1113036076,
+      2931550197,
+      2598433847,
+      145528452,
+      3589745914,
+      1030155534,
+      4163694797,
+      2694388023,
+      4098401768,
+      4266616786,
+      1141964680,
+      668704120,
+      3672268546,
+      2974328803,
+      321270297,
+      2043309515,
+      3121736114,
+      1675275777,
+      4115149964,
+      2296406368,
+      491275206,
+      3005325982,
+      1765148103,
+      2555941120,
+      3311555516,
+      1839665910,
+      1892365386,
+      3725431307,
+      3855892877,
+      3512678559,
+      4292129945,
+      1102292858,
+      2663597908,
+      857617472,
+      1197449195,
+      552997626,
+      3079493230
+    ],
+    "control": {
+      "high": {
+        "version": "basin-members/1",
+        "recipe": {
+          "brief": {
+            "schema": "watershed.brief/1",
+            "landscape": "basin",
+            "geology": "layered_sandstone",
+            "landform": "grand_canyon",
+            "valley": {
+              "depth": "high",
+              "openness": "medium"
+            },
+            "erosion": "mature",
+            "river": {
+              "routing": "preserve",
+              "spring_count": 3
+            },
+            "homes": 5,
+            "targets": [
+              "rim",
+              "ledge",
+              "bend"
+            ],
+            "bands": {
+              "depth": {
+                "high": [
+                  38,
+                  46
+                ],
+                "moderate": [
+                  29,
+                  36
+                ]
+              },
+              "openness": {
+                "medium": [
+                  46,
+                  92
+                ]
+              },
+              "steep_cells": {
+                "high": [
+                  3900,
+                  6400
+                ],
+                "moderate": [
+                  2700,
+                  5400
+                ]
+              },
+              "connected_shelves": 745,
+              "max_spikes": 7,
+              "max_steps": 3150,
+              "min_quiet": 16500
+            },
+            "cohort": {
+              "seed": 70815921,
+              "development": 16,
+              "validation": 64,
+              "random_review": 4
+            }
+          },
+          "profile": {
+            "cap": 1,
+            "stretch": 0.025,
+            "limit": 0.7
+          },
+          "p": {
+            "lip": 1,
+            "joint": 0.68,
+            "retreat": 0.7,
+            "talus": 0.42,
+            "mix": 0.86,
+            "breaks": 0.65,
+            "slabs": 1.32
+          }
+        }
+      },
+      "moderate": {
+        "version": "basin-members/1",
+        "recipe": {
+          "brief": {
+            "schema": "watershed.brief/1",
+            "landscape": "basin",
+            "geology": "layered_sandstone",
+            "landform": "grand_canyon",
+            "valley": {
+              "depth": "moderate",
+              "openness": "medium"
+            },
+            "erosion": "mature",
+            "river": {
+              "routing": "preserve",
+              "spring_count": 3
+            },
+            "homes": 5,
+            "targets": [
+              "rim",
+              "ledge",
+              "bend"
+            ],
+            "bands": {
+              "depth": {
+                "high": [
+                  38,
+                  46
+                ],
+                "moderate": [
+                  29,
+                  36
+                ]
+              },
+              "openness": {
+                "medium": [
+                  46,
+                  92
+                ]
+              },
+              "steep_cells": {
+                "high": [
+                  3900,
+                  6400
+                ],
+                "moderate": [
+                  2700,
+                  5400
+                ]
+              },
+              "connected_shelves": 745,
+              "max_spikes": 7,
+              "max_steps": 3150,
+              "min_quiet": 16500
+            },
+            "cohort": {
+              "seed": 70815921,
+              "development": 16,
+              "validation": 64,
+              "random_review": 4
+            }
+          },
+          "profile": {
+            "cap": 1,
+            "stretch": 0.025,
+            "limit": 0.7
+          },
+          "p": {
+            "lip": 0.94,
+            "joint": 0.44,
+            "retreat": 0.28,
+            "talus": 0.2,
+            "mix": 0.94,
+            "breaks": 0.82,
+            "slabs": 1.32
+          }
+        }
+      }
+    },
+    "review": [
+      "across",
+      "rim",
+      "reverse"
+    ],
+    "objective": "Choose by blind clay views. Retain every visually weak world. No scoring bonus for more shelves.",
+    "guard": "Original spring cuts and two-cell buffer fixed. Dry tributaries may change. Re-run worker."
+  },
+  "results": {
+    "one": [
+      {
+        "depth": "high",
+        "seed": 31217829,
+        "choice": "major",
+        "note": "The right crest is varied without a saw edge.",
+        "number": 1,
+        "arms": [
+          "base",
+          "major",
+          "minor"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 31217829,
+        "choice": "major",
+        "note": "Left notch reads distinctly above the middle wall.",
+        "number": 2,
+        "arms": [
+          "major",
+          "minor",
+          "base"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 1259,
+        "choice": "minor",
+        "note": "Shorter broken center ribs and quieter wash.",
+        "number": 3,
+        "arms": [
+          "minor",
+          "major",
+          "base"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 1256138550,
+        "choice": "major",
+        "note": "The lower bench no longer stretches uniformly across the frame.",
+        "number": 4,
+        "arms": [
+          "base",
+          "major",
+          "minor"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 1256138550,
+        "choice": "major",
+        "note": "Broad changes in plane on the left break up vertical folds.",
+        "number": 5,
+        "arms": [
+          "base",
+          "major",
+          "minor"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 3598589127,
+        "choice": "major",
+        "note": "Distinct staggered ledges in the right wall.",
+        "number": 6,
+        "arms": [
+          "base",
+          "minor",
+          "major"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 684395129,
+        "choice": "major",
+        "note": "Sharper divisions in the central mass. The chute remains waxy.",
+        "number": 7,
+        "arms": [
+          "base",
+          "minor",
+          "major"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 1259,
+        "choice": "base",
+        "note": "Alternatives have foreground spikes and stretch the wall vertically.",
+        "number": 8,
+        "arms": [
+          "base",
+          "major",
+          "minor"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 684395129,
+        "choice": "minor",
+        "note": "Quiet floor under the center spur without a forest of pins.",
+        "number": 9,
+        "arms": [
+          "base",
+          "minor",
+          "major"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 3598589127,
+        "choice": "major",
+        "note": "Layer survives at different heights above the wash.",
+        "number": 10,
+        "arms": [
+          "base",
+          "minor",
+          "major"
+        ]
+      }
+    ],
+    "two": [
+      {
+        "depth": "high",
+        "seed": 1256138550,
+        "choice": "scar",
+        "note": "Broken middle shelf steps down to the apron.",
+        "number": 1,
+        "arms": [
+          "major",
+          "split",
+          "scar"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 1259,
+        "choice": "scar",
+        "note": "More varied center above a legible foot.",
+        "number": 2,
+        "arms": [
+          "scar",
+          "split",
+          "major"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 1259,
+        "choice": "scar",
+        "note": "Left crest loses the solitary needle. The face still stretches.",
+        "number": 3,
+        "arms": [
+          "major",
+          "split",
+          "scar"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 31217829,
+        "choice": "split",
+        "note": "Less uniform front shoulder and readable gap behind.",
+        "number": 4,
+        "arms": [
+          "split",
+          "scar",
+          "major"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 3598589127,
+        "choice": "split",
+        "note": "Recess follows the middle bench in sections.",
+        "number": 5,
+        "arms": [
+          "split",
+          "scar",
+          "major"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 684395129,
+        "choice": "split",
+        "note": "Break across the slope interrupts the draped center.",
+        "number": 6,
+        "arms": [
+          "scar",
+          "major",
+          "split"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 31217829,
+        "choice": "major",
+        "note": "More natural middle distance above the corner.",
+        "number": 7,
+        "arms": [
+          "major",
+          "scar",
+          "split"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 1256138550,
+        "choice": "scar",
+        "note": "Right edge runs out in fragments.",
+        "number": 8,
+        "arms": [
+          "major",
+          "scar",
+          "split"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 3598589127,
+        "choice": "scar",
+        "note": "Lower wall breaks into large planes and retains the cleft.",
+        "number": 9,
+        "arms": [
+          "major",
+          "split",
+          "scar"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 684395129,
+        "choice": "scar",
+        "note": "Upper left wall divides into three irregular masses.",
+        "number": 10,
+        "arms": [
+          "major",
+          "split",
+          "scar"
+        ]
+      }
+    ],
+    "tail": [
+      {
+        "depth": "moderate",
+        "seed": 2967322126,
+        "choice": "control",
+        "note": "A sprouts needles along the rear crest. B retains the chute with fewer distractions.",
+        "number": 1,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 780261479,
+        "choice": "winner",
+        "note": "The smooth dome at right breaks into different depths in A. Vertical stretch remains.",
+        "number": 2,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 1291094679,
+        "choice": "winner",
+        "note": "B changes the height of the shelf left of center. Better separation of the low tier.",
+        "number": 3,
+        "arms": [
+          "control",
+          "winner"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 2706499147,
+        "choice": "winner",
+        "note": "B introduces recesses in the broad face. The floor shows less corrugation.",
+        "number": 4,
+        "arms": [
+          "control",
+          "winner"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 3943118259,
+        "choice": "winner",
+        "note": "B breaks up the identical front treads. A has a wall like a curtain.",
+        "number": 5,
+        "arms": [
+          "control",
+          "winner"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 1344750106,
+        "choice": "winner",
+        "note": "B has a quieter foreground and less rigid bench on the right.",
+        "number": 6,
+        "arms": [
+          "control",
+          "winner"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 2451610603,
+        "choice": "tie",
+        "note": "Neither gets rid of the pin at left and the swollen chute.",
+        "number": 7,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 780261479,
+        "choice": "winner",
+        "note": "A separates the overlapping shelves above the front right wall.",
+        "number": 8,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 3016536388,
+        "choice": "winner",
+        "note": "A breaks the long rampart over the wash. The floor still shows waves.",
+        "number": 9,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 2706499147,
+        "choice": "control",
+        "note": "B has a clear block above the near step. A adds a distractingly sharp central point.",
+        "number": 10,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 3834891648,
+        "choice": "winner",
+        "note": "B has a staggered crown and a quieter foreground below the main spur.",
+        "number": 11,
+        "arms": [
+          "control",
+          "winner"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 3943118259,
+        "choice": "winner",
+        "note": "A loses the straight middle stripe and varies the base. The upper rim remains crowded.",
+        "number": 12,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 387766612,
+        "choice": "tie",
+        "note": "Neither fixes the swollen right buttress. B gains relief and extra spikes together.",
+        "number": 13,
+        "arms": [
+          "control",
+          "winner"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 1768328388,
+        "choice": "control",
+        "note": "B keeps the low bench legible. A adds vertical repetition and a pin on top.",
+        "number": 14,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      }
+    ],
+    "hold": [
+      {
+        "depth": "moderate",
+        "seed": 722065897,
+        "choice": "winner",
+        "note": "B breaks the low wall below a smooth chute. Floor ripples diminish.",
+        "number": 1,
+        "arms": [
+          "control",
+          "winner"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 722065897,
+        "choice": "winner",
+        "note": "A has varied wall height above an overly smooth floor.",
+        "number": 2,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 1018758689,
+        "choice": "winner",
+        "note": "A has a less regular tread at the base of the hill. Both still flute.",
+        "number": 3,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 3005325982,
+        "choice": "tie",
+        "note": "Both have a blank front slab and a scooped chute.",
+        "number": 4,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 3328065053,
+        "choice": "tie",
+        "note": "The needle rising above the left cap distracts in both.",
+        "number": 5,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 237488434,
+        "choice": "tie",
+        "note": "Both have an upright foreground peg against the wall.",
+        "number": 6,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 4163694797,
+        "choice": "winner",
+        "note": "B breaks up the far horizontal bands but leaves the floor waves.",
+        "number": 7,
+        "arms": [
+          "control",
+          "winner"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 2555941120,
+        "choice": "control",
+        "note": "A preserves the left rim without breaking it into too many chips.",
+        "number": 8,
+        "arms": [
+          "control",
+          "winner"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 4175221751,
+        "choice": "control",
+        "note": "B keeps broad legible shoulders. A is covered with thin pins.",
+        "number": 9,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 4292129945,
+        "choice": "winner",
+        "note": "A disrupts the two uniform parallel steps on the right.",
+        "number": 10,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 3804832851,
+        "choice": "control",
+        "note": "B preserves a distinct block in front of the smooth saddle.",
+        "number": 11,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 3005325982,
+        "choice": "winner",
+        "note": "A reduces the flat stacked foreground on the left.",
+        "number": 12,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "high",
+        "seed": 3589745914,
+        "choice": "winner",
+        "note": "A breaks the rear wall in the middle. The floor is still corrugated.",
+        "number": 13,
+        "arms": [
+          "winner",
+          "control"
+        ]
+      },
+      {
+        "depth": "moderate",
+        "seed": 3725431307,
+        "choice": "tie",
+        "note": "The central swell and twin blades are unchanged.",
+        "number": 14,
+        "arms": [
+          "control",
+          "winner"
+        ]
+      }
+    ]
+  },
+  "decision": {
+    "rollup": {
+      "elevated": 13,
+      "pools": [
+        3649,
+        5371
+      ],
+      "timings": [
+        [
+          11.099999994039536,
+          16.649999998509884,
+          4.776495042009628,
+          8.644837291489239
+        ],
+        [
+          11.425000004470348,
+          16.650000005960464,
+          4.881146229512524,
+          9.011573625000892
+        ]
+      ],
+      "homeChanges": 3,
+      "relocation": 14
+    },
+    "id": "basin-007",
+    "parent": "basin-006",
+    "revision": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+    "lock": {
+      "high": {
+        "cut": 0.88,
+        "scale": 11,
+        "breakup": 0.44,
+        "wash": 1.05,
+        "facet": 0.2,
+        "bench": 1.12
+      },
+      "moderate": {
+        "cut": 0.88,
+        "scale": 11,
+        "breakup": 0.44,
+        "wash": 1.05,
+        "facet": 0.2,
+        "bench": 1.12
+      }
+    },
+    "status": "rejected",
+    "reuse": [],
+    "reason": "Fractures interrupt broad stairs but fragment too many ledges. The first spring changes home survival. Keep the existing defaults.",
+    "next": "Protect the long upper contact and concentrate breaks around the ends of tributaries. Keep the wash treatment separate. Check perched water on high slopes.",
+    "stats": {
+      "high": {
+        "train": [
+          {
+            "major": 3,
+            "base": 1,
+            "minor": 1
+          },
+          {
+            "scar": 3,
+            "split": 1,
+            "major": 1
+          }
+        ],
+        "screen": {
+          "control": [
+            33,
+            27,
+            4,
+            0,
+            0
+          ],
+          "winner": [
+            8,
+            48,
+            8,
+            0,
+            0
+          ],
+          "winsTiesLosses": [
+            34,
+            25,
+            5
+          ],
+          "controlLow": [
+            1892365386,
+            1827903593,
+            1141964680,
+            4292129945,
+            390046962,
+            3725431307,
+            4163694797
+          ],
+          "candidateLow": [
+            4163694797,
+            4175221751,
+            3804832851,
+            3005325982,
+            722065897,
+            3589745914,
+            237488434
+          ]
+        },
+        "distribution": [
+          {
+            "n": 64,
+            "pass": 34,
+            "failures": {
+              "coherent": 7,
+              "stairs": 24,
+              "depth": 3
+            },
+            "ms": 66.9903340000019,
+            "rms": 0.5973632712238158,
+            "stairs": 3055.03125,
+            "shelves": 924.015625,
+            "hard": 0
+          },
+          {
+            "n": 64,
+            "pass": 0,
+            "failures": {
+              "coherent": 64,
+              "cliffs": 30,
+              "depth": 3
+            },
+            "ms": 157.06579200000124,
+            "rms": 0.3452814777219673,
+            "stairs": 1969.921875,
+            "shelves": 428.171875,
+            "hard": 0
+          }
+        ],
+        "tail": [
+          4,
+          1,
+          2
+        ],
+        "hold": [
+          3,
+          2,
+          2
+        ]
+      },
+      "moderate": {
+        "train": [
+          {
+            "major": 4,
+            "minor": 1
+          },
+          {
+            "scar": 3,
+            "split": 2
+          }
+        ],
+        "screen": {
+          "control": [
+            17,
+            36,
+            11,
+            0,
+            0
+          ],
+          "winner": [
+            4,
+            36,
+            24,
+            0,
+            0
+          ],
+          "winsTiesLosses": [
+            36,
+            18,
+            10
+          ],
+          "controlLow": [
+            4292129945,
+            1018758689,
+            4098401768,
+            1836975164,
+            3005325982,
+            3328065053,
+            1197449195
+          ],
+          "candidateLow": [
+            3005325982,
+            3328065053,
+            3725431307,
+            722065897,
+            4292129945,
+            1018758689,
+            2555941120
+          ]
+        },
+        "distribution": [
+          {
+            "n": 64,
+            "pass": 59,
+            "failures": {
+              "depth": 2,
+              "coherent": 1,
+              "cliffs": 1,
+              "stairs": 1
+            },
+            "ms": 56.09887500000332,
+            "rms": 0.5973632712238158,
+            "stairs": 2609.28125,
+            "shelves": 997.609375,
+            "hard": 0
+          },
+          {
+            "n": 64,
+            "pass": 0,
+            "failures": {
+              "depth": 1,
+              "cliffs": 51,
+              "coherent": 64
+            },
+            "ms": 133.08595800001058,
+            "rms": 0.3452814777219673,
+            "stairs": 1878.484375,
+            "shelves": 553.546875,
+            "hard": 0
+          }
+        ],
+        "tail": [
+          5,
+          1,
+          1
+        ],
+        "hold": [
+          4,
+          2,
+          1
+        ]
+      }
+    },
+    "engineVotes": {
+      "WebGPU": [
+        5,
+        0,
+        9
+      ],
+      "EEVEE": [
+        1,
+        3,
+        10
+      ],
+      "Cycles": [
+        5,
+        0,
+        9
+      ]
+    },
+    "lit": [
+      {
+        "build": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+        "sample": {
+          "seed": 1291094679,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 13.049999997019768,
+          "cadence": 16.649999991059303,
+          "eevee": 5.888944749982329,
+          "cycles": 13.51032566698268
+        },
+        "b": {
+          "completion": 13,
+          "cadence": 16.649999991059303,
+          "eevee": 6.1211186250147875,
+          "cycles": 14.398495834000641
+        },
+        "depth": "high",
+        "seed": 1291094679,
+        "number": 1,
+        "pools": [
+          {
+            "count": 313,
+            "cells": 1126
+          },
+          {
+            "count": 504,
+            "cells": 2149
+          }
+        ],
+        "preference": [
+          "control",
+          "tie",
+          "winner"
+        ],
+        "note": "The falls are clearer against the simpler right rim in WebGPU. Cycles brings out the broken cap in the sun. The left foreground has small turquoise pockets.",
+        "aFirst": false
+      },
+      {
+        "build": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+        "sample": {
+          "seed": 3016536388,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 11.049999997019768,
+          "cadence": 16.600000008940697,
+          "eevee": 5.224050457996782,
+          "cycles": 10.29393108302611
+        },
+        "b": {
+          "completion": 11,
+          "cadence": 16.649999991059303,
+          "eevee": 12.299644749989966,
+          "cycles": 29.03903195899329
+        },
+        "depth": "moderate",
+        "seed": 3016536388,
+        "number": 2,
+        "pools": [
+          {
+            "count": 379,
+            "cells": 1801
+          },
+          {
+            "count": 510,
+            "cells": 2201
+          }
+        ],
+        "preference": [
+          "winner",
+          "control",
+          "control"
+        ],
+        "note": "The quieter, sunlit wash in WebGPU works well. In Blender the extra dark gaps and turquoise flecks break the left ridge into clutter.",
+        "aFirst": true
+      },
+      {
+        "build": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+        "sample": {
+          "seed": 387766612,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 11,
+          "cadence": 17,
+          "eevee": 13.608832707977854,
+          "cycles": 13.551508125005057
+        },
+        "b": {
+          "completion": 13.549999997019768,
+          "cadence": 16.69999998807907,
+          "eevee": 13.342020125011913,
+          "cycles": 36.22148145898245
+        },
+        "depth": "high",
+        "seed": 387766612,
+        "number": 3,
+        "pools": [
+          {
+            "count": 125,
+            "cells": 246
+          },
+          {
+            "count": 121,
+            "cells": 249
+          }
+        ],
+        "preference": [
+          "winner",
+          "tie",
+          "control"
+        ],
+        "note": "In WebGPU the trees on the fork anchor the view and catch the eye below the falls. In Cycles the broader uninterrupted right rim gives a cleaner read.",
+        "aFirst": true
+      },
+      {
+        "build": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+        "sample": {
+          "seed": 2706499147,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 20.649999991059303,
+          "cadence": 16.69999998807907,
+          "eevee": 7.942267791018821,
+          "cycles": 17.56013475000509
+        },
+        "b": {
+          "completion": 12.600000008940697,
+          "cadence": 16.599999994039536,
+          "eevee": 5.899605458980659,
+          "cycles": 11.201243291987339
+        },
+        "depth": "moderate",
+        "seed": 2706499147,
+        "number": 4,
+        "pools": [
+          {
+            "count": 379,
+            "cells": 1388
+          },
+          {
+            "count": 489,
+            "cells": 2051
+          }
+        ],
+        "preference": [
+          "control",
+          "control",
+          "control"
+        ],
+        "note": "At the foot of the right wall the parallel dark cuts pull attention away from the river in A. The left cap in B gives the distant falls a cleaner edge.",
+        "aFirst": false
+      },
+      {
+        "build": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+        "sample": {
+          "seed": 1768328388,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 13.549999997019768,
+          "cadence": 16.69999998807907,
+          "eevee": 5.542430958012119,
+          "cycles": 16.8398565420066
+        },
+        "b": {
+          "completion": 17.350000008940697,
+          "cadence": 16.600000008940697,
+          "eevee": 4.375628082983894,
+          "cycles": 9.85792708300869
+        },
+        "depth": "high",
+        "seed": 1768328388,
+        "number": 5,
+        "pools": [
+          {
+            "count": 305,
+            "cells": 1127
+          },
+          {
+            "count": 431,
+            "cells": 1679
+          }
+        ],
+        "preference": [
+          "control",
+          "control",
+          "control"
+        ],
+        "note": "The broad slab on the left catches light, the rock layers hold together across the right face, and the sandbar gives the river a clear split. A fragments all three.",
+        "aFirst": false
+      },
+      {
+        "build": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+        "sample": {
+          "seed": 3943118259,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 10.850000008940697,
+          "cadence": 16.650000005960464,
+          "eevee": 4.021910166979069,
+          "cycles": 8.140386791987112
+        },
+        "b": {
+          "completion": 11.100000008940697,
+          "cadence": 16.69999998807907,
+          "eevee": 4.843387750006514,
+          "cycles": 8.03912233299343
+        },
+        "depth": "moderate",
+        "seed": 3943118259,
+        "number": 6,
+        "pools": [
+          {
+            "count": 15,
+            "cells": 37
+          },
+          {
+            "count": 16,
+            "cells": 34
+          }
+        ],
+        "preference": [
+          "winner",
+          "control",
+          "winner"
+        ],
+        "note": "Broken edges catch the sun along the left-hand spur in B. Tree shadows help the foreground in Cycles. EEVEE reads more cleanly with the broad shelf in A.",
+        "aFirst": true
+      },
+      {
+        "build": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+        "sample": {
+          "seed": 780261479,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 11,
+          "cadence": 16.649999991059303,
+          "eevee": 3.691793667007005,
+          "cycles": 8.126954625011422
+        },
+        "b": {
+          "completion": 10.950000002980232,
+          "cadence": 16.700000002980232,
+          "eevee": 4.002712375018746,
+          "cycles": 9.560492249991512
+        },
+        "depth": "high",
+        "seed": 780261479,
+        "number": 7,
+        "pools": [
+          {
+            "count": 408,
+            "cells": 1664
+          },
+          {
+            "count": 713,
+            "cells": 2538
+          }
+        ],
+        "preference": [
+          "control",
+          "control",
+          "control"
+        ],
+        "note": "The left mesa reads as a single strong plane catching light above the open wash. B adds a distracting dark slot low on the right in both Blender images.",
+        "aFirst": true
+      },
+      {
+        "build": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+        "sample": {
+          "seed": 2967322126,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 11.349999994039536,
+          "cadence": 16.700000002980232,
+          "eevee": 4.027657958999043,
+          "cycles": 8.420322999998461
+        },
+        "b": {
+          "completion": 11.450000002980232,
+          "cadence": 16.650000005960464,
+          "eevee": 4.466092583024874,
+          "cycles": 6.999429042014526
+        },
+        "depth": "moderate",
+        "seed": 2967322126,
+        "number": 8,
+        "pools": [
+          {
+            "count": 332,
+            "cells": 1393
+          },
+          {
+            "count": 401,
+            "cells": 1942
+          }
+        ],
+        "preference": [
+          "control",
+          "tie",
+          "winner"
+        ],
+        "note": "The clean line of the waterfall wins in WebGPU. In Cycles the sunlit edge of the right wall steps down toward the water in B. Fine parallel channels remain at the bottom.",
+        "aFirst": true
+      },
+      {
+        "build": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+        "sample": {
+          "seed": 3943118259,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 10.900000005960464,
+          "cadence": 16.600000008940697,
+          "eevee": 3.9095923329878133,
+          "cycles": 7.68331966700498
+        },
+        "b": {
+          "completion": 11.400000005960464,
+          "cadence": 16.700000002980232,
+          "eevee": 4.326113458984764,
+          "cycles": 7.9140826250077225
+        },
+        "depth": "high",
+        "seed": 3943118259,
+        "number": 9,
+        "pools": [
+          {
+            "count": 7,
+            "cells": 12
+          },
+          {
+            "count": 9,
+            "cells": 17
+          }
+        ],
+        "preference": [
+          "winner",
+          "control",
+          "winner"
+        ],
+        "note": "Trees break up the foreground and give scale to the lit central curve in B. The left spur is easier to distinguish against the background in EEVEE on A.",
+        "aFirst": true
+      },
+      {
+        "build": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+        "sample": {
+          "seed": 780261479,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 11.149999991059303,
+          "cadence": 16.650000005960464,
+          "eevee": 4.298791166977026,
+          "cycles": 7.8842757920210715
+        },
+        "b": {
+          "completion": 11.25,
+          "cadence": 16.650000005960464,
+          "eevee": 4.015305625012843,
+          "cycles": 7.7485971660062205
+        },
+        "depth": "moderate",
+        "seed": 780261479,
+        "number": 10,
+        "pools": [
+          {
+            "count": 421,
+            "cells": 1819
+          },
+          {
+            "count": 669,
+            "cells": 2807
+          }
+        ],
+        "preference": [
+          "control",
+          "winner",
+          "winner"
+        ],
+        "note": "B holds a bright upper shelf on the right and frames the river in WebGPU. In Blender the stronger shadow break around the corner in A separates the planes.",
+        "aFirst": false
+      },
+      {
+        "build": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+        "sample": {
+          "seed": 3834891648,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 10.900000005960464,
+          "cadence": 16.549999997019768,
+          "eevee": 4.0413442499993835,
+          "cycles": 8.1904369170079
+        },
+        "b": {
+          "completion": 10.350000008940697,
+          "cadence": 16.450000017881393,
+          "eevee": 4.918904709018534,
+          "cycles": 9.030621874990175
+        },
+        "depth": "high",
+        "seed": 3834891648,
+        "number": 11,
+        "pools": [
+          {
+            "count": 274,
+            "cells": 1089
+          },
+          {
+            "count": 416,
+            "cells": 1751
+          }
+        ],
+        "preference": [
+          "control",
+          "control",
+          "control"
+        ],
+        "note": "A keeps the light on the near right shoulder unbroken. In B the rear wall grows teeth, and the pale drainage cuts across the central island.",
+        "aFirst": true
+      },
+      {
+        "build": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+        "sample": {
+          "seed": 1344750106,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 11.400000005960464,
+          "cadence": 16.55000001192093,
+          "eevee": 5.023718792013824,
+          "cycles": 9.167185124999378
+        },
+        "b": {
+          "completion": 11.600000023841858,
+          "cadence": 16.700000002980232,
+          "eevee": 4.97248125000624,
+          "cycles": 8.716623915999662
+        },
+        "depth": "moderate",
+        "seed": 1344750106,
+        "number": 12,
+        "pools": [
+          {
+            "count": 362,
+            "cells": 1519
+          },
+          {
+            "count": 530,
+            "cells": 2126
+          }
+        ],
+        "preference": [
+          "control",
+          "control",
+          "control"
+        ],
+        "note": "The lit ledge in A cuts a clean arc above the confluence. B has more ragged shadow and a distracting cluster of spots on the left.",
+        "aFirst": true
+      },
+      {
+        "build": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+        "sample": {
+          "seed": 2706499147,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 11.099999994039536,
+          "cadence": 16.450000002980232,
+          "eevee": 4.529271292005433,
+          "cycles": 8.478805582999485
+        },
+        "b": {
+          "completion": 11.350000008940697,
+          "cadence": 16.75,
+          "eevee": 4.582369500014465,
+          "cycles": 8.36834975000238
+        },
+        "depth": "high",
+        "seed": 2706499147,
+        "number": 13,
+        "pools": [
+          {
+            "count": 316,
+            "cells": 1234
+          },
+          {
+            "count": 547,
+            "cells": 2016
+          }
+        ],
+        "preference": [
+          "control",
+          "control",
+          "control"
+        ],
+        "note": "The long lit edge curving around the upper right leads back to the fall. The diagonal river has fewer competing cuts below that wall.",
+        "aFirst": false
+      },
+      {
+        "build": "b5f2c659dcbf30612a79a1015d4f998ec11dd15b09f55043e72dcc0d99dd812b",
+        "sample": {
+          "seed": 2451610603,
+          "action": {
+            "type": "fill",
+            "x": 127,
+            "y": 205,
+            "radius": 4,
+            "amount": 0.7
+          }
+        },
+        "a": {
+          "completion": 11.099999994039536,
+          "cadence": 16.650000005960464,
+          "eevee": 5.095339958003024,
+          "cycles": 8.810868999978993
+        },
+        "b": {
+          "completion": 13.700000002980232,
+          "cadence": 16.599999994039536,
+          "eevee": 5.105891791987233,
+          "cycles": 8.99252537501161
+        },
+        "depth": "moderate",
+        "seed": 2451610603,
+        "number": 14,
+        "pools": [
+          {
+            "count": 13,
+            "cells": 50
+          },
+          {
+            "count": 15,
+            "cells": 48
+          }
+        ],
+        "preference": [
+          "winner",
+          "control",
+          "control"
+        ],
+        "note": "Trees at the left branch in A make the fork feel inhabited. In Blender the wider ledge on the upper right in B catches light while the foreground shadow is less jagged.",
+        "aFirst": false
+      }
+    ],
+    "games": [
+      {
+        "d": "high",
+        "seed": 1291094679,
+        "group": "tail",
+        "homes": [
+          5,
+          5
+        ],
+        "sites": [
+          159,
+          168
+        ],
+        "connected": [
+          3,
+          3
+        ],
+        "placement": [
+          [
+            [
+              128,
+              179
+            ],
+            [
+              186,
+              159
+            ],
+            [
+              142,
+              227
+            ],
+            [
+              157,
+              166
+            ],
+            [
+              155,
+              137
+            ]
+          ],
+          [
+            [
+              150,
+              143
+            ],
+            [
+              178,
+              186
+            ],
+            [
+              190,
+              151
+            ],
+            [
+              74,
+              18
+            ],
+            [
+              171,
+              115
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "high",
+        "seed": 387766612,
+        "group": "tail",
+        "homes": [
+          4,
+          5
+        ],
+        "sites": [
+          205,
+          200
+        ],
+        "connected": [
+          3,
+          3
+        ],
+        "placement": [
+          [
+            [
+              165,
+              204
+            ],
+            [
+              109,
+              196
+            ],
+            [
+              65,
+              177
+            ],
+            [
+              121,
+              150
+            ],
+            [
+              121,
+              123
+            ]
+          ],
+          [
+            [
+              56,
+              183
+            ],
+            [
+              114,
+              228
+            ],
+            [
+              114,
+              204
+            ],
+            [
+              80,
+              159
+            ],
+            [
+              138,
+              72
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "high",
+        "seed": 1768328388,
+        "group": "tail",
+        "homes": [
+          4,
+          4
+        ],
+        "sites": [
+          161,
+          175
+        ],
+        "connected": [
+          3,
+          3
+        ],
+        "placement": [
+          [
+            [
+              135,
+              243
+            ],
+            [
+              230,
+              70
+            ],
+            [
+              180,
+              97
+            ],
+            [
+              121,
+              210
+            ],
+            [
+              100,
+              229
+            ]
+          ],
+          [
+            [
+              146,
+              119
+            ],
+            [
+              120,
+              223
+            ],
+            [
+              122,
+              103
+            ],
+            [
+              162,
+              93
+            ],
+            [
+              234,
+              62
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "high",
+        "seed": 780261479,
+        "group": "tail",
+        "homes": [
+          4,
+          5
+        ],
+        "sites": [
+          206,
+          205
+        ],
+        "connected": [
+          3,
+          3
+        ],
+        "placement": [
+          [
+            [
+              114,
+              241
+            ],
+            [
+              147,
+              212
+            ],
+            [
+              108,
+              179
+            ],
+            [
+              151,
+              240
+            ],
+            [
+              34,
+              35
+            ]
+          ],
+          [
+            [
+              149,
+              210
+            ],
+            [
+              139,
+              148
+            ],
+            [
+              111,
+              180
+            ],
+            [
+              145,
+              186
+            ],
+            [
+              129,
+              63
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "high",
+        "seed": 3943118259,
+        "group": "tail",
+        "homes": [
+          5,
+          5
+        ],
+        "sites": [
+          191,
+          179
+        ],
+        "connected": [
+          2,
+          2
+        ],
+        "placement": [
+          [
+            [
+              115,
+              193
+            ],
+            [
+              185,
+              198
+            ],
+            [
+              110,
+              136
+            ],
+            [
+              175,
+              172
+            ],
+            [
+              204,
+              139
+            ]
+          ],
+          [
+            [
+              147,
+              213
+            ],
+            [
+              173,
+              181
+            ],
+            [
+              110,
+              123
+            ],
+            [
+              138,
+              69
+            ],
+            [
+              141,
+              131
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "high",
+        "seed": 3834891648,
+        "group": "tail",
+        "homes": [
+          4,
+          5
+        ],
+        "sites": [
+          202,
+          205
+        ],
+        "connected": [
+          2,
+          2
+        ],
+        "placement": [
+          [
+            [
+              107,
+              188
+            ],
+            [
+              101,
+              71
+            ],
+            [
+              159,
+              241
+            ],
+            [
+              82,
+              151
+            ],
+            [
+              200,
+              212
+            ]
+          ],
+          [
+            [
+              124,
+              213
+            ],
+            [
+              112,
+              160
+            ],
+            [
+              217,
+              238
+            ],
+            [
+              170,
+              235
+            ],
+            [
+              80,
+              145
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "high",
+        "seed": 2706499147,
+        "group": "tail",
+        "homes": [
+          5,
+          5
+        ],
+        "sites": [
+          205,
+          225
+        ],
+        "connected": [
+          2,
+          2
+        ],
+        "placement": [
+          [
+            [
+              104,
+              181
+            ],
+            [
+              153,
+              229
+            ],
+            [
+              218,
+              193
+            ],
+            [
+              157,
+              190
+            ],
+            [
+              101,
+              148
+            ]
+          ],
+          [
+            [
+              110,
+              180
+            ],
+            [
+              227,
+              186
+            ],
+            [
+              109,
+              63
+            ],
+            [
+              142,
+              156
+            ],
+            [
+              118,
+              129
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "high",
+        "seed": 2805221339,
+        "group": "check",
+        "homes": [
+          5,
+          4
+        ],
+        "sites": [
+          195,
+          195
+        ],
+        "connected": [
+          3,
+          3
+        ],
+        "placement": [
+          [
+            [
+              148,
+              200
+            ],
+            [
+              110,
+              223
+            ],
+            [
+              136,
+              243
+            ],
+            [
+              141,
+              133
+            ],
+            [
+              114,
+              71
+            ]
+          ],
+          [
+            [
+              91,
+              99
+            ],
+            [
+              137,
+              99
+            ],
+            [
+              137,
+              186
+            ],
+            [
+              74,
+              128
+            ],
+            [
+              143,
+              65
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "high",
+        "seed": 1259,
+        "group": "check",
+        "homes": [
+          5,
+          4
+        ],
+        "sites": [
+          206,
+          176
+        ],
+        "connected": [
+          2,
+          3
+        ],
+        "placement": [
+          [
+            [
+              156,
+              172
+            ],
+            [
+              180,
+              170
+            ],
+            [
+              161,
+              147
+            ],
+            [
+              120,
+              176
+            ],
+            [
+              124,
+              149
+            ]
+          ],
+          [
+            [
+              104,
+              128
+            ],
+            [
+              79,
+              183
+            ],
+            [
+              128,
+              193
+            ],
+            [
+              105,
+              76
+            ],
+            [
+              132,
+              152
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "moderate",
+        "seed": 3016536388,
+        "group": "tail",
+        "homes": [
+          5,
+          5
+        ],
+        "sites": [
+          188,
+          204
+        ],
+        "connected": [
+          3,
+          3
+        ],
+        "placement": [
+          [
+            [
+              36,
+              226
+            ],
+            [
+              157,
+              228
+            ],
+            [
+              108,
+              20
+            ],
+            [
+              141,
+              77
+            ],
+            [
+              186,
+              166
+            ]
+          ],
+          [
+            [
+              183,
+              157
+            ],
+            [
+              157,
+              218
+            ],
+            [
+              154,
+              104
+            ],
+            [
+              108,
+              16
+            ],
+            [
+              28,
+              206
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "moderate",
+        "seed": 2706499147,
+        "group": "tail",
+        "homes": [
+          5,
+          5
+        ],
+        "sites": [
+          209,
+          218
+        ],
+        "connected": [
+          2,
+          2
+        ],
+        "placement": [
+          [
+            [
+              134,
+              199
+            ],
+            [
+              147,
+              242
+            ],
+            [
+              219,
+              191
+            ],
+            [
+              109,
+              156
+            ],
+            [
+              167,
+              98
+            ]
+          ],
+          [
+            [
+              180,
+              242
+            ],
+            [
+              87,
+              89
+            ],
+            [
+              200,
+              200
+            ],
+            [
+              102,
+              160
+            ],
+            [
+              154,
+              173
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "moderate",
+        "seed": 3943118259,
+        "group": "tail",
+        "homes": [
+          5,
+          5
+        ],
+        "sites": [
+          193,
+          176
+        ],
+        "connected": [
+          2,
+          2
+        ],
+        "placement": [
+          [
+            [
+              105,
+              207
+            ],
+            [
+              147,
+              216
+            ],
+            [
+              157,
+              126
+            ],
+            [
+              191,
+              183
+            ],
+            [
+              139,
+              159
+            ]
+          ],
+          [
+            [
+              151,
+              214
+            ],
+            [
+              146,
+              173
+            ],
+            [
+              184,
+              143
+            ],
+            [
+              118,
+              136
+            ],
+            [
+              142,
+              149
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "moderate",
+        "seed": 2967322126,
+        "group": "tail",
+        "homes": [
+          5,
+          5
+        ],
+        "sites": [
+          225,
+          224
+        ],
+        "connected": [
+          1,
+          2
+        ],
+        "placement": [
+          [
+            [
+              149,
+              217
+            ],
+            [
+              84,
+              112
+            ],
+            [
+              114,
+              148
+            ],
+            [
+              147,
+              134
+            ],
+            [
+              139,
+              37
+            ]
+          ],
+          [
+            [
+              111,
+              170
+            ],
+            [
+              89,
+              110
+            ],
+            [
+              157,
+              210
+            ],
+            [
+              139,
+              99
+            ],
+            [
+              108,
+              72
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "moderate",
+        "seed": 780261479,
+        "group": "tail",
+        "homes": [
+          4,
+          4
+        ],
+        "sites": [
+          217,
+          215
+        ],
+        "connected": [
+          3,
+          3
+        ],
+        "placement": [
+          [
+            [
+              114,
+              241
+            ],
+            [
+              138,
+              197
+            ],
+            [
+              150,
+              161
+            ],
+            [
+              116,
+              27
+            ],
+            [
+              54,
+              17
+            ]
+          ],
+          [
+            [
+              141,
+              219
+            ],
+            [
+              137,
+              153
+            ],
+            [
+              111,
+              177
+            ],
+            [
+              225,
+              76
+            ],
+            [
+              207,
+              51
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "moderate",
+        "seed": 1344750106,
+        "group": "tail",
+        "homes": [
+          5,
+          5
+        ],
+        "sites": [
+          195,
+          197
+        ],
+        "connected": [
+          3,
+          3
+        ],
+        "placement": [
+          [
+            [
+              117,
+              220
+            ],
+            [
+              137,
+              90
+            ],
+            [
+              146,
+              234
+            ],
+            [
+              120,
+              184
+            ],
+            [
+              115,
+              100
+            ]
+          ],
+          [
+            [
+              148,
+              238
+            ],
+            [
+              103,
+              95
+            ],
+            [
+              112,
+              200
+            ],
+            [
+              122,
+              178
+            ],
+            [
+              127,
+              79
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "moderate",
+        "seed": 2451610603,
+        "group": "tail",
+        "homes": [
+          5,
+          5
+        ],
+        "sites": [
+          179,
+          192
+        ],
+        "connected": [
+          2,
+          2
+        ],
+        "placement": [
+          [
+            [
+              102,
+              226
+            ],
+            [
+              156,
+              145
+            ],
+            [
+              87,
+              149
+            ],
+            [
+              97,
+              112
+            ],
+            [
+              80,
+              93
+            ]
+          ],
+          [
+            [
+              77,
+              162
+            ],
+            [
+              145,
+              144
+            ],
+            [
+              42,
+              207
+            ],
+            [
+              63,
+              115
+            ],
+            [
+              134,
+              72
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "moderate",
+        "seed": 2805221339,
+        "group": "check",
+        "homes": [
+          3,
+          5
+        ],
+        "sites": [
+          197,
+          185
+        ],
+        "connected": [
+          3,
+          3
+        ],
+        "placement": [
+          [
+            [
+              66,
+              110
+            ],
+            [
+              108,
+              224
+            ],
+            [
+              91,
+              141
+            ],
+            [
+              146,
+              186
+            ],
+            [
+              143,
+              41
+            ]
+          ],
+          [
+            [
+              148,
+              211
+            ],
+            [
+              116,
+              224
+            ],
+            [
+              137,
+              238
+            ],
+            [
+              79,
+              125
+            ],
+            [
+              116,
+              146
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      },
+      {
+        "d": "moderate",
+        "seed": 1259,
+        "group": "check",
+        "homes": [
+          5,
+          5
+        ],
+        "sites": [
+          202,
+          179
+        ],
+        "connected": [
+          2,
+          3
+        ],
+        "placement": [
+          [
+            [
+              47,
+              182
+            ],
+            [
+              137,
+              240
+            ],
+            [
+              134,
+              193
+            ],
+            [
+              117,
+              123
+            ],
+            [
+              164,
+              158
+            ]
+          ],
+          [
+            [
+              73,
+              184
+            ],
+            [
+              46,
+              176
+            ],
+            [
+              99,
+              118
+            ],
+            [
+              133,
+              159
+            ],
+            [
+              93,
+              63
+            ]
+          ]
+        ],
+        "actions": [
+          {
+            "step": 0,
+            "action": {
+              "type": "fill",
+              "x": 127,
+              "y": 205,
+              "radius": 4,
+              "amount": 0.7
+            }
+          },
+          {
+            "step": 0,
+            "action": {
+              "type": "start"
+            }
+          }
+        ]
+      }
+    ],
+    "digest": "3d90392196fa8d0fecf242df4db4f66134c93a905963b00fd10c11cf4809dd10"
+  },
+  "fresh": {
+    "rows": [
+      {
+        "depth": "moderate",
+        "seed": 3882776150,
+        "number": 1,
+        "control": 2,
+        "winner": 3
+      },
+      {
+        "depth": "moderate",
+        "seed": 4292129945,
+        "number": 2,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 1018758689,
+        "number": 3,
+        "winner": 2,
+        "control": 1
+      },
+      {
+        "depth": "moderate",
+        "seed": 2555941120,
+        "number": 4,
+        "control": 3,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 283957933,
+        "number": 5,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 1892365386,
+        "number": 6,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 3672268546,
+        "number": 7,
+        "control": 2,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 1827903593,
+        "number": 8,
+        "winner": 2,
+        "control": 1
+      },
+      {
+        "depth": "moderate",
+        "seed": 4175221751,
+        "number": 9,
+        "control": 3,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 2592714817,
+        "number": 10,
+        "control": 2,
+        "winner": 3
+      },
+      {
+        "depth": "high",
+        "seed": 1141964680,
+        "number": 11,
+        "winner": 2,
+        "control": 1
+      },
+      {
+        "depth": "high",
+        "seed": 4292129945,
+        "number": 12,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 2974328803,
+        "number": 13,
+        "control": 2,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 857617472,
+        "number": 14,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 668704120,
+        "number": 15,
+        "control": 2,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 390046962,
+        "number": 16,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 3725431307,
+        "number": 17,
+        "winner": 2,
+        "control": 1
+      },
+      {
+        "depth": "moderate",
+        "seed": 489746948,
+        "number": 18,
+        "control": 3,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 841893043,
+        "number": 19,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 603358662,
+        "number": 20,
+        "control": 3,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 1030155534,
+        "number": 21,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 603358662,
+        "number": 22,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 4163694797,
+        "number": 23,
+        "control": 1,
+        "winner": 1
+      },
+      {
+        "depth": "high",
+        "seed": 4175221751,
+        "number": 24,
+        "control": 2,
+        "winner": 1
+      },
+      {
+        "depth": "high",
+        "seed": 920802918,
+        "number": 25,
+        "control": 2,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 4098401768,
+        "number": 26,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 314804928,
+        "number": 27,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 3760735574,
+        "number": 28,
+        "control": 2,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 1836975164,
+        "number": 29,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 3760735574,
+        "number": 30,
+        "winner": 2,
+        "control": 3
+      },
+      {
+        "depth": "moderate",
+        "seed": 3005325982,
+        "number": 31,
+        "winner": 1,
+        "control": 1
+      },
+      {
+        "depth": "moderate",
+        "seed": 145528452,
+        "number": 32,
+        "control": 2,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 1030155534,
+        "number": 33,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 4266616786,
+        "number": 34,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 380293011,
+        "number": 35,
+        "control": 3,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 2227524865,
+        "number": 36,
+        "control": 2,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 1839665910,
+        "number": 37,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 2931550197,
+        "number": 38,
+        "control": 2,
+        "winner": 3
+      },
+      {
+        "depth": "high",
+        "seed": 314804928,
+        "number": 39,
+        "winner": 2,
+        "control": 1
+      },
+      {
+        "depth": "high",
+        "seed": 2592714817,
+        "number": 40,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 237488434,
+        "number": 41,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 2931550197,
+        "number": 42,
+        "winner": 2,
+        "control": 3
+      },
+      {
+        "depth": "high",
+        "seed": 2756284383,
+        "number": 43,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 3804832851,
+        "number": 44,
+        "control": 1,
+        "winner": 1
+      },
+      {
+        "depth": "high",
+        "seed": 552997626,
+        "number": 45,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 668704120,
+        "number": 46,
+        "control": 3,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 3121736114,
+        "number": 47,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 390046962,
+        "number": 48,
+        "winner": 2,
+        "control": 3
+      },
+      {
+        "depth": "high",
+        "seed": 2543006050,
+        "number": 49,
+        "control": 3,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 3328065053,
+        "number": 50,
+        "winner": 1,
+        "control": 1
+      },
+      {
+        "depth": "high",
+        "seed": 2694388023,
+        "number": 51,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 3882776150,
+        "number": 52,
+        "winner": 2,
+        "control": 1
+      },
+      {
+        "depth": "moderate",
+        "seed": 4194018897,
+        "number": 53,
+        "control": 2,
+        "winner": 3
+      },
+      {
+        "depth": "moderate",
+        "seed": 2663597908,
+        "number": 54,
+        "control": 2,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 2756284383,
+        "number": 55,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 1197449195,
+        "number": 56,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 1113036076,
+        "number": 57,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 3005325982,
+        "number": 58,
+        "control": 1,
+        "winner": 1
+      },
+      {
+        "depth": "moderate",
+        "seed": 4163694797,
+        "number": 59,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 321270297,
+        "number": 60,
+        "winner": 2,
+        "control": 1
+      },
+      {
+        "depth": "high",
+        "seed": 4266616786,
+        "number": 61,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 3328065053,
+        "number": 62,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 841893043,
+        "number": 63,
+        "control": 2,
+        "winner": 3
+      },
+      {
+        "depth": "moderate",
+        "seed": 321270297,
+        "number": 64,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 2598433847,
+        "number": 65,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 3121736114,
+        "number": 66,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 4238266705,
+        "number": 67,
+        "winner": 2,
+        "control": 3
+      },
+      {
+        "depth": "high",
+        "seed": 489746948,
+        "number": 68,
+        "control": 2,
+        "winner": 3
+      },
+      {
+        "depth": "high",
+        "seed": 2555941120,
+        "number": 69,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 722065897,
+        "number": 70,
+        "winner": 1,
+        "control": 1
+      },
+      {
+        "depth": "high",
+        "seed": 4098401768,
+        "number": 71,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 3672268546,
+        "number": 72,
+        "control": 2,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 2480417791,
+        "number": 73,
+        "control": 2,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 2480417791,
+        "number": 74,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 3589745914,
+        "number": 75,
+        "control": 1,
+        "winner": 1
+      },
+      {
+        "depth": "high",
+        "seed": 2296406368,
+        "number": 76,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 2543006050,
+        "number": 77,
+        "control": 3,
+        "winner": 3
+      },
+      {
+        "depth": "high",
+        "seed": 3079493230,
+        "number": 78,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 4029195115,
+        "number": 79,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 237488434,
+        "number": 80,
+        "winner": 1,
+        "control": 1
+      },
+      {
+        "depth": "high",
+        "seed": 3512678559,
+        "number": 81,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 2914214927,
+        "number": 82,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 3512678559,
+        "number": 83,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 857617472,
+        "number": 84,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 1141964680,
+        "number": 85,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 1839665910,
+        "number": 86,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 3855892877,
+        "number": 87,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 380293011,
+        "number": 88,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 3589745914,
+        "number": 89,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 1827903593,
+        "number": 90,
+        "control": 2,
+        "winner": 3
+      },
+      {
+        "depth": "high",
+        "seed": 1102292858,
+        "number": 91,
+        "control": 2,
+        "winner": 3
+      },
+      {
+        "depth": "high",
+        "seed": 3311555516,
+        "number": 92,
+        "control": 1,
+        "winner": 1
+      },
+      {
+        "depth": "high",
+        "seed": 1765148103,
+        "number": 93,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 4115149964,
+        "number": 94,
+        "control": 3,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 491275206,
+        "number": 95,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 1675275777,
+        "number": 96,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 2663597908,
+        "number": 97,
+        "winner": 2,
+        "control": 1
+      },
+      {
+        "depth": "high",
+        "seed": 2043309515,
+        "number": 98,
+        "control": 2,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 1836975164,
+        "number": 99,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 2043309515,
+        "number": 100,
+        "control": 3,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 1765148103,
+        "number": 101,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 2914214927,
+        "number": 102,
+        "winner": 2,
+        "control": 1
+      },
+      {
+        "depth": "high",
+        "seed": 4194018897,
+        "number": 103,
+        "control": 2,
+        "winner": 3
+      },
+      {
+        "depth": "high",
+        "seed": 145528452,
+        "number": 104,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 4029195115,
+        "number": 105,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 1892365386,
+        "number": 106,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 3311555516,
+        "number": 107,
+        "winner": 2,
+        "control": 1
+      },
+      {
+        "depth": "moderate",
+        "seed": 2598433847,
+        "number": 108,
+        "control": 2,
+        "winner": 3
+      },
+      {
+        "depth": "moderate",
+        "seed": 491275206,
+        "number": 109,
+        "control": 2,
+        "winner": 3
+      },
+      {
+        "depth": "moderate",
+        "seed": 4115149964,
+        "number": 110,
+        "control": 2,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 3725431307,
+        "number": 111,
+        "control": 1,
+        "winner": 1
+      },
+      {
+        "depth": "high",
+        "seed": 1018758689,
+        "number": 112,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 1102292858,
+        "number": 113,
+        "control": 2,
+        "winner": 3
+      },
+      {
+        "depth": "high",
+        "seed": 4238266705,
+        "number": 114,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 920802918,
+        "number": 115,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 722065897,
+        "number": 116,
+        "winner": 1,
+        "control": 1
+      },
+      {
+        "depth": "moderate",
+        "seed": 2296406368,
+        "number": 117,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "high",
+        "seed": 283957933,
+        "number": 118,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 3079493230,
+        "number": 119,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 1113036076,
+        "number": 120,
+        "control": 2,
+        "winner": 3
+      },
+      {
+        "depth": "moderate",
+        "seed": 552997626,
+        "number": 121,
+        "winner": 2,
+        "control": 1
+      },
+      {
+        "depth": "high",
+        "seed": 2227524865,
+        "number": 122,
+        "control": 1,
+        "winner": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 3804832851,
+        "number": 123,
+        "control": 2,
+        "winner": 2
+      },
+      {
+        "depth": "high",
+        "seed": 2974328803,
+        "number": 124,
+        "control": 2,
+        "winner": 3
+      },
+      {
+        "depth": "high",
+        "seed": 1197449195,
+        "number": 125,
+        "winner": 2,
+        "control": 1
+      },
+      {
+        "depth": "moderate",
+        "seed": 3855892877,
+        "number": 126,
+        "winner": 3,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 1675275777,
+        "number": 127,
+        "winner": 2,
+        "control": 2
+      },
+      {
+        "depth": "moderate",
+        "seed": 2694388023,
+        "number": 128,
+        "control": 3,
+        "winner": 2
+      }
+    ],
+    "summary": {
+      "high": {
+        "control": [
+          33,
+          27,
+          4,
+          0,
+          0
+        ],
+        "winner": [
+          8,
+          48,
+          8,
+          0,
+          0
+        ],
+        "winsTiesLosses": [
+          34,
+          25,
+          5
+        ],
+        "controlLow": [
+          1892365386,
+          1827903593,
+          1141964680,
+          4292129945,
+          390046962,
+          3725431307,
+          4163694797
+        ],
+        "candidateLow": [
+          4163694797,
+          4175221751,
+          3804832851,
+          3005325982,
+          722065897,
+          3589745914,
+          237488434
+        ]
+      },
+      "moderate": {
+        "control": [
+          17,
+          36,
+          11,
+          0,
+          0
+        ],
+        "winner": [
+          4,
+          36,
+          24,
+          0,
+          0
+        ],
+        "winsTiesLosses": [
+          36,
+          18,
+          10
+        ],
+        "controlLow": [
+          4292129945,
+          1018758689,
+          4098401768,
+          1836975164,
+          3005325982,
+          3328065053,
+          1197449195
+        ],
+        "candidateLow": [
+          3005325982,
+          3328065053,
+          3725431307,
+          722065897,
+          4292129945,
+          1018758689,
+          2555941120
+        ]
+      }
+    }
+  },
+  "weak": {
+    "high": [
+      4163694797,
+      4175221751,
+      3804832851,
+      3005325982,
+      722065897,
+      3589745914,
+      237488434
+    ],
+    "moderate": [
+      3005325982,
+      3328065053,
+      3725431307,
+      722065897,
+      4292129945,
+      1018758689,
+      2555941120
+    ]
+  }
+}

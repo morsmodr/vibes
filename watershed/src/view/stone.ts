@@ -1,3 +1,4 @@
+import { surfaces } from "./scene.ts";
 import { tiles } from "./tiles.ts";
 import * as THREE from "three/webgpu";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
@@ -113,6 +114,7 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
     }
   }
   mesh.name = "Loose stone";
+  surfaces.set(material, { kind: "stone" });
   return scatter(mesh, indices, n);
 }
 

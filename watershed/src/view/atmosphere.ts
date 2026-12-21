@@ -1,3 +1,4 @@
+import { air as sceneAir, cloudHeight, photographic } from "./scene.ts";
 import { lightPalette, optics } from "./materials.ts";
 import { cloudVelocity } from "./wind.ts";
 import { tiles } from "./tiles.ts";
@@ -49,7 +50,7 @@ function cloud(p: THREE.Node<"vec2">, projected = false) {
 
 // Project the same gaps along the light path onto peaks and valley floor.
 function cloudUV(point: THREE.Node<"vec3">) {
-  const projected = point.xz.add(lowSun.xz.mul(float(95).sub(point.y).div(pitch)));
+  const projected = point.xz.add(lowSun.xz.mul(float(cloudHeight).sub(point.y).div(pitch)));
   return projected.div(360).add(cloudOrigin);
 }
 const cover = cloud(cloudUV(positionWorld), true);
@@ -88,8 +89,8 @@ function clearSky(ray: THREE.Node<"vec3">, radius: THREE.Node<"float">) {
   const blue = basin ? vec3(0.22, 0.31, 0.47) : vec3(0.078, 0.22, 0.43);
   const zenith = mix(blue, vec3(0.053, 0.087, 0.146), storm);
   const sky = mix(pale.rgb.mul(1.07), zenith, smoothstep(0.02, 0.42, ray.y));
-  const glow = radius.mul(-4.6).exp().mul(sunshine);
-  const disc = smoothstep(0.011, 0.018, radius).oneMinus();
+  const glow = radius.mul(photographic ? -8.2 : -4.6).exp().mul(sunshine);
+  const disc = smoothstep(photographic ? 0.005 : 0.011, photographic ? 0.008 : 0.018, radius).oneMinus();
   return mix(sky, amber, glow.min(1)).add(disc.add(radius.mul(-26).exp().mul(0.67)).mul(sunshine));
 }
 
@@ -112,7 +113,7 @@ function cloudBank(ray: THREE.Node<"vec3">) {
   const backlight = radius.mul(-3.2).exp();
   const gap = smoothstep(0.035, 0.221, radius).oneMinus().mul(sunshine);
   const detail = texture(field, center.mul(4.19).sub(wind.mul(0.54))).r.sub(0.5);
-  const threshold = float(0.509).sub(storm.mul(0.072)).add(clearing.mul(0.043))
+  const threshold = float(photographic ? 0.455 : 0.509).sub(storm.mul(0.072)).add(clearing.mul(0.043))
     .add(gap.mul(0.138)).sub(detail.mul(0.34));
   const scud = texture(field, center.mul(3.43).add(detail.mul(0.13)).sub(wind.mul(0.5))).a.sub(0.5);
   const shade = mix(basin ? vec3(0.192, 0.145, 0.166) : vec3(0.092, 0.135, 0.227),
@@ -139,6 +140,10 @@ function cloudBank(ray: THREE.Node<"vec3">) {
   const lit = mix(sky, colour, smoothstep(-0.03, 0.162, ray.y).mul(0.89).add(0.11));
   // Preserve colour around the disc when a narrow display crops the sky.
   const excess = lit.sub(0.73).max(0);
+  if (photographic) {
+    // Keep the core bright and let the upper cloud bank go into shadow.
+    return lit.mul(mix(float(1), float(.52), smoothstep(.06, .32, radius)));
+  }
   return lit.sub(excess).add(excess.div(excess.mul(2.7).add(1)));
 }
 
@@ -195,10 +200,12 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
     .mul(smoothstep(146, 362, distance)).mul(0.56);
   const lowMist = smoothstep(0.22, 0.68, mist).mul(smoothstep(176, 418, distance))
     .mul(smoothstep(15, 75, positionWorld.y).oneMinus()).mul(across.mul(0.31).add(0.055));
-  const light = sunshine.mul(beams.mul(0.66).add(away.mul(-9).exp().mul(0.31)));
+  // Break up the fan along the line of sight using the moving mist field.
+  const scatter = photographic ? smoothstep(.32, .72, mist).mul(.32).add(.17) : float(.66);
+  const light = sunshine.mul(beams.mul(scatter).add(away.mul(-9).exp().mul(0.31)));
   const airTint = mix(basin ? vec3(0.4, 0.48, 0.75) : vec3(0.5, 0.65, 0.87),
     vec3(0.94, 0.79, 0.64), sunshine.mul(away.mul(-3.1).exp()));
-  const rainLight = pale.rgb.mul(airTint).mul(curtain.mul(0.91).add(1));
+  const rainLight = pale.rgb.mul(airTint).mul(photographic ? .69 : 1).mul(curtain.mul(0.91).add(1));
   // Fade distant ridge edges into their local sky, including storm fronts.
   const horizon = smoothstep(560, 1250, distance.mul(storm.mul(0.78).add(1)));
   const cool = mix(rainLight, skyColor(ray), horizon.max(smoothstep(-0.09, 0.049, ray.y).mul(storm.pow(4))));
@@ -206,5 +213,7 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   // Carry the broad haze colour and opacity in one interpolated value.
   const bank = varying(vec4(cool, mix(haze, float(1), lowMist.add(curtain).add(vapour).min(1))));
   const veil = mix(bank.rgb, amber, light.mul(1.85).min(1));
-  scene.fogNode = fog(veil, mix(bank.a, float(1), light.min(1)));
+  const opacity = mix(bank.a, float(1), light.min(1));
+  scene.fogNode = fog(veil, opacity);
+  sceneAir.set(scene, { veil: vec4(veil, opacity), dome });
 }

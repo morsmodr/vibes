@@ -1,0 +1,723 @@
+{
+  "basin-004": {
+    "source": "bdefea2ea57c81d8e4a153e2434a5fb66e400987ec9832470a3dc0cf01bdb6e1",
+    "parent": "basin-003",
+    "decision": {
+      "id": "basin-004",
+      "status": "rejected",
+      "reason": "Keeping the initial river intact recovered steep faces but changed spring survival in eight of twenty worlds. The Rim frame moved farther from the target in every renderer. Isolated spikes increased on the four fresh seeds.",
+      "next": "Test a depth brief with local erosion of isolated tips. Measure full-world structural pass rates on fresh seeds. Keep this candidate out of scored play.",
+      "reuse": [
+        0,
+        15,
+        2,
+        19
+      ]
+    },
+    "hashIndex": "b10beac46f1fe90ba63c65b1780d831dfdb07f0d2ea190f37acd98e7cb4db134",
+    "seeds": {
+      "dev": [
+        777,
+        183,
+        642,
+        2654,
+        6074,
+        3412,
+        8484,
+        1429,
+        2719,
+        683,
+        2415,
+        13245
+      ],
+      "regression": [
+        319,
+        1259,
+        2063,
+        4817
+      ],
+      "validation": [
+        8261,
+        4627,
+        9367,
+        5719
+      ]
+    },
+    "recipe": [
+      [
+        "caprock",
+        1
+      ]
+    ],
+    "blind": {
+      "votes": 12,
+      "positionA": 7,
+      "repeats": 4,
+      "disagreements": 0,
+      "candidate": 7,
+      "control": 2,
+      "tie": 3
+    },
+    "changed": 8,
+    "pairs": 20,
+    "archive": {
+      "massive-low": 0,
+      "jointed-low": 15,
+      "massive-high": 2,
+      "mesa-high": 4,
+      "jointed-high": 19,
+      "mesa-low": 18
+    },
+    "issues": [
+      {
+        "gate": "home outcome",
+        "seed": 777
+      },
+      {
+        "gate": "home outcome",
+        "seed": 6074
+      },
+      {
+        "gate": "home outcome",
+        "seed": 1429
+      },
+      {
+        "gate": "home outcome",
+        "seed": 13245
+      },
+      {
+        "gate": "home outcome",
+        "seed": 319
+      },
+      {
+        "gate": "home outcome",
+        "seed": 1259
+      },
+      {
+        "gate": "home outcome",
+        "seed": 8261
+      },
+      {
+        "gate": "home outcome",
+        "seed": 9367
+      },
+      {
+        "gate": "image distance",
+        "shot": "ledge",
+        "engine": "live"
+      },
+      {
+        "gate": "completion budget",
+        "shot": "rim"
+      },
+      {
+        "gate": "image distance",
+        "shot": "rim",
+        "engine": "live"
+      },
+      {
+        "gate": "image distance",
+        "shot": "rim",
+        "engine": "eevee"
+      },
+      {
+        "gate": "image distance",
+        "shot": "rim",
+        "engine": "cycles"
+      },
+      {
+        "gate": "image distance",
+        "shot": "bend",
+        "engine": "cycles"
+      }
+    ],
+    "groups": {
+      "dev": {
+        "total": {
+          "coherent": [
+            7879,
+            10590
+          ],
+          "cliffs": [
+            57620,
+            59443
+          ],
+          "spikes": [
+            33,
+            59
+          ],
+          "stairs": [
+            31392,
+            34431
+          ],
+          "quiet": [
+            243016,
+            243016
+          ],
+          "fill": [
+            218697.24157047272,
+            218697.24157047272
+          ]
+        },
+        "addedMs": {
+          "median": 42.70777100000009,
+          "min": 19.072959000000992,
+          "max": 79.40908400000046,
+          "p95": 79.40908400000046
+        },
+        "shelves": {
+          "median": 0.3741236318724859,
+          "min": 0.0039525691699604515,
+          "max": 0.654191616766467,
+          "p95": 0.654191616766467
+        }
+      },
+      "regression": {
+        "total": {
+          "coherent": [
+            2566,
+            3449
+          ],
+          "cliffs": [
+            19093,
+            19660
+          ],
+          "spikes": [
+            9,
+            26
+          ],
+          "stairs": [
+            10531,
+            11374
+          ],
+          "quiet": [
+            80265,
+            80265
+          ],
+          "fill": [
+            62534.18816065788,
+            62534.18816065788
+          ]
+        },
+        "addedMs": {
+          "median": 41.534708499999965,
+          "min": 31.89491599999974,
+          "max": 96.9971670000001,
+          "p95": 96.9971670000001
+        },
+        "shelves": {
+          "median": 0.3708815478412343,
+          "min": 0.11756373937677056,
+          "max": 0.5987261146496816,
+          "p95": 0.5987261146496816
+        }
+      },
+      "validation": {
+        "total": {
+          "coherent": [
+            2472,
+            3561
+          ],
+          "cliffs": [
+            18498,
+            19062
+          ],
+          "spikes": [
+            13,
+            23
+          ],
+          "stairs": [
+            10457,
+            11710
+          ],
+          "quiet": [
+            84999,
+            84999
+          ],
+          "fill": [
+            41972.38689851761,
+            41972.38689851761
+          ]
+        },
+        "addedMs": {
+          "median": 30.5865624999999,
+          "min": 30.27112500000021,
+          "max": 40.74570800000038,
+          "p95": 40.74570800000038
+        },
+        "shelves": {
+          "median": 0.4688147635201856,
+          "min": 0.27145085803432134,
+          "max": 0.5787610619469026,
+          "p95": 0.5787610619469026
+        }
+      }
+    },
+    "timings": {
+      "ledge": [
+        {
+          "live": 6.300000011920929,
+          "cadence": 16.700000002980232,
+          "eevee": 5.082903916016221,
+          "cycles": 17.831909416010603
+        },
+        {
+          "live": 6.4000000059604645,
+          "cadence": 16.69999998807907,
+          "eevee": 7.8205926249793265,
+          "cycles": 11.78838895901572
+        }
+      ],
+      "rim": [
+        {
+          "live": 13.950000002980232,
+          "cadence": 16.599999994039536,
+          "eevee": 6.862236374989152,
+          "cycles": 24.240429832978407
+        },
+        {
+          "live": 17.049999997019768,
+          "cadence": 16.80000001192093,
+          "eevee": 7.927039834001334,
+          "cycles": 15.204592042020522
+        }
+      ],
+      "bend": [
+        {
+          "live": 14.350000008940697,
+          "cadence": 16.649999991059303,
+          "eevee": 5.281821082986426,
+          "cycles": 11.324952083989047
+        },
+        {
+          "live": 7,
+          "cadence": 16.650000005960464,
+          "eevee": 4.89934333297424,
+          "cycles": 10.047351291985251
+        }
+      ]
+    },
+    "stills": {
+      "ledge": {
+        "before": {
+          "live": 35.921,
+          "eevee": 39.2566,
+          "cycles": 43.1088
+        },
+        "beforeRock": {
+          "live": 32.6078,
+          "eevee": 33.5762,
+          "cycles": 36.6862
+        },
+        "after": {
+          "live": 36.4564,
+          "eevee": 39.0271,
+          "cycles": 42.9873
+        },
+        "afterRock": {
+          "live": 28.8962,
+          "eevee": 31.1738,
+          "cycles": 32.7136
+        }
+      },
+      "rim": {
+        "before": {
+          "live": 32.4142,
+          "eevee": 32.3303,
+          "cycles": 29.5322
+        },
+        "after": {
+          "live": 33.297,
+          "eevee": 32.6096,
+          "cycles": 30.129
+        }
+      },
+      "bend": {
+        "before": {
+          "live": 38.4094,
+          "eevee": 34.8013,
+          "cycles": 30.6823
+        },
+        "after": {
+          "live": 38.2436,
+          "eevee": 33.5382,
+          "cycles": 31.8056
+        }
+      }
+    }
+  },
+  "basin-005": {
+    "source": "cb0c4ebb623f4dd386b6993b0c1f6927d3ac492a98f9ce894be29c3aa8f69f48",
+    "parent": "basin-004",
+    "decision": {
+      "id": "basin-005",
+      "parent": "basin-004",
+      "status": "rejected",
+      "reuse": [],
+      "reason": "The high setting failed terrain bands on 21 seeds. Moderate walls lose shelf continuity. Sample home outcomes changed. WebGPU high completion exceeded 16.67 ms.",
+      "next": "Vary contact height with regional relief. Reduce repeated fluting with lateral fracture retreat. Recheck plantable land and preserve home options. Move these validation worlds to regression.",
+      "observations": "The facing upper wall holds an interrupted rim above the waterfall. The low wash remains soft. The main channel lacks the small broken reflections in both Blender engines visible in WebGPU.",
+      "limitations": "A structural pass is not a beauty or gameplay pass. The four random worlds received spring tests. Only the first was rendered in all three engines."
+    },
+    "hashIndex": "5ab38d52d942c45cbf94a01f5a638779bedd90be1a254d948690c63ea4a4d966",
+    "seeds": {
+      "dev": [
+        3556364134,
+        2830776300,
+        650107183,
+        1859169186,
+        255727728,
+        1245688680,
+        906970465,
+        180505648,
+        734650322,
+        373386923,
+        1226211137,
+        1497209854,
+        2718430527,
+        3366409871,
+        1822576948,
+        4129066166
+      ],
+      "regression": [
+        1259,
+        319,
+        9367
+      ],
+      "validation": [
+        2529530131,
+        3088813920,
+        4144666875,
+        648082641,
+        1063506252,
+        3959688905,
+        3598589127,
+        2839031988,
+        1257374531,
+        1507239886,
+        684395129,
+        2030426587,
+        2246426692,
+        2152106226,
+        2051337118,
+        31217829,
+        3554608609,
+        1594144336,
+        4027876439,
+        1934939928,
+        3745766307,
+        583720632,
+        1520542966,
+        2849320649,
+        2374832431,
+        3669244315,
+        3983121496,
+        45913609,
+        2680305879,
+        3285066715,
+        4045226017,
+        2050021645,
+        1127774501,
+        3481475659,
+        898607598,
+        3606265687,
+        2452192443,
+        175509220,
+        3203894545,
+        2783239643,
+        4121689204,
+        3464631718,
+        182772765,
+        1518791406,
+        2092321123,
+        114558574,
+        1160325410,
+        1638301092,
+        1816657677,
+        3882143006,
+        2787212765,
+        3133782800,
+        953435493,
+        3211728505,
+        3919777161,
+        2321504640,
+        1283608535,
+        2859270155,
+        1205912221,
+        2849695172,
+        1495396821,
+        2222401880,
+        1256138550,
+        1762637162
+      ]
+    },
+    "summary": {
+      "game": {
+        "n": 64,
+        "pass": 11,
+        "interval": [
+          0.0987764126731623,
+          0.2821344149016591
+        ],
+        "hardFailures": 0,
+        "failures": {
+          "coherent": 52,
+          "depth": 2,
+          "stairs": 1
+        },
+        "quality": {
+          "p10": 96.64429530201343,
+          "median": 98.60019175455417,
+          "p90": 100
+        },
+        "depth": {
+          "p10": 39.180198192596436,
+          "median": 41.85882902145386,
+          "p90": 43.51401710510254
+        },
+        "openness": {
+          "p10": 62.93908629441624,
+          "median": 68.21319796954315,
+          "p90": 74.80710659898477
+        },
+        "cliffs": {
+          "p10": 4359,
+          "median": 4704,
+          "p90": 5253
+        },
+        "unique": 64,
+        "ms": {
+          "p10": 0.00016700000560376793,
+          "median": 0.0006250000005820766,
+          "p90": 0.0009160000045085326
+        }
+      },
+      "prior": {
+        "n": 64,
+        "pass": 40,
+        "interval": [
+          0.5025015331382642,
+          0.7333419611189468
+        ],
+        "hardFailures": 0,
+        "failures": {
+          "spikes": 7,
+          "coherent": 10,
+          "stairs": 8,
+          "depth": 1
+        },
+        "quality": {
+          "p10": 97.37296260786194,
+          "median": 100,
+          "p90": 100
+        },
+        "depth": {
+          "p10": 39.20877408981323,
+          "median": 41.85882902145386,
+          "p90": 43.51401710510254
+        },
+        "openness": {
+          "p10": 62.93908629441624,
+          "median": 68.21319796954315,
+          "p90": 74.80710659898477
+        },
+        "cliffs": {
+          "p10": 4398,
+          "median": 4853,
+          "p90": 5444
+        },
+        "unique": 64,
+        "ms": {
+          "p10": 18.867792000004556,
+          "median": 29.8315419999999,
+          "p90": 62.46112500000163
+        }
+      },
+      "high": {
+        "n": 64,
+        "pass": 43,
+        "interval": [
+          0.5499887622745426,
+          0.7742960423291224
+        ],
+        "hardFailures": 0,
+        "failures": {
+          "coherent": 13,
+          "stairs": 7,
+          "depth": 1
+        },
+        "quality": {
+          "p10": 98.8686481303931,
+          "median": 100,
+          "p90": 100
+        },
+        "depth": {
+          "p10": 39.83038282394409,
+          "median": 42.45444107055664,
+          "p90": 44.31183052062988
+        },
+        "openness": {
+          "p10": 62.93908629441624,
+          "median": 68.21319796954315,
+          "p90": 74.80710659898477
+        },
+        "cliffs": {
+          "p10": 4544,
+          "median": 5033,
+          "p90": 5626
+        },
+        "unique": 64,
+        "ms": {
+          "p10": 19.23162500000035,
+          "median": 30.3302070000027,
+          "p90": 63.29070900000079
+        }
+      },
+      "moderate": {
+        "n": 64,
+        "pass": 14,
+        "interval": [
+          0.13502197461349755,
+          0.3343301633077779
+        ],
+        "hardFailures": 0,
+        "failures": {
+          "coherent": 41,
+          "spikes": 15,
+          "stairs": 2,
+          "depth": 1
+        },
+        "quality": {
+          "p10": 92.80098616627859,
+          "median": 97.87152444870566,
+          "p90": 100
+        },
+        "depth": {
+          "p10": 32.60370492935181,
+          "median": 34.21107578277588,
+          "p90": 35.440067291259766
+        },
+        "openness": {
+          "p10": 62.93908629441624,
+          "median": 68.21319796954315,
+          "p90": 74.80710659898477
+        },
+        "cliffs": {
+          "p10": 3056,
+          "median": 3394,
+          "p90": 3835
+        },
+        "unique": 64,
+        "ms": {
+          "p10": 19.19866600000387,
+          "median": 28.791748999996344,
+          "p90": 62.36833400000614
+        }
+      },
+      "direction": 64,
+      "delta": {
+        "p10": 7.07879638671875,
+        "median": 8.455944061279297,
+        "p90": 9.26785659790039
+      },
+      "gains": 6,
+      "losses": 3
+    },
+    "config": {
+      "cap": 1,
+      "stretch": 0.025,
+      "limit": 0.7
+    },
+    "sample": {
+      "build": "9e3a2fec4cd2dd24fa499715e6450df5ac91ebca56d39278b3403b650e5afb58",
+      "sample": {
+        "seed": 2529530131,
+        "action": {
+          "type": "fill",
+          "x": 127,
+          "y": 205,
+          "radius": 4,
+          "amount": 0.7
+        }
+      },
+      "high": {
+        "completion": 25.25,
+        "cadence": 17.899999991059303,
+        "eevee": 4.957614957995247,
+        "cycles": 9.279884541989304
+      },
+      "moderate": {
+        "completion": 10.750000014901161,
+        "cadence": 16.650000005960464,
+        "eevee": 4.778756709012669,
+        "cycles": 8.897769250004785
+      }
+    },
+    "validationHashes": {
+      "2529530131": "9fa3b26363e22b600fb10454c48c3f43940c036a9e578251fb9c2ec7f828fc83",
+      "3088813920": "74572796a35bfdfea331a08f4779b6f7f8ca2ce02aeaf4a8bcc9a3d8d6185581",
+      "4144666875": "12ad9e9ecf9855c9ecb0acfebf16e29ab7cd104e1cddf9d21c21d1d9ca474488",
+      "648082641": "4eb7d1409d751c81993c9ce8ba52a964dc373f39cd3120bed3b859f93765867a",
+      "1063506252": "b6f8e6c994dd5b72493eef6f9dc45bfa2cda940da423e3ca720d9c3c1efda73a",
+      "3959688905": "ee3edb749638c46cad21ffe9dc3ea5fd9e017c322eca51f0b6022adf94fa45e3",
+      "3598589127": "031125dd9f5b55fa24876ac57513d59484a22f1d8b37ebba2232d313e39d9d0a",
+      "2839031988": "b721ef72298bae530b9c6cedcb54e1d7a992899877b7a5d56737aef0d9ab19f9",
+      "1257374531": "5917ae58b4e0a29af021e37fdf49b70aa1a96e39d9623b0c00af250ad4a9eced",
+      "1507239886": "f81bf322eb7fda7518061717b797d1116f8062397e4525cbdf5ce5a5cca867bc",
+      "684395129": "7e9ca83e7a8f1cc7ef0be9fda3c80d42b3bbceb7efeeaada68ec034fac50270a",
+      "2030426587": "99573b1277742f418ba1123f6592d571b0a57dac88f3bf15c858304a3c1676e2",
+      "2246426692": "0c621cd191bccb02bc0471d360a8221f8382916c5ed7f590be5a577f88924707",
+      "2152106226": "85e2c8f1e0131c14ae88e97cea677be2758dd387690e7210b77c36197c462846",
+      "2051337118": "b062ac480e6ad3b99c7e972465046a9caf17a959da43c000ead6c3b8a9761dfc",
+      "31217829": "72e0d306a5e630ca9c3abdb683f163f61ada0a86a26cbcaf158996a2ef715aa3",
+      "3554608609": "3245c8e25e26729f07350dae30bab16fcd39b5911db0ffa23493637ad2c4d391",
+      "1594144336": "26319905362aea85725ee2b6c6a6e2b1246b7d9cd7ad5bc6427ffa2fefb0677c",
+      "4027876439": "04f1388997728bc41c715b6f0eb01b834a9240e44027ee48deb0426475201645",
+      "1934939928": "7f222c8c7778084e411d2529856f0f4771a9a22680408991daec8acb4e94b18d",
+      "3745766307": "ca02373943b32264ccae2c2e57314f137c10302745f408cfe227892de0a276a8",
+      "583720632": "2c3ce5c574d0b79df09ffdb9f621a567c2ad6cf652b22d9334a6e3f3bc3420ac",
+      "1520542966": "3696af09c207a0dff65aa98de7ff4618f44a7ebf48cae661335157c11d52a452",
+      "2849320649": "62cde084c3fbfdbccf235961ab477eb1dcc8f324612347f79bf585e918bc15dd",
+      "2374832431": "45c55edd55c543964266c100daaefc9543eb8a8e5195d487a5c5055d2b470ae3",
+      "3669244315": "a53e1db1b92b3725cf120978dc72848b2c15a545865d543e8d95f08e86a87e3b",
+      "3983121496": "e5565787462709362137df41c3ce854e72d07a2a80a6fd32c4f83119758a4fbe",
+      "45913609": "1a9b9cf9408f405f6936c65bf3c64986844a3291946a61a89fe437704b52f1c5",
+      "2680305879": "df7e5a21f7fe319a2346d3fca9bfa732af494c0c4a786f887568aabd6d9566a4",
+      "3285066715": "d693260b736c7a19222b919ffe81974534920564361ab4df733ccd6567e919f8",
+      "4045226017": "83458f93b7e38d314d65df7d3404b7dc20792124ec5065da699310a5f91bdd6e",
+      "2050021645": "b5c362cdd2831d4ac491f8ec7b080ef89d3f70b8b860bf24f044663866027b0d",
+      "1127774501": "a7111df52bb44fd901630d4d4d35382f615add79be4e4ea88c48120dc792e2a7",
+      "3481475659": "9a0d7f4c5b6b088d6a9b37242fb2d127b37bc1af8f5849d6f8383b9c392f1178",
+      "898607598": "e4f475d32e60715a07e405243ed19dc691f7f897ccd5902b87fc59bb51fa439e",
+      "3606265687": "5d5af0b903b24c744b7bf16ec628221ac0524e0ca04e0c60bbe3f9b05b34c66f",
+      "2452192443": "3b5e7c5bc1b3f61da40f02fc087e28e0ac90173b61117fbbdb478d52e64e8fe7",
+      "175509220": "a73d6c9827fa6845fbadfafe7b9862e80d0220ccdfee31d8ea63ac7b5c1b0b16",
+      "3203894545": "044d4bd3310ffee94911d3130a85237ef3b2cd7fb9c539d85758806a56de407b",
+      "2783239643": "23baa71cabaac3455311afda615a5c0ca52db8706958543e848652cbcac3a3b2",
+      "4121689204": "17b94e41dffd5c3981b240b5734e9b4f2b5766c07618291d1698bb2a8f49c4f4",
+      "3464631718": "dcc164f6ef39491778172797a09fa7f9b1f38611d82d0941472b8010fd1a62e0",
+      "182772765": "6f595f0af8735043ddf9459e1119687478e48cb4afaefc9006f781a43481f0fa",
+      "1518791406": "d17f35816bd40614c4b932cdb3d4934aca890cb8f56b81a32c45105f0a7b75e7",
+      "2092321123": "ed1b905cc117c9626d4aa29542677f67cf27ce5aed02a86eeb3c5ba2681750f0",
+      "114558574": "ad13cfd7cdc8432a6e24dfc37b95d33353dcc41a7afc39122acaebecc1afd6ac",
+      "1160325410": "ed7a1c54bcce7d58eb2c20a4f135e4dc18932fedd6c94ea2862bfcccc1338c7a",
+      "1638301092": "f6a336fb7c14153ac0508b59796de0463013d34d2cc22e589d5ca051cd1983ec",
+      "1816657677": "0d4d31230da3f0e84df21d643124ddd73f52bbb3f2ee80577fcfbd9f3824a781",
+      "3882143006": "868cc050433de96fea853c3ed80f4ac80dfdf769cad9f5b3ce157e015708b310",
+      "2787212765": "3e15b05a9f3d56cc9e5a2fec2d5e94043806a06bb1f4c8728684895510a4cb84",
+      "3133782800": "8c56de55dd6ede10e9945c0186e4f8afe3fc1707380d0976c543a22b6e57c88a",
+      "953435493": "673e699a3962db966578b8882dee99d9daaa1c7a53e44ab91545b46c0eadd94c",
+      "3211728505": "9f40926bd134d452f1211bd8de34c883e916628d32748cba89cef62502d943ab",
+      "3919777161": "3a5d0a019df601f7884e2390a281580bca9197cebb5d767aeee874b0de558907",
+      "2321504640": "b2a77158bdcfed3a21bad6f74316d70814cfade441495f4da8aa86e4d6658f97",
+      "1283608535": "1cd354dcfd5495e72be1cd1aca9945bdb7658ac46ba28d7e5a60c00f06b2dcce",
+      "2859270155": "7910e396f05efe8b8e62bf6f6101ac84bddab0298884c10b9fd1591f2fd988bf",
+      "1205912221": "b57da418ba9ab8c43fab904b1545c51e99c8517e499b7c0414b1aa910dc29edf",
+      "2849695172": "dfd71da9d20bcf673692d828100f59d651124be7417f4c2d4db74b55a5272f16",
+      "1495396821": "910648230ca9bbce1baf07f14f5eccdb684622c8bcb809bc5e949b00bf626549",
+      "2222401880": "33c24cf3b37d087b40d38e7dce34d8e44e9bfb037934d55f168f469a7e04c2e1",
+      "1256138550": "e604fac12caef08cf6de112591d552bc39dcd123a13ed903389d486b23875311",
+      "1762637162": "eb10feb3cef60907097f155cc6dc19b80b5ff430d4f8afad65a9c77b5c7e1b44"
+    }
+  }
+}

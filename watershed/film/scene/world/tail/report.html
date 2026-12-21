@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Basin 006 · Where the canyon breaks</title><link rel="stylesheet" href="field.css">
+<style>
+h1{font-size:clamp(36px,4.4vw,68px)}header{gap:15px}header .toolbar{margin:0}
+a.tab{color:#bbcbc9;text-decoration:none;padding:9px 12px;border-bottom:3px solid transparent}
+a.tab.active{color:#ffc17c;border-color:currentColor}a.tab:hover{background:#243333}
+.note{border-left:2px solid #cc9465;padding-left:17px;margin:20px 0}#details{max-width:100ch}
+#choices{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-bottom:14px}
+#choices span{margin-right:auto}#choices select{max-width:100%}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:15px}
+.thumbs a{font:13px/2 monospace}details{margin:22px 0}summary{cursor:pointer;color:#f3bd83}
+</style></head>
+<body><main><header><span>WATERSHED　 /　 BASIN 006　 /　 FIELD STUDY</span>
+<div id="depth" class="toolbar"></div></header>
+<h1>Where the canyon breaks</h1>
+<p id="lede">The new shelves hold together in shallower valleys. In deeper ones, too many turn into stairs. Both designs stay experimental.</p>
+<nav id="menu"></nav><section id="view"></section>
+<footer><a href="decision.json">Decision &amp; measurements</a><a href="plan.json">Seed plan</a><a href="run.json">Recipes</a><a href="ripples.json">Floor traces</a><a href="digests.json">Checksums</a><a href="../basin-005/index.html">Previous study</a></footer>
+</main><script src="review.js"></script><script>
+const $=id=>document.getElementById(id),num=x=>x.toFixed(2);
+const names={lit:'Full lighting',known:'Previously weakest',visual:'Visually weakest',candidate:'006 structural lows',baseline:'005 structural lows',random:'Random controls',results:'Results'};
+const engines={live:'WebGPU',eevee:'EEVEE',cycles:'Cycles'},angles={across:'Across',rim:'Rim',reverse:'Reverse'};
+const link=(to,label,on)=>'<a class="tab '+(on?'active':'')+'" href="#'+to+'">'+label+'</a>';
+const table=(titles,rows)=>'<div class="wrap"><table><thead><tr>'+titles.map(t=>'<th>'+t+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+let wipe=false;
+function results(x,d){
+ const f=x.fresh;
+ const tabs=Object.keys(x.votes).map(k=>['<a href="#'+k+'/'+d+'">'+names[k]+'</a>',...x.votes[k]]);
+ return '<h2>64 fresh seeds · '+d+' depth</h2><p>We locked separate recipes after 24 variations per depth on 16 development worlds. Each depth uses the same 64 new seeds. The previous 64 became regression cases. All counts below use one vote per world per depth.</p>'+
+ table(['Generation','Pass','95% Wilson','Median','P10','Lowest 7 mean','Min','Rule time¹'],['a','b'].map((k,i)=>{
+ const r=f[k];return ['Basin 00'+(5+i),r.pass+'/64',r.interval.map(y=>Math.round(100*y)+'%').join(' – '),num(r.quality.median),num(r.quality.p10),num(r.tail),num(r.minimum),num(r.ms.median)+' ms']}))+
+ '<p>'+f.gain+' recovered · '+f.loss+' regressed. The regression cohort went from '+x.regression.join(' to ')+' passes. ¹ Median including field preparation, excluding base terrain and spring simulation.</p>'+
+ table(['Failures by constraint','005','006'],[...new Set([...Object.keys(f.a.failures),...Object.keys(f.b.failures)])].map(k=>[k==='coherent'?'Disconnected shelves':k,f.a.failures[k]||0,f.b.failures[k]||0]))+
+ '<h2>Can the score see the defect?</h2><p>Only '+x.overlap+' of the seven visually weakest candidates were among the seven lowest structural scores. '+x.visualPass+' passed. All 64 candidates were screened as anonymous, single-angle thumbnails. Randomized display order broke ties. The scale runs from severe defects through visible defects, promising, convincing and exceptional.</p>'+
+ table(['Visual rating','Worlds','Structural passes','Mean score','Grooved walls','Smooth walls'],x.calibration.filter(v=>v.n).map(v=>[v.mark+'/5',v.n,v.passed,num(v.means.score),num(v.means.grooved*100)+'%',num(v.means.smooth*100)+'%']))+
+ '<h2>Blind comparisons</h2>'+table(['Overlapping groups','006 wins','Ties','005 wins'],[...tabs,['Unique comparisons',...x.total]])+
+ '<p>A single AI reviewer compared three clay views together, with versions and metrics hidden. All eight reversed repeats across depths kept the same preference. These are diagnostic judgments. Selecting the weakest examples of either version biases comparisons against that version.</p>'+
+ '<details><summary>All 64 screened views in randomized order</summary><div class="thumbs">'+x.all.map(r=>'<a href="screen/clay/'+r.seed+'-across-'+d+'.png"><img loading="lazy" alt="Clay view" src="screen/clay/'+r.seed+'-across-'+d+'.png">'+r.seed+' · '+r.mark+'/5</a>').join('')+'</div></details>'+
+ '<h2>First spring</h2>'+table(['Seed','Surviving homes','Planting sites sampled as legal','Film planting point'],Object.entries(x.pairs).map(([s,{a,b}])=>[s,a.homes+' → '+b.homes,a.sites+' → '+b.sites,[a,b].map(v=>v.plantable?'open':'blocked').join(' → ')]))+
+ '<p>Same fill, exact replays. The moderate run on 2805221339 lost an extra home. The film planting point is a diagnostic on these worlds. <a href="'+d+'/games/solver.json">Spring logs</a></p>'+
+ '<h2>The floor is still rippled</h2><p>On 684395129, lowland cross-section roughness rose from 0.29 to 0.52 during the runoff incision stage. All eight traces increased. The correlation peaks were weak. We kept the floodplain protected pending an isolated erosion test.</p>';
+}
+function draw(){
+ let [mode,d,id,look]=location.hash.slice(1).split('/');
+ if(!Object.hasOwn(names,mode))mode='lit';
+ if(d!=='moderate')d='high';
+ const x=study[d],lit=mode==='lit',keys=lit?engines:angles;
+ $('depth').innerHTML=['high','moderate'].map(k=>link(mode+'/'+k,k==='high'?'High depth':'Moderate depth',d===k)).join('');
+ $('menu').innerHTML=Object.entries(names).map(([k,t])=>link(k+'/'+d,t,k===mode)).join('');
+ const view=$('view');
+ if(mode==='results'){view.innerHTML=results(x,d);return}
+ const ids=lit?[x.lit.sample.seed]:x.groups[mode],seed=ids.includes(+id)?+id:ids[0],r=x.rows[seed];
+ if(!Object.hasOwn(keys,look))look=Object.keys(keys)[0];
+ const base=mode+'/'+d+'/',src=k=>lit?d+'/lit/'+k+'/rim/'+look+'.png':r.path+look+'-'+k+'.png';
+ const tools='<div id="choices"><span>'+(lit?'<b>RIM　 /　 '+seed+'</b>':'<select aria-label="Seed" id="seed">'+ids.map((s,i)=>'<option value="'+s+'" '+(seed===s?'selected':'')+'>'+(i+1)+' of '+ids.length+'　·　'+s+'</option>').join('')+'</select>')+'</span>'+
+ Object.entries(keys).map(([k,t])=>link(base+seed+'/'+k,t,k===look)).join('')+'<button id="toggle">'+(wipe?'Side by side':'Compare with wipe')+'</button></div>';
+ const label=k=>'<a href="'+src(k)+'">Basin 00'+(k==='a'?5:6)+' ↗</a>';
+ const pair=wipe?'<div id="strip">'+label('a')+label('b')+'</div><div id="slide"><img alt="006" src="'+src('b')+'"><img alt="005" id="top" style="clip-path:inset(0 50% 0 0)" src="'+src('a')+'"><div id="divider"></div><input type="range" aria-label="Reveal previous version" id="range" value="50"></div>':
+ '<div class="grid">'+['a','b'].map(k=>'<figure><figcaption>'+label(k)+'<small>'+(k==='a'?'PREVIOUS':'CANDIDATE')+'</small></figcaption><a href="'+src(k)+'"><img alt="'+keys[look]+' '+k+'" src="'+src(k)+'"></a></figure>').join('')+'</div>';
+ const note=lit?(d==='high'?'Look above the waterfall on the left. The new cliff breaks into blocks, yet the broad face still looks soft. The tributary and main bend give both frames their scale.':'Follow the right wall above the fork. Smaller ledges break up the long slab. The parallel ridges in the lower left still run through the floor.'):
+ '<b>'+(r.a===r.b?'TIE':r.a>r.b?'005 PREFERRED':'006 PREFERRED')+'</b>　'+r.note+'<br><small>Blind A = '+(r.first==='a'?'005':'006')+'　·　B = '+(r.first==='a'?'006':'005')+'　·　<a href="'+r.sheet+'">Original pair '+r.number+'</a></small>';
+ const detail=lit?table(['1280 × 720','WebGPU completion','Cadence','EEVEE · 32','Cycles · 24'],['a','b'].map((k,i)=>{const t=x.lit[k];return ['00'+(5+i),num(t.completion)+' ms',num(t.cadence)+' ms',num(t.eevee)+' s',num(t.cycles)+' s']}))+
+ '<p>Apple M4 · Metal. WebGPU 4× MSAA warmed medians. Blender final stills include file writing and exclude scene setup. Matching camera, sun, weather and fill. Each terrain used its own verified simulation. Assets and water can move. <a href="'+d+'/lit.json">Timing record</a></p>':
+ table(['Clay','Structure','Checks','Shelf cells','Steps','Spikes','Grooved walls'],['a','b'].map((k,i)=>{const v=r.stats[k];return ['00'+(5+i),num(v.score),v.fail.join(', ')||'Pass',v.coherent,v.stairs,v.spikes,num(100*v.grooved)+'%']}))+
+ '<p>006 won '+x.votes[mode][0]+' of '+ids.length+' blind comparisons in this group, tied '+x.votes[mode][1]+' and lost '+x.votes[mode][2]+'. '+(r.mark?'Initial single-view rating for 006 was '+r.mark+'/5. ':'Previously diagnosed development case. ')+'<a href="seeds/'+seed+'.json">Seed record</a></p>';
+ view.innerHTML=tools+pair+'<p class="note" id="details">'+note+'</p>'+detail+
+ '<details><summary>Cinematic references · generated images</summary><p>These guide the geology and light. They depict different terrain.</p><div class="thumbs">'+['rim','ledge','bend'].map(v=>'<a href="../../../'+v+'/target.png"><img loading="lazy" src="../../../'+v+'/target.png" alt="'+v+' reference">'+v+'</a>').join('')+'</div></details>';
+ if(!lit)$('seed').onchange=e=>location.hash=base+e.target.value+'/'+look;
+ $('toggle').onclick=()=>{wipe=!wipe;draw()};
+ if(wipe)$('range').oninput=e=>{const v=+e.target.value;$('top').style.clipPath='inset(0 '+(100-v)+'% 0 0)';$('divider').style.width=v+'%'};
+}
+window.onhashchange=draw;draw();
+</script></body></html>

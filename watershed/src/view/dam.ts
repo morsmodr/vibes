@@ -1,3 +1,4 @@
+import {active as raking,look as R} from "./high-water/preview.ts";
 import * as THREE from "three/webgpu";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { centre, index, point, type Site } from "../reach/plan.ts";
@@ -9,8 +10,26 @@ const stone = basin ? 0xb07c55 : 0x837e71;
 const timber = basin ? 0x874728 : 0x714735;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
+// A tileable wood texture in board space. Board UVs stay attached as
+// the stoplogs slide. A mip chain filters out unresolved grain at distance.
+function cedar(){
+  const n=256, data=new Uint8Array(n*n*4);
+  for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+    const u=i*2*Math.PI/n, v=j*2*Math.PI/n;
+    const fibre=v*8+.67*Math.sin(u+v*2)+.36*Math.sin(2*u-v)+.14*Math.cos(5*u+4*v);
+    const knot=Math.exp(4*(Math.cos(u-v)-1)+9*(Math.cos(v-.4)-1));
+    const grain=221+12*Math.cos(fibre)+8*Math.sin(fibre*3+u)+6*Math.cos(53*v+5*u)-26*knot;
+    data.set([grain,grain-5,grain-13,255],4*(j*n+i));
+  }
+  const map=new THREE.DataTexture(data,n,n);
+  map.wrapS=map.wrapT=THREE.RepeatWrapping;
+  map.generateMipmaps=true;map.minFilter=THREE.LinearMipmapLinearFilter;
+  map.magFilter=THREE.LinearFilter;map.needsUpdate=true;
+  return map;
+}
+
 // Bake joinery and stone courses into one vertex-coloured draw per moving part.
-function joinery() {
+function joinery(wood=false) {
   const parts: THREE.BufferGeometry[] = [];
   function block(x: number, y: number, z: number, w: number, h: number, d: number, paint: THREE.ColorRepresentation, lean = 0) {
     const part = new THREE.BoxGeometry(w, h, d).rotateX(lean).translate(x, y, z);
@@ -18,6 +37,13 @@ function joinery() {
     const color = new THREE.BufferAttribute(new Float32Array(part.attributes.position.count * 3), 3);
     for (let i = 0; i < color.count; i++) color.setXYZ(i, tint.r, tint.g, tint.b);
     part.setAttribute("color", color);
+    if(raking && wood){
+      const uv=part.attributes.uv;
+      for(let i=0;i<uv.count;i++){
+        const x=uv.getX(i),y=uv.getY(i);
+        uv.setXY(i,(h>w?y*h:x*w)*.44+.37*parts.length,(h>w?x*w:y*h)*.83+.618*parts.length);
+      }
+    }
     parts.push(part);
   }
   function bake() {
@@ -25,6 +51,15 @@ function joinery() {
       mergeGeometries(parts),
       new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 }),
     );
+    if(raking){
+      mesh.material.roughness=wood?.56:.76;
+      if(wood)mesh.material.map=cedar();
+      const paint=mesh.geometry.attributes.color;
+      for(let i=0;i<paint.count;i++){
+        const k=1+R.joineryFill*(paint.getX(i)>.8?0:wood?1.65:1.42);
+        paint.setXYZ(i,paint.getX(i)*k,paint.getY(i)*k,paint.getZ(i)*k);
+      }
+    }
     mesh.castShadow = mesh.receiveShadow = true;
     for (const part of parts) part.dispose();
     return mesh;
@@ -60,6 +95,7 @@ export function footing(
   const plinth = base.bake(),
     edge = lip.bake(),
     post = gauge.bake();
+  post.userData.staff=true;
   function lift(amount: number) {
     plinth.visible = amount > 0.001;
     plinth.position.y = amount - 1;
@@ -81,9 +117,9 @@ export function buildDam(
   group.position.set(c.x - 127.5, s.crest, c.y - 127.5);
   group.rotation.y = -Math.atan2(s.dy, s.dx);
   const posts = joinery(),
-    gate = joinery(),
+    gate = joinery(true),
     flags = joinery();
-  const cloth = getComputedStyle(document.documentElement).getPropertyValue("--flag-cloth").trim();
+  const cloth = getComputedStyle(document.documentElement).getPropertyValue("--flag-cloth").trim() || "#ff4f93";
   const downstream = s.direction * (s.dy ? -1 : 1);
   for (const side of [-1, 1]) {
     const bank = point(s, side < 0 ? -1 : span);
@@ -129,6 +165,7 @@ export function buildDam(
   gate.block(0, 0.105, 0, span + 0.22, 0.18, 1.35, 0xb6844c);
   gate.block(0, 0.22, -downstream * 0.39, span, 0.065, 0.14, 0xffce80);
   const logs = gate.bake();
+  survey.userData.abutments=true;
   group.add(survey, logs, candidate);
   scene.add(group);
   const foam = new THREE.InstancedMesh(
@@ -172,7 +209,7 @@ export function buildDam(
     for (let j = 0; j < positions.count; j++) positions.setX(j, Math.min(span / 2 + 0.12, built[3 * j] + offset));
     positions.needsUpdate = true;
   }
-  function update(selected: boolean, planning: boolean, step: number, dt: number) {
+  function update(selected: boolean, planning: boolean, step: number, dt: number, resolvedFoam=false) {
     const before = amount;
     const opening = Math.max(0, step - 2 * SEASON_STEPS + 1);
     if (!planning) amount = selected ? 1 - Math.min(1, opening / (still.matches ? 1 : 108)) : 0;
@@ -203,7 +240,7 @@ export function buildDam(
         // An open, level channel has no stationary foam line. A falling
         // nappe or fast initial release throws flecks into the tailwater.
         const fall = terrain[i] + water[i] - terrain[k] - water[k];
-        if (opening > 260 || water[i] < 0.08 || water[k] < 0.09 || speed < 32 || fall < 0.095) continue;
+        if (resolvedFoam || opening > 260 || water[i] < 0.08 || water[k] < 0.09 || speed < 32 || fall < 0.095) continue;
         const phase = ((still.matches ? 0 : step / 95) + j * 0.618) % 1;
         const size = Math.min(0.35, speed * 0.004) * Math.sin(Math.PI * phase);
         particle.scale.set(size, 0.045, size * 1.3);
@@ -218,7 +255,7 @@ export function buildDam(
     foam.count = bubbles;
     foam.visible = bubbles > 0;
     if (bubbles) foam.instanceMatrix.needsUpdate = true;
-    logs.material.color.setScalar(planning ? 1.25 : 1 - Math.min(0.48, wet));
+    logs.material.color.setScalar(planning ? 1.25 : 1 - Math.min(raking?.33:.48, wet));
     return wet > 0.12 && step < 2 * SEASON_STEPS;
   }
   return { update };

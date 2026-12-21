@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,"><title>High Water III • Water VII</title>
+<style>
+@font-face{font-family:Park;src:url(fonts/national-park.woff2)}
+@font-face{font-family:River;src:url(fonts/newsreader-italic.woff2);font-style:italic}
+*{box-sizing:border-box}
+body{margin:0;background:#102522;color:#e3eaeb;font:16px/1.43 Park,system-ui,sans-serif;--water:#8dcccf;--grain:#ebc780;--pink:#ff599a}
+main{width:min(96%,1740px);margin:auto;padding-bottom:40px}
+header,nav,.row,.tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+header{justify-content:space-between;padding:16px 0}
+h1,h2,h3,p{margin:0}h1{font-size:22px;letter-spacing:-.6px}em,h2,h3{font:italic 34px/1.12 River,Georgia,serif}
+h1 em{margin-left:14px;color:var(--water);font-size:27px}
+h2{font-size:clamp(32px,3.1vw,58px);margin:10px 0}
+h3{color:var(--grain);font-size:25px;margin:18px 0 6px}
+button,a,select{background:#223d37;color:inherit;text-decoration:none;border:0;border-radius:5px;padding:8px 13px;cursor:pointer;font:inherit}
+button:hover,a:hover,select:hover{background:#30524a}
+button[aria-pressed=true],#play{background:#c5e5e0;color:#132923}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--pink)}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) clamp(270px,25vw,390px);gap:clamp(16px,2.4vw,38px);align-items:start}
+#screen{background:#081916;aspect-ratio:16/9;display:grid;place-items:center;overflow:hidden;position:relative;cursor:pointer}
+#picture{width:100%;aspect-ratio:16/9;position:relative;overflow:hidden}
+.tall #picture{width:31.640625%;aspect-ratio:9/16}
+iframe,#picture img,.guide,#wait{position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:contain;pointer-events:none}
+.guide{background:linear-gradient(transparent 38%,#040907bf);display:flex;flex-direction:column;align-items:start;justify-content:end;padding:5%;font-family:system-ui;font-size:1.55cqw;color:white;line-height:1.2}
+.guide strong{font-size:10cqw;letter-spacing:-.06em}.guide span{max-width:48%}.guide b{border-bottom:.2em solid var(--pink);margin-top:1em;padding-bottom:.15em}
+.tall .guide{font-size:4.2cqw;padding-bottom:16%}.tall .guide span{max-width:100%}.tall .guide strong{font-size:16cqw}
+#picture{container-type:inline-size}#wait{display:grid;align-content:center;text-align:center;background:#102522e3;color:var(--water)}
+[hidden]{display:none!important}
+aside{padding:4px 6px 0 0}aside p{color:#bfd0cb;margin-bottom:10px}#intent{color:white;font-size:19px}
+#chapter,small,#caption{color:var(--water)}#caption{font-size:14px;display:block;margin:6px 0 0}
+#camera,output{font-variant-numeric:tabular-nums}#camera{color:var(--grain);margin:18px 0 8px}
+#track{position:relative;margin:12px 0 8px}#strip{display:flex;gap:2px}
+#strip button{background-size:cover;background-position:center;position:relative;flex:1;padding:0;min-width:0;height:clamp(50px,5.6vw,96px);border-radius:2px;box-shadow:inset 0 -32px 23px -15px #05140fd6}
+#strip span{position:absolute;bottom:3px;left:5px;color:white;font-size:14px}
+#strip button[aria-pressed=true]{outline:2px solid var(--water);outline-offset:-2px}
+#seek{height:24px;width:100%;margin:0;cursor:ew-resize;accent-color:var(--pink)}
+#needle{position:absolute;top:-3px;height:calc(100% - 26px);width:2px;background:var(--pink);pointer-events:none}
+.tools{justify-content:space-between}#play{min-width:75px;font-weight:650}
+details{margin-top:20px;background:#19342f;padding:13px 18px;border-radius:6px}
+summary{cursor:pointer;color:var(--water);font-size:18px}
+details p{max-width:77ch;margin:12px 0}
+#adjust input{accent-color:var(--water);display:block;width:100%}
+#adjust label{font-size:15px;display:block;margin-top:9px}
+#tests{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:20px 0 8px}
+#tests img{width:100%;max-height:56vh;object-fit:contain;background:#081916}
+@media(min-width:1100px){.tall .stage{grid-template-columns:minmax(0,1fr) minmax(310px,36%)}.tall #screen{aspect-ratio:1.35}.tall #picture{width:41.6667%}}
+@media(max-width:900px){.stage{display:flex;flex-direction:column;gap:12px}article,aside{width:100%}header{gap:14px}nav,button,a,select{font-size:14px}.tall #screen{aspect-ratio:1}.tall #picture{width:56.25%}.tools{gap:6px}button,a,select{padding:7px 9px}}
+@media(max-width:520px){#strip span{font-size:11px}.tall #screen{aspect-ratio:9/14}.tall #picture{width:87.5%}#tests{grid-template-columns:1fr}}
+@font-face{font-family:Bricolage;src:url(fonts/bricolage-grotesque.woff2);font-weight:200 800}
+.guide{background:linear-gradient(to top,#080c12eb,#080c12cc 20%,#080c12a3 35%,#080c124d 49%,#080c1214 59%,transparent 66%),radial-gradient(ellipse 33% 27% at top left,#080c12d1,transparent),radial-gradient(ellipse 18% 24% at top right,#080c12d1,transparent);font-family:Bricolage;color:#f4f2ec;font-size:1.53cqw;line-height:1.45;padding:2.95%}
+.guide strong{font-size:9.72cqw;line-height:.88;letter-spacing:-.035em;margin:0 0 .14em -.04em}.guide span{max-width:37.8cqw}.guide b{margin-top:1.2cqw;font-size:1.25cqw;border-width:.16em}
+.tall .guide{padding:4.62% 4.62% 14.88%;font-size:4.4cqw}.tall .guide strong{font-size:15.2cqw}.tall .guide b{font-size:4.62cqw;margin-top:4.51cqw}
+dialog{border:0;background:#102522;color:inherit;width:min(96vw,1620px);max-height:96dvh;padding:16px 20px}
+dialog::backdrop{background:#041311e8}
+dialog nav{justify-content:space-between}dialog select{max-width:100%}
+#proof{display:block;width:100%;height:clamp(220px,calc(94dvh - 158px),78dvh);object-fit:contain;margin:14px 0;background:#091917}
+#studyNote{margin-top:6px}#stock{color:var(--grain)}
+#options{overflow:auto}table{border-collapse:collapse;min-width:650px;margin-top:18px}th,td{padding:7px 18px 7px 0;text-align:left;border-bottom:1px solid #37544f}th{color:var(--grain)}
+@media(max-width:650px){#proof{height:56dvh}dialog{padding:10px}dialog nav{gap:5px}}
+@media(max-width:700px){.tall #screen{aspect-ratio:9/16;max-height:62dvh;margin:auto}.tall #picture{width:100%}header,nav{gap:6px}button,select,a{font-size:14px;padding:6px 9px}.stage{display:block}aside{margin-top:15px}}
+#picture>.guide{display:block;position:absolute;inset:0 auto auto 0;transform-origin:top left;pointer-events:none;padding:0;border:0;background:transparent;z-index:2}
+#type[aria-pressed=true]{background:#f6d08d;color:#182622}
+#screen:fullscreen{height:100%;width:100%;aspect-ratio:auto;max-height:none}
+#screen:fullscreen #picture{width:min(100vw,177.7778vh)}
+.tall #screen:fullscreen #picture{width:min(100vw,56.25vh)}
+@media(max-width:700px){.tall #screen{width:min(100%,34.875dvh)}}
+</style></head>
+<body><main>
+<header><h1>Watershed <em>High Water III · Water VII</em></h1><nav>
+<a id="mode" href="?live">Live simulation</a>
+<button id="closeup" aria-pressed="false" hidden>Gate detail</button><button id="wakes" hidden aria-pressed="true">Wakes on</button><button id="study">Previous EEVEE stills</button><button id="shape">Portrait</button><button id="full">Full screen</button><button id="alternate" hidden>Alternate angle</button><button id="type">Landing overlay</button></nav></header>
+<section class="stage"><article>
+<div id="screen"><div id="picture"><iframe class="guide" hidden src="./landing-overlay.html" tabindex="-1" aria-hidden="true" title="Vibes landing overlay"></iframe></div><div id="wait" hidden></div></div>
+<span id="caption"></span>
+<div id="track"><div id="strip"></div><div id="needle"></div><input type="range" id="seek" min="0" max="1079" value="0" aria-label="Film frame"></div>
+<div class="tools"><div class="row"><button id="play">Play</button><button id="prev" title="Back one frame">−1</button><button id="next" title="Forward one frame">+1</button><output></output></div>
+<div class="row"><select id="repeat" aria-label="Repeat"><option value="all">Whole loop</option><option value="shot">This shot</option><option value="first">Alpine into Basin</option><option value="last">Basin into Alpine</option><option value="zero">Frame 1079 → 0</option><option value="gate">Gate opening</option><option value="raise">One metre</option><option value="fields">Field to wake</option><option value="porch">Cottage reflections</option><option value="wake">Shallow water · 31.5 s</option></select>
+<select id="rate" aria-label="Speed"><option value="1">1×</option><option value=".5">½×</option><option value=".25">¼×</option></select></div></div>
+</article>
+<aside><p style="font-size:14px;color:#ebc780">Water VII · Live river study</p><small id="chapter"></small><h2></h2><p id="intent"></p><p id="move"></p><p id="camera"></p><p id="join"></p>
+<p><a href="./gate.html">Inspect the gate flow from above ↗</a></p><details id="adjust"><summary>Direct this shot</summary><div id="params"></div><button id="reset">Reset</button></details>
+</aside></section>
+<details><summary>Director’s treatment</summary>
+<h3>A metre of stone.</h3>
+<p>We give the viewer time to pick out a single roof in the pass. For a moment the valley is still. The cottage lifts by one metre. We look upstream, then return to the same doorstep in the rain. Water has taken the yard. The house is still standing.</p>
+<p>In the canyon, how long can we keep the water here? Follow the yellow field beside the pool from the closed dam to the release. We hold, almost still, as the gate pulls sideways. The first water through the opening belongs to the pool. A storm follows it down the valley.</p>
+<p>A wedge of light between sandstone walls becomes a gap in the snow peaks. The next descent has already begun when the film reaches its first frame. No cloud wipe, score or titles. The page supplies the only words.</p>
+<h3>What the river did</h3>
+<p id="evidence">Alpine 20280403 kept all five homes with the chalet raised. With the same crossing and no foundation, this home flooded at 178.33 seconds. In Basin 7668520166 the lower crossing earned 1,546 grain. The other earned 916 with the same home lifted. These are paired runs of the one-dam solver. The review cut compresses time and skips seasons at cuts.</p>
+<p>W switches the wake simulation on or off at the same instant. Space plays or pauses. Arrow keys step one frame. O switches the landing overlay on and off. Use Repeat to inspect the storm reflections or the shallows after the gate opens. The preview uses the local Vibes typography, page copy, navigation and shadow at 1440 and 390 pixels wide. This live WebGPU study uses the revised river optics. Blender ray tracing, timber and window reflections can differ. Open EEVEE stills to switch between matched game and Blender stills. The stills and thumbnail strip show the original compositions. High Water III uses the same simulation with a slower foundation lift and revised camera paths. The camera reads vertical field of view and world coordinates. The storyboard holds selected frames, while Live simulation redraws the valley.</p></details>
+<details><summary>Three ways to tell the story</summary><div id="options">
+<table><thead><tr><th>Decision</th><th>Follow the River</th><th>One Valley, One Year</th><th>High Water</th></tr></thead><tbody>
+<tr><td>Opening</td><td>Sun on a tributary</td><td>A quiet wide view</td><td>Two rivers in a mountain pass</td></tr>
+<tr><td>Attachment</td><td>Follow a current</td><td>Watch a place change</td><td>Remember one front door</td></tr>
+<tr><td>Game</td><td>Flow leads, choice recedes</td><td>The whole forecast</td><td>Raise a home, choose a crossing</td></tr>
+<tr><td>Camera</td><td>One long descent</td><td>Repeat a fixed vantage</td><td>Alternate scale and stillness</td></tr>
+<tr><td>Return</td><td>Match river bends</td><td>Reset the weather</td><td>Pass through matching ridges</td></tr>
+<tr><td>Both formats</td><td>Hard to follow winding banks</td><td>Stable, small subjects</td><td>Separate views of the same doorstep</td></tr>
+<tr><td>Tonight</td><td>Risky terrain clearance</td><td>Simplest to cache</td><td>Proven choices, motion test pending</td></tr>
+</tbody></table></div><p>High Water gives us a small, visible decision and a long enough pause to wonder whether it worked. The other two approaches gave us the moving river and the return to a familiar view.</p>
+<h3>Why this pair</h3><p>Alpine 20280422 has a stronger single ribbon of water, but trees break up the view of the cottage. In 20280403 the same red roof is easy to recognise in both weathers. Basin 7668520166 is the only validated canyon in this survey. The lower crossing brings both fields and the pool into view together.</p></details>
+<details id="compare"><summary>Compare angles and rendering</summary><div id="tests"></div><p id="source"></p></details>
+</main>
+<dialog id="room" aria-label="Matched stills"><nav><div class="row"><select id="plate" aria-label="Composition"></select><select id="layer" aria-label="Renderer"></select><button id="flip">Switch render</button></div><button id="done">Close</button></nav><img id="proof" alt=""><small id="stock"></small><p id="studyNote"></p></dialog>
+<script src="cut.js"></script><script src="studies.js"></script><script src="viewer.js"></script><script src="room.js"></script></body></html>

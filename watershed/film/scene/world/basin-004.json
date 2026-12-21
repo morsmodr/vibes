@@ -1,0 +1,124 @@
+{
+  "id": "basin-004",
+  "parent": "basin-003",
+  "hypothesis": "Protect the original channel network, then harden one discontinuous bed per district. This should break repeated stairs and keep steep faces without displacing the main channel.",
+  "dev": [
+    777,
+    183,
+    642,
+    2654,
+    6074,
+    3412,
+    8484,
+    1429,
+    2719,
+    683,
+    2415,
+    13245
+  ],
+  "regression": [
+    319,
+    1259,
+    2063,
+    4817
+  ],
+  "validation": [
+    8261,
+    4627,
+    9367,
+    5719
+  ],
+  "salt": 342799,
+  "rounds": 3,
+  "offspring": 6,
+  "founders": [
+    [
+      [
+        "caprock",
+        1
+      ]
+    ],
+    [
+      [
+        "fault",
+        0.4
+      ],
+      [
+        "caprock",
+        0.82
+      ],
+      [
+        "joint",
+        0.25
+      ]
+    ],
+    [
+      [
+        "erosion",
+        0.34
+      ],
+      [
+        "caprock",
+        1
+      ],
+      [
+        "cliff",
+        0.28
+      ]
+    ],
+    [
+      [
+        "mesa",
+        0.22
+      ],
+      [
+        "retreat",
+        0.36
+      ],
+      [
+        "cliff",
+        0.32
+      ],
+      [
+        "talus",
+        0.3
+      ]
+    ],
+    [
+      [
+        "caprock",
+        0.9
+      ],
+      [
+        "butte",
+        0.24
+      ],
+      [
+        "canyon",
+        0.35
+      ],
+      [
+        "sediment",
+        0.32
+      ]
+    ],
+    [
+      [
+        "erosion",
+        0.45
+      ],
+      [
+        "caprock",
+        1
+      ],
+      [
+        "joint",
+        0.63
+      ],
+      [
+        "cliff",
+        0.48
+      ]
+    ]
+  ]
+}

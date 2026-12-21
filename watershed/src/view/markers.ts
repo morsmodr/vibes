@@ -229,10 +229,12 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     const base = footing(site.foot, site.walk[0], mark.mark, mark.standing,
       (x,z)=>surface(h.x+cos*x+sin*z,h.y+cos*z-sin*x)-heightAt(h.x,h.y));
     const supports=new THREE.Group();
+    base.plinth.userData.footIndex=h.id;
     supports.add(base.plinth,base.edge,base.post);
     supports.rotation.y=yaw;
     group.add(yard,supports);
     const house = new THREE.Mesh(site.shape, material);
+    house.userData.panes = { light, lamp };
     const wall = new THREE.Mesh(bags, material);
     wall.visible = false;
     wall.receiveShadow = true;

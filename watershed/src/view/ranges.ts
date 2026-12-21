@@ -1,3 +1,4 @@
+import { surfaces } from "./scene.ts";
 import type { Outlet } from "../reach/outfalls.ts";
 import { at, pad } from "../reach/domain.ts";
 import { valleyFloor } from "./downstream.ts";
@@ -11,7 +12,7 @@ import * as THREE from "three/webgpu";
 
 // Square rings share the exact vertex spacing of the outermost playable row.
 // Each successive ring takes a longer step. Only the inner seam needs updates.
-export function createRanges(n: number, cell: number, heights: Float32Array, inner: Float32Array, normals: THREE.BufferAttribute, soil: THREE.DataTexture, outerBed?: Float32Array, original?: Float32Array, outlets?: Outlet[]) {
+export function createRanges(n: number, cell: number, heights: Float32Array, inner: Float32Array, normals: THREE.BufferAttribute, soil: THREE.DataTexture, outerBed?: Float32Array, original?: Float32Array, outlets?: Outlet[], sheet?: THREE.DataTexture) {
   const half = (n - 1) * cell / 2;
   const edge: number[] = [];
   for (let i = 0; i < n - 1; i++) edge.push(i);
@@ -244,7 +245,9 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   const p = positionWorld.xz;
   const beyond = p.x.abs().max(p.y.abs()).sub(half);
   const damp = texture(soil, p.div(n * cell).add(0.5)).rg.mul(smoothstep(0, 9, beyond).oneMinus());
-  const mesh = new THREE.Mesh(geometry, ground(damp.r, damp.g, beyond));
+  const mesh = new THREE.Mesh(geometry, ground(damp.r, damp.g, beyond, undefined, sheet));
+  const surface = surfaces.get(mesh.material);
+  if (surface?.kind === "ranges") surface.moisture = soil.image.data as Uint8Array;
   mesh.receiveShadow = !!outerBed;
   return { mesh, patch, build };
 }

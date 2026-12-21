@@ -6,6 +6,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "film": "bash film/high-water/webgpu/record.sh",
+    "film:test": "node --experimental-strip-types --no-warnings --test film/high-water/webgpu/*.test.mjs",
     "check": "tsc",
     "check:terrain": "node --experimental-strip-types checks/terrain-maps.mjs",
     "test": "node --experimental-strip-types --no-warnings --test tests/*.test.ts",

@@ -1,0 +1,60 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>High Water III · Watershed</title><link rel="icon" href="data:,">
+<style>
+@font-face{font-family:Bricolage;src:url(fonts/bricolage-grotesque.woff2)}
+*{box-sizing:border-box}body{background:#0c1716;color:#eee8da;font:16px/1.4 Bricolage,system-ui,sans-serif;margin:auto;padding:clamp(12px,2vw,32px);max-width:1720px}
+header,nav,section,footer,.group{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
+header{margin:0 0 18px}h1{font:clamp(28px,3vw,46px)/1.02 Georgia,serif;margin:7px 0}
+small{font:12px/1.6 ui-monospace,monospace;color:#e7cc91;letter-spacing:.055em}a{color:#c3e2dc;text-underline-offset:.25em}button,select{font:inherit;color:inherit;border:1px solid #47645d;border-radius:6px;background:#172a26;padding:8px 13px;cursor:pointer}button:hover,button[aria-pressed=true],#toggle{background:#d3e8de;color:#12211d}
+#stage{display:grid;place-items:center;position:relative;background:#030b0a;overflow:hidden;max-height:75svh;aspect-ratio:16/9;margin:auto}
+body.tall #stage{aspect-ratio:9/16}body.phone #stage{aspect-ratio:390/844}#stage:fullscreen{width:100vw;height:100vh;max-height:none}
+video,iframe{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border:none}iframe{pointer-events:none;transform-origin:0 0}
+section{padding:14px 0}input{min-width:130px;flex:1;accent-color:#eada9a}output{font-variant-numeric:tabular-nums;font-size:15px}
+footer{margin-top:10px;border-top:1px solid #47645d;padding:14px 0;gap:20px;font-size:14px}#status{color:#aac6bb;font-size:14px}
+@media(max-width:650px){body{padding:13px}button,select{font-size:14px;padding:6px 9px}nav,.group,section{gap:6px}#stage{max-height:66svh}#seek{min-width:90px}footer{gap:10px}}
+</style>
+<header><div><small>WATERSHED &nbsp; / &nbsp; WEBGPU &nbsp; / &nbsp; WATER VII</small><h1>High Water III</h1></div>
+<nav><select aria-label="Framing" id="shape"><option value="wide">Landscape · 16∶9</option><option value="tall">Portrait · 9∶16</option><option value="phone">Phone · 390 × 844</option></select>
+<select id="quality" aria-label="Version"><option value="master">Master</option><option value="web">Landing page</option><option value="av1">AV1</option><option value="hevc">HEVC</option><option value="h264">H.264</option></select>
+<button id="overlay" aria-pressed="false">Landing overlay</button><button id="full">Full screen</button></nav></header>
+<div id="stage"><video loop muted playsinline preload="auto"></video><iframe hidden inert src="overlay.html" title="Local landing overlay"></iframe></div>
+<section><button id="toggle">Play</button><input id="seek" aria-label="Playhead" type="range" min="0" max="1079" step="1" value="0"><output>0.00 / 36 s</output></section>
+<nav><div class="group"><button data-t="0">Opening</button><button data-t="11.5">Cottage</button><button data-t="17.3">Dissolve</button><button data-t="26.5">Release</button><button data-t="34.3">Loop seam</button></div><span id="status" role="status"></span></nav>
+<footer><a id="movie" download>Save this version</a><a href="masters/High-Water-III-wide.mp4">Landscape master</a><a href="masters/High-Water-III-tall.mp4">Portrait master</a><a href="qa/wide-contact.jpg">Wide stills</a><a href="qa/tall-contact.jpg">Tall stills</a><a href="README.md">Delivery notes</a></footer>
+<script>
+const $=s=>document.querySelector(s),video=$('video'),stage=$('#stage'),layer=$('iframe'),q=new URLSearchParams(location.search)
+const portrait=()=>$('#shape').value!=='wide'
+let running=!matchMedia('(prefers-reduced-motion:reduce)').matches,drag=false
+function fit(){
+ const width=portrait()?390:1440,k=stage.clientWidth/width
+ Object.assign(layer.style,{width:width+'px',height:Math.ceil(stage.clientHeight/k)+'px',transform:'scale('+k+')'})
+}
+new ResizeObserver(fit).observe(stage)
+function choose(){
+ const aspect=$('#shape').value,quality=$('#quality').value
+ document.body.className=aspect
+ let path='masters/High-Water-III-'+(portrait()?'tall':'wide')+'.mp4'
+ if(quality!=='master'){
+  const use=quality==='web'?(portrait()?'h264':video.canPlayType('video/mp4; codecs="av01.0.12M.08"')?'av1':video.canPlayType('video/mp4; codecs="hvc1.1.6.L150.B0"')?'hevc':'h264'):quality
+  path='media/watershed'+(portrait()?'-tall':'')+(use==='h264'?'':'.'+use)+'.mp4'
+ }
+ const t=video.currentTime||0;video.pause();video.src=path;video.currentTime=t
+ video.poster='media/watershed'+(portrait()?'-tall':'')+'.jpg'
+ $('#movie').href=path;$('#status').textContent='Loading…'
+ video.onloadedmetadata=()=>{$('#status').textContent=video.videoWidth+' × '+video.videoHeight+' · 30 fps · '+path.split('/').pop()}
+ video.onerror=()=>$('#status').textContent='This browser could not play this file. Try H.264.'
+ if(running)video.play().catch(()=>$('#toggle').textContent='Play')
+ fit()
+}
+function jump(t){video.currentTime=t;running=true;video.play().catch(()=>{})}
+const toggle=()=>{running=video.paused;running?video.play().catch(()=>{}):video.pause()}
+const overlay=()=>{layer.hidden=!layer.hidden;$('#overlay').setAttribute('aria-pressed',String(!layer.hidden));fit()}
+$('#overlay').onclick=overlay;$('#shape').onchange=$('#quality').onchange=choose
+$('#toggle').onclick=stage.onclick=toggle;$('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():stage.requestFullscreen()
+for(const b of document.querySelectorAll('[data-t]'))b.onclick=()=>jump(+b.dataset.t)
+video.onplaying=()=>$('#toggle').textContent='Pause';video.onpause=()=>$('#toggle').textContent='Play'
+$('#seek').oninput=e=>{running=false;video.pause();video.currentTime=e.target.value/30}
+function frame(){$('#seek').value=video.currentTime*30;$('output').textContent=video.currentTime.toFixed(2)+' / 36 s';requestAnimationFrame(frame)}
+addEventListener('keydown',e=>{if(e.target.matches('input,select'))return;if(e.code==='Space'){e.preventDefault();toggle()}if(e.key.toLowerCase()==='o')overlay()})
+$('#shape').value=q.has('phone')?'phone':q.has('tall')||innerWidth<innerHeight?'tall':'wide';if(q.has('web'))$('#quality').value='web';if(q.has('overlay'))overlay();choose();frame()
+</script></html>

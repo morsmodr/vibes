@@ -1,3 +1,5 @@
+import {active as raking,look as R,contact,windowReturn} from "./high-water/preview.ts";
+import { bankCutoff, surfaces } from "./scene.ts";
 import type { Outlet } from "../reach/outfalls.ts";
 import { lightPalette, optics } from "./materials.ts";
 // The water surface, displaced in the vertex shader from the ground texture and the depth.
@@ -10,7 +12,7 @@ import { attribute, clamp, cameraPosition, Discard, dot, float, Fn, If, int, ive
 import { treeCover } from "./reflection.ts";
 import { gridGeometry } from "./land.ts";
 import { cloudOffset, windRipples } from "./wind.ts";
-import { clock, daylight, field, lowSun, skyColor, storm, sunshine } from "./atmosphere.ts";
+import { clearing, clock, daylight, field, lowSun, skyColor, storm, sunshine } from "./atmosphere.ts";
 
 type IntNode = THREE.Node<"int">;
 /** Water depth at a cell, as a shader node. */
@@ -26,7 +28,7 @@ export function currentTexture(n: number) {
 const palette = lightPalette(basin);
 
 export function createWater(n: number, cell: number, terrainTex: THREE.DataTexture, depthAt: DepthAt,
-  current: THREE.DataTexture, apron = 12, outlets?: Outlet[]) {
+  current: THREE.DataTexture, apron = 12, outlets?: Outlet[], detail?: THREE.DataTexture, churn?: THREE.DataTexture) {
   const last = int(n - 1);
   const clampI = clamp as unknown as (v: IntNode, lo: IntNode, hi: IntNode) => IntNode; // the typings only allow floats
   const clampXY = (x: IntNode, y: IntNode) => [clampI(x, int(0), last), clampI(y, int(0), last)] as const;
@@ -57,14 +59,29 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   // A dry corner can touch the channel only across a triangle diagonal.
   // Tuck it under the bank so a narrow spike cannot climb the cliff.
   const bankLevel = select(weight.greaterThan(0.01), drop.min(-0.085), float(-2 * cell));
-  const offset = select(d.greaterThan(0.06), d, bankLevel);
+  // This signed correction moves only the drawn sheet. Keep physical depth
+  // and the wet/dry test unchanged. Edge cells are silent by construction.
+  const corrected=detail ? d.add(textureLoad(detail,ivec2(x.mul(int(2)),y.mul(int(2)))).r
+      .mul(255).sub(128).mul(1/1024).mul(smoothstep(.12,.55,d))) : d;
+  const offset = select(d.greaterThan(0.06), corrected, bankLevel);
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true });
   material.positionNode = vec3(positionLocal.x, ground.add(offset).add(positionLocal.y), positionLocal.z);
   const vDepth = varying(offset);
-  const flow = varying(textureLoad(current, ivec2(x, y)).rg.mul(255 / 127).sub(128 / 127));
+  const currentVector = textureLoad(current, ivec2(x, y)).rg.mul(255 / 127).sub(128 / 127);
+  const flow = varying(currentVector);
   const fall = varying(vec2(left.delta.sub(right.delta), back.delta.sub(front.delta))
     .mul(smoothstep(0, 0.1, d)).div(2 * cell));
 
+  // Surface compression is a cue for broken water. Sample only wet faces
+  // on the same flow grid as advection, never infer velocity from colour.
+  function velocity(u: IntNode, v: IntNode) {
+    const [a,b] = clampXY(u,v);
+    return textureLoad(current,ivec2(a,b)).rg.mul(255 / 127).sub(128 / 127);
+  }
+  const convergence = varying(
+    velocity(x.sub(1),y).x.sub(velocity(x.add(1),y).x).mul(left.wet).mul(right.wet)
+    .add(velocity(x,y.sub(1)).y.sub(velocity(x,y.add(1)).y).mul(back.wet).mul(front.wet))
+    .max(0).mul(.5));
   // Changes in slope concentrate white water at steps and over shoals.
   // A uniform sloping reach has nearly equal and opposite deltas.
   const breakover = varying(left.delta.add(right.delta).abs()
@@ -88,14 +105,15 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   const bank = varying(Fn(() => {
     const angle = float(0).toVar();
     // Most vertices on the grid are dry. Skip their six height reads.
-    If(d.add(weight).greaterThan(0.008), () => {
-      angle.assign(horizon(3).max(horizon(8)).max(horizon(20)));
+    If(d.add(weight).greaterThan(bankCutoff), () => {
+      const near=horizon(3).max(horizon(8)).max(horizon(20));
+      angle.assign(raking ? near.max(horizon(38)).max(horizon(67)) : near);
     });
     return angle;
   })());
 
-  material.colorNode = Fn(() => {
-    If(vDepth.lessThanEqual(0.008), () => { Discard(); });
+  const layer = (output: "live" | "wave" | "optics" | "incident") => Fn(() => {
+    If(vDepth.lessThanEqual(bankCutoff), () => { Discard(); });
     const view = normalize(cameraPosition.sub(positionWorld));
     const speed = fall.length();
     const energy = flow.length();
@@ -155,13 +173,83 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
       splash.assign(rim.mul(storm).mul(fade).mul(rapid.oneMinus()));
       tilt.addAssign(radial.mul(splash).mul(2.61));
     });
+    if(raking){
+      // Resolve short slopes in the near field. A distant storm pool should
+      // reflect a broad sky instead of alternating dark and bright strips.
+      const agitation=rapid.max(energy.mul(.78)).clamp();
+      const resolvedWeight=resolved.mul(.34).add(.66);
+      tilt.mulAssign(agitation.mul(.34).add(.56).mul(R.chop).mul(resolvedWeight));
+      tilt.addAssign(wave.gb.mul(R.fine).mul(energy.add(.26)).mul(resolved));
+    }
+    // Two advected scales, driven by signed current. Fine facets break up
+    // the sky on the face of a riffle and disappear below pixel resolution.
+    const shear = smoothstep(.18,.71,energy).mul(shallow.mul(.65).add(.35));
+    const wakes = shear.mul(step.mul(.7).add(.3));
+    const detailAt = (t: THREE.Node<"float">) => {
+      const q = positionWorld.xz.sub(flow.mul(t.sub(.5).mul(5.15)));
+      const eddy = q.add(wave.gb.mul(.18));
+      return texture(field,vec2(eddy.x.add(eddy.y.mul(.32)),eddy.y.sub(eddy.x.mul(.32)))
+        .mul(vec2(.142,.196)).add(drift)).level(lod.add(.16)).rgb.sub(.5);
+    };
+    const facets = mix(detailAt(phase),detailAt(phase.add(.5).fract()),blend);
+    if (raking) {
+      tilt.mulAssign(rapid.mul(.12).add(.82));
+      tilt.addAssign(facets.gb.add(flow.mul(dot(flow,facets.gb).mul(.6)))
+        .mul(resolved).mul(shear.mul(.18).add(storm.mul(.044)).add(.077)));
+    }
+    // Small capillary lines cross the flow. Take adjacent samples along
+    // the current to form short coherent foam threads without rotating a
+    // whole noise field when the flow direction changes.
+    const hydraulic = smoothstep(.017,.14,convergence).mul(energy.max(rapid));
+    const crestActivity = rapid.mul(.86).max(hydraulic).max(wakes.mul(.63));
+    function lineAt(t: THREE.Node<"float">) {
+      const q = positionWorld.xz.sub(flow.mul(t.sub(.5).mul(5.15)))
+        .add(wave.gb.mul(.38)).add(facets.gb.mul(.056));
+      const uv = q.mul(.115).add(drift.mul(.56));
+      const delta = flow.mul(.036);
+      const sample = (k:number) => texture(field,uv.add(delta.mul(k))).level(lod.add(.3)).a;
+      return sample(-1).add(sample(1)).add(sample(0).mul(1.7)).div(3.7);
+    }
+    const stream = mix(lineAt(phase),lineAt(phase.add(.5).fract()),blend);
+    const train = smoothstep(.524,.711,stream.add(wave.r.mul(.14)));
+    const gust = smoothstep(-.19,.21,wave.r.add(bend.mul(.53)));
+    if (raking) {
+      // Restrict short, steep wavelets to resolvable, disturbed patches.
+      const ripple = facets.gb.mul(.24).add(flow.mul(dot(flow,facets.gb).mul(.27)));
+      tilt.addAssign(ripple.mul(crestActivity.add(gust.mul(.23))).mul(resolved));
+      tilt.addAssign(facets.gb.mul(.064).mul(storm).mul(open).mul(resolved));
+    }
+    let froth:THREE.Node<"float">=float(0);
+    let entrained:THREE.Node<"float">=float(0);
+    if(detail){
+      const side=2*n-1;
+      const st=positionWorld.xz.mul(2/(cell*side)).add(.5);
+      const fetch=(a:number,b:number)=>texture(detail,st.add(vec2(a/side,b/side))).level(float(0));
+      const wet=smoothstep(.12,.55,vDepth).mul(smoothstep(0,1,reach).oneMinus());
+      const slope=vec2(fetch(-1,0).r.sub(fetch(1,0).r),fetch(0,-1).r.sub(fetch(0,1).r));
+      tilt.addAssign(slope.mul(255/(1024*cell)).mul(wet));
+      froth=fetch(0,0).g.mul(wet).mul(train.mul(.52).add(.48));
+      if(churn){
+        // The simulated parcels supply coverage. Two scales already moving
+        // with the local current tear its leading edge into strands.
+        const aeration=texture(churn,st).level(float(0)).g.mul(smoothstep(.09,.35,vDepth));
+        const lace=facets.r.mul(.46).add(wave.a.mul(.74)).add(stream.sub(.5).mul(.52));
+        const edge=smoothstep(.11,.72,aeration.add(lace.mul(aeration.sqrt())));
+        entrained=edge.mul(.95).max(aeration.mul(.18));
+        const breakSlope=facets.gb.mul(.40).add(flow.mul(wave.a.mul(.51)));
+        tilt.addAssign(breakSlope.mul(aeration).mul(resolved.mul(.65).add(.35)));
+      }
+    }
     const normal = normalize(vec3(tilt.x, 1, tilt.y));
     const reflection = reflect(view.negate(), normal);
     const cosine = dot(normal, view).clamp(0, 1);
     const fresnel = pow(cosine.oneMinus(), 5).mul(0.98).add(0.02);
     const visible = smoothstep(-0.06, 0.12, reflection.y.sub(bank.mul(reflection.xz.length())));
     const cliff = vec3(...palette.cliff);
-    const cliffLight = cliff.mul(daylight.add(0.45)).mul(storm.mul(-0.66).add(1));
+    const bluff=cliff.mul(daylight.add(.45)).mul(storm.mul(-.66).add(1));
+    const ridge = smoothstep(.015,.32,bank.sub(reflection.y));
+    const cliffLight = raking ? mix(bluff.mul(.53),bluff.mul(.19),ridge)
+      .add(vec3(.029,.04,.049).mul(storm.mul(.64).add(.36))) : bluff;
     const cover = treeCover(reflection, distance, wave.a)
       .mul(wave.r.mul(0.38).add(0.86).clamp()).mul(rapid.mul(-0.66).add(1));
     const foliage = vec3(...palette.foliage);
@@ -181,9 +269,20 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const threads = smoothstep(0.006, 0.066, focus.abs()).oneMinus();
     const sunlit = daylight.mul(sunshine).mul(rapid.oneMinus());
     const caustic = threads.mul(shallow).mul(sunlit).mul(energy).mul(0.62);
-    const body = mix(shoal, pool, deep)
+    // A gravel shoal stays legible through a short path. Carry suspended
+    // minerals off fast shallows, cool and darken beyond the lit layer.
+    const silt = shallow.mul(shear).mul(train.mul(.44).add(.56)).add(hydraulic.mul(.26)).clamp();
+    const mineral = basin ? vec3(.175,.148,.095) : vec3(.112,.165,.148);
+    const clearWater = mix(basin?vec3(.082,.15,.131):vec3(.058,.166,.149),
+      basin?vec3(.013,.048,.044):vec3(.009,.043,.046),
+      path.mul(-1.19).exp().oneMinus());
+    const pigment = raking ? mix(clearWater,mineral,silt.mul(.61))
+      .mul(gust.mul(.15).add(.91)).mul(storm.mul(-.12).add(1))
+      : mix(shoal, pool, deep);
+    const body = pigment
       .mul(daylight.mul(0.79).add(0.66).add(caustic)).mul(storm.mul(-0.12).add(1));
-    const scatter = path.mul(-palette.extinction).exp().oneMinus();
+    const attenuation = raking ? path.mul(silt.mul(.59).add(.82)) : path;
+    const scatter = attenuation.mul(-palette.extinction).exp().oneMinus();
     const glint = dot(reflection, lowSun).clamp();
     const sunlight = sunlit.mul(visible).mul(cover.oneMinus());
     // Long, unresolved facets carry a softer glint below the disc.
@@ -200,15 +299,62 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const flecks = smoothstep(0.24, 0.39, wave.a.add(crest.mul(0.78))).mul(energy).mul(0.39);
     const foam = rapid.mul(0.12).add(lace.mul(rapid.mul(0.78).add(rim.mul(0.32))))
       .add(bubbles).add(flecks).add(splash.mul(0.21)).min(1);
-    const film = smoothstep(0.008, 0.21, runup.add(wave.r.mul(0.088))).mul(smoothstep(0, 1, reach).oneMinus());
+    // The wet edge comes from the simulated depth. Fade fine perturbations
+    // to zero where the surface meets the bank so dry triangles stay dry.
+    const edgeDepth=raking ? vDepth.add(runup.sub(vDepth).add(wave.r.mul(.06)).mul(smoothstep(.045,.36,vDepth))) : runup.add(wave.r.mul(.088));
+    const film = smoothstep(bankCutoff, raking?.30:.21, edgeDepth).mul(smoothstep(0, 1, reach).oneMinus());
     // Straight-alpha compositing over the real bed. Reflected light
     // bounces at the surface and should not be attenuated again by depth.
     const reflectance = fresnel.mul(0.965).add(0.035);
     const opacity = mix(scatter, float(1), reflectance);
     const water = mix(body, reflected, reflectance.div(opacity)).add(light);
     const white = vec3(0.71, 0.866, 0.888).mul(storm.mul(-0.27).add(daylight.mul(0.34)).add(0.54));
+    // Keep the alpha of the Blender optics pass in sync with the river.
+    // The renderer applies its own white balance and reflection response.
+    const streaks=smoothstep(.065,.30,sheet.add(facets.r.mul(.52)));
+    const torn = train.mul(.73).add(streaks.mul(.27));
+    const broken = crestActivity.mul(torn).mul(.74).add(hydraulic.mul(lace).mul(.28));
+    const baseFoam=raking ? foam.mul(.74).add(broken.mul(resolved.mul(.38).add(.62)))
+      .add(streaks.mul(rim).mul(.19)).add(froth.mul(.66)).clamp() : foam;
+    const sharedFoam=baseFoam.add(baseFoam.oneMinus().mul(entrained));
+    if (output === "wave") return vec4(normal, film);
+    if (output === "optics") return vec4(pigment, sharedFoam);
+    if(raking && (output==="live" || output==="incident")){
+      const day=storm.oneMinus().mul(clearing.mul(.2).add(.8));
+      const warm=vec3(1.79,1.06,.365);
+      // Broaden unresolved highlights while conserving their integrated energy.
+      const concentration=resolved.mul(.45).add(.55).mul(storm.mul(-.26).add(1));
+      const glare=pow(glint,concentration.mul(R.width)).mul(R.spark).mul(concentration).add(pow(glint,16).mul(energy).mul(.24));
+      const direct=warm.mul(glare).mul(day).mul(storm.oneMinus())
+        .mul(visible.mul(R.horizon).add(1-R.horizon)).mul(cover.oneMinus())
+        .mul(daylight.mul(R.daylight).add(1-R.daylight)).mul(fresnel.mul(1.6).add(.16));
+      const sky=mix(vec3(.81,.87,.96),vec3(.21,.39,.65),reflection.y.mul(2.5).clamp())
+        .mul(storm.mul(-.43).add(1)).add(warm.mul(pow(glint,15)).mul(day).mul(R.aureole));
+      const haze=storm.mul(.15).add(resolved.oneMinus().mul(.092));
+      const horizon=smoothstep(haze.negate().sub(.06),haze.add(.12),reflection.y.sub(bank.mul(reflection.xz.length())));
+      const skyReturn=mix(sky,skyColor(reflection),.53);
+      // Normal incidence sees the bed. At grazing angles reflect the
+      // local terrain and moving sky with their actual occlusion.
+      const returnSky=storm.mul(.095).mul(rapid.oneMinus());
+      const environment=mix(mix(cliffLight,skyReturn,returnSky),skyReturn,horizon);
+      const mirror=mix(environment,foliage.mul(daylight.add(.38)),cover).mul(.82);
+      const pane=windowReturn(reflection).mul(rapid.oneMinus()).mul(cover.oneMinus());
+      const glass=vec3(2.5,1.25,.25).mul(pane).mul(reflectance).mul(film);
+      const foamMix=sharedFoam.mul(R.white).clamp();
+      const softened=mix(reflectance,reflectance.min(.66),storm.mul(.36).mul(rapid.oneMinus()));
+      const highlight = direct.mul(daylight.mul(.55).add(.7)).mul(rapid.mul(-.36).add(1));
+      // Directional sky visibility, sun and leaf return in linear radiance.
+      // Exclude the floor, objects, foam and compositing. Blender traces the
+      // actual houses, trees and refracted bed, with its own contact shadows.
+      if(output==="incident")return vec4(mirror.mul(softened).add(highlight),scatter.oneMinus());
+      const surface=mix(body.pow(R.gamma).mul(R.depth+R.scatter),mirror,softened.div(opacity))
+        .add(highlight.div(opacity.max(.15))).mul(contact()).add(glass);
+      return vec4(mix(surface,white,foamMix),mix(opacity,float(1),foamMix).mul(film));
+    }
     return vec4(mix(water, white, foam), mix(opacity, float(1), foam).mul(film));
   })();
+  material.colorNode = layer("live");
+  surfaces.set(material, { kind: "water", depth: vDepth, offset, current: currentVector, layer });
   const geometry = gridGeometry(n + 2 * apron, cell);
   const updateOutlets = outlets && extendWater(geometry, outlets);
   return Object.assign(new THREE.Mesh(geometry, material), { updateOutlets });
