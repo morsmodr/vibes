@@ -28,9 +28,11 @@ export interface Tiles {
   ceiling: Float32Array;
 }
 
-export async function buildTiles(position: Float32Array, normal: Float32Array, faces: Uint32Array, n: number): Promise<Tiles> {
+/** Build the tiles whose row is part modulo parts, so a pool of workers can share the map. */
+export async function buildTiles(position: Float32Array, normal: Float32Array, faces: Uint32Array, n: number, part = 0, parts = 1): Promise<Tiles> {
   await MeshoptSimplifier.ready;
   const side = Math.ceil((n - 1) / TILE), half = (n - 1) / 2;
+  const mine = (t: number) => Math.floor(t / side) % parts === part;
   const tileOf = new Uint16Array(faces.length / 3), counts = new Uint32Array(side * side + 1);
   for (let f = 0; f < faces.length; f += 3) {
     const a = faces[f] * 3, b = faces[f + 1] * 3, c = faces[f + 2] * 3;
@@ -38,13 +40,13 @@ export async function buildTiles(position: Float32Array, normal: Float32Array, f
     const z = Math.min(n - 2, Math.floor((position[a + 2] + position[b + 2] + position[c + 2]) / 3 + half));
     const t = Math.floor(z / TILE) * side + Math.floor(x / TILE);
     tileOf[f / 3] = t;
-    counts[t + 1] += 3;
+    if (mine(t)) counts[t + 1] += 3;
   }
   for (let t = 0; t < side * side; t++) counts[t + 1] += counts[t];
-  const sorted = new Uint32Array(faces.length), cursor = counts.slice();
-  for (let f = 0; f < faces.length; f += 3) sorted.set(faces.subarray(f, f + 3), (cursor[tileOf[f / 3]] += 3) - 3);
+  const sorted = new Uint32Array(counts[side * side]), cursor = counts.slice();
+  for (let f = 0; f < faces.length; f += 3) if (mine(tileOf[f / 3])) sorted.set(faces.subarray(f, f + 3), (cursor[tileOf[f / 3]] += 3) - 3);
 
-  const parts: Uint32Array[] = [];
+  const pieces: Uint32Array[] = [];
   const starts = new Uint32Array(side * side * VERSIONS), lengths = new Uint32Array(side * side * VERSIONS);
   const errors = new Float32Array(side * side * VERSIONS);
   const floor = new Float32Array(side * side).fill(Infinity), ceiling = new Float32Array(side * side).fill(-Infinity);
@@ -54,19 +56,20 @@ export async function buildTiles(position: Float32Array, normal: Float32Array, f
     starts[t * VERSIONS + v] = total;
     lengths[t * VERSIONS + v] = part.length;
     errors[t * VERSIONS + v] = error;
-    parts.push(part);
+    pieces.push(part);
     total += part.length;
   }
   for (let t = 0; t < side * side; t++) {
+    if (!mine(t)) continue;
     const full = sorted.subarray(counts[t], counts[t + 1]);
     push(t, 0, full, 0);
     // A compact copy keeps each call proportional to the tile, not the map.
     const ids: number[] = [];
-    const mine = new Uint32Array(full.length);
+    const compact = new Uint32Array(full.length);
     for (let i = 0; i < full.length; i++) {
       const g = full[i];
       if (local[g] < 0) local[g] = ids.push(g) - 1;
-      mine[i] = local[g];
+      compact[i] = local[g];
     }
     const points = new Float32Array(ids.length * 3), normals = new Float32Array(ids.length * 3), lock = new Uint8Array(ids.length);
     for (let i = 0; i < ids.length; i++) {
@@ -81,8 +84,8 @@ export async function buildTiles(position: Float32Array, normal: Float32Array, f
     let previous = full.length;
     for (let v = 1; v < VERSIONS; v++) {
       const [coarse, error] = full.length
-        ? MeshoptSimplifier.simplifyWithAttributes(mine, points, 3, normals, 3, [0.5, 0.5, 0.5], lock, 0, ERRORS[v - 1], ["LockBorder", "ErrorAbsolute"])
-        : [mine, 0];
+        ? MeshoptSimplifier.simplifyWithAttributes(compact, points, 3, normals, 3, [0.5, 0.5, 0.5], lock, 0, ERRORS[v - 1], ["LockBorder", "ErrorAbsolute"])
+        : [compact, 0];
       // A version that saves little is not worth a switch.
       if (coarse.length > previous * 0.85) {
         for (const table of [starts, lengths, errors]) table[t * VERSIONS + v] = table[t * VERSIONS + v - 1];
@@ -96,9 +99,39 @@ export async function buildTiles(position: Float32Array, normal: Float32Array, f
   }
   const indices = new Uint32Array(total);
   let at = 0;
-  for (const part of parts) {
+  for (const part of pieces) {
     indices.set(part, at);
     at += part.length;
   }
   return { side, versions: VERSIONS, indices, starts, lengths, errors, floor, ceiling };
+}
+
+/** Join the parts built by a pool into one set, in tile order. */
+export function joinTiles(parts: Tiles[]): Tiles {
+  const { side, versions } = parts[0], tiles = side * side;
+  const joined: Tiles = {
+    side, versions,
+    indices: new Uint32Array(parts.reduce((sum, p) => sum + p.indices.length, 0)),
+    starts: new Uint32Array(tiles * versions), lengths: new Uint32Array(tiles * versions),
+    errors: new Float32Array(tiles * versions), floor: new Float32Array(tiles), ceiling: new Float32Array(tiles),
+  };
+  let at = 0;
+  for (let t = 0; t < tiles; t++) {
+    const p = parts[Math.floor(t / side) % parts.length], k = t * versions;
+    joined.floor[t] = p.floor[t];
+    joined.ceiling[t] = p.ceiling[t];
+    // Versions alias earlier ones, so copy each distinct range once.
+    for (let v = 0; v < versions; v++) {
+      joined.lengths[k + v] = p.lengths[k + v];
+      joined.errors[k + v] = p.errors[k + v];
+      if (v && p.starts[k + v] === p.starts[k + v - 1]) {
+        joined.starts[k + v] = joined.starts[k + v - 1];
+        continue;
+      }
+      joined.indices.set(p.indices.subarray(p.starts[k + v], p.starts[k + v] + p.lengths[k + v]), at);
+      joined.starts[k + v] = at;
+      at += p.lengths[k + v];
+    }
+  }
+  return { ...joined, indices: joined.indices.subarray(0, at) };
 }

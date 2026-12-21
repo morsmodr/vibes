@@ -1,84 +1,132 @@
 // Draw each tile of the surveyed land at the version the camera needs.
-// The full mesh keeps casting into the cached shadow map on its own
-// layer, so the shadow never depends on where the camera was.
+// One GPU thread picks a version per tile from the camera and lays the
+// chosen ranges end to end. A second pass copies their indices into the
+// index buffer the land draws through an indirect draw. Without WebGPU
+// the whole land is drawn.
 import * as THREE from "three/webgpu";
-import { TILE, type Tiles } from "./terrainDetail.build.ts";
+import { Fn, If, Loop, Return, float, instanceIndex, max, select, storage, uint, vec3 } from "three/tsl";
+import { TILE, joinTiles, type Tiles } from "./terrainDetail.build.ts";
+import { SHADOW_LAYER, type Allocation } from "./allocate.ts";
 
 /** Largest surface error allowed on screen, in canvas pixels. */
 const PIXELS = 1;
-// Layer 1 is rain and smoke, which the main camera draws.
-const SHADOW_LAYER = 2;
 
 export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
+  const allocation = scene.userData.allocation as Allocation | undefined;
+  if (!allocation) return;
   const full = mesh.geometry;
   const { position, normal } = full.attributes;
-  const worker = new Worker(new URL("./terrainDetail.worker.ts", import.meta.url), { type: "module" });
-  worker.onerror = () => worker.terminate();
-  worker.onmessage = ({ data }: MessageEvent<Tiles>) => {
-    worker.terminate();
-    start(data);
-  };
-  // Copies, so the worker reads the mesh as surveyed while edits continue here.
-  worker.postMessage({ position: position.array.slice(), normal: normal.array.slice(), indices: full.index!.array, n });
+  // Share the rows among the spare cores, leaving one for this page and one for the water.
+  const parts = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 2));
+  const built: Tiles[] = [], begun = performance.now();
+  for (let part = 0; part < parts; part++) {
+    const worker = new Worker(new URL("./terrainDetail.worker.ts", import.meta.url), { type: "module" });
+    worker.onerror = () => worker.terminate();
+    worker.onmessage = ({ data }: MessageEvent<Tiles>) => {
+      worker.terminate();
+      built[part] = data;
+      if (built.filter(Boolean).length < parts) return;
+      performance.measure("land tiles", { start: begun, detail: { parts } });
+      start(joinTiles(built), allocation);
+    };
+    // Copies, so the workers read the mesh as surveyed while edits continue here.
+    worker.postMessage({ position: position.array.slice(), normal: normal.array.slice(), indices: full.index!.array, n, part, parts });
+  }
 
-  function start(tiles: Tiles) {
+  function start(tiles: Tiles, { view, add, counts, land }: Allocation) {
     const { side, versions, indices, starts, lengths, errors, floor, ceiling } = tiles;
-    const drawn = new Uint32Array(full.index!.count);
-    // Not DynamicDrawUsage: three uploads those whole every frame.
-    const index = new THREE.BufferAttribute(drawn, 1);
-    const geometry = new THREE.BufferGeometry().setIndex(index);
+    const count = full.index!.count, tileCount = side * side;
+    // Start from the whole land so nothing is missing before the first pick.
+    const drawn = new THREE.StorageBufferAttribute(new Uint32Array(full.index!.array), 1);
+    const args = new THREE.IndirectStorageBufferAttribute(new Uint32Array([count, 1, 0, 0, 0]), 5);
+    const geometry = new THREE.BufferGeometry().setIndex(drawn).setIndirect(args);
     for (const [name, attribute] of Object.entries(full.attributes)) geometry.setAttribute(name, attribute);
-    geometry.boundingSphere = full.boundingSphere ?? (full.computeBoundingSphere(), full.boundingSphere);
 
     const caster = new THREE.Mesh(full, mesh.material);
     caster.name = "Land shadow";
     caster.castShadow = true;
     caster.layers.set(SHADOW_LAYER);
-    scene.traverse((light) => {
-      if (light instanceof THREE.DirectionalLight) light.shadow.camera.layers.enable(SHADOW_LAYER);
-    });
     mesh.castShadow = false;
+    mesh.frustumCulled = false;
     mesh.geometry = geometry;
     scene.add(caster);
 
+    const table = (array: Uint32Array | Float32Array) => new THREE.StorageBufferAttribute(array, 1);
+    const source = storage(table(indices), "uint", indices.length).toReadOnly();
+    // WebGPU allows 8 storage buffers per pass by default, so pairs share one.
+    const ranges = new Uint32Array(starts.length * 2);
+    starts.forEach((s, k) => ranges.set([s, lengths[k]], k * 2));
+    const range = storage(table(ranges), "uint", ranges.length).toReadOnly();
+    const error = storage(table(errors), "float", errors.length).toReadOnly();
+    const heights = new Float32Array(tileCount * 2);
+    heights.set(floor);
+    heights.set(ceiling, tileCount);
+    const height = storage(table(heights), "float", heights.length).toReadOnly();
+    const offset = storage(table(new Uint32Array(tileCount)), "uint", tileCount);
+    const first = storage(table(new Uint32Array(tileCount)), "uint", tileCount);
+    const target = storage(drawn, "uint", count);
+    // The version each tile drew this frame, versions when hidden, for the allocation view.
+    const shown = new THREE.StorageBufferAttribute(new Uint32Array(tileCount).fill(versions), 1);
+    const version = storage(shown, "uint", tileCount);
+    const total = storage(args, "uint", 5);
     const half = (n - 1) / 2;
-    const chosen = new Int8Array(side * side).fill(-2);
-    const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), box = new THREE.Box3(), eye = new THREE.Vector3();
-    const size = new THREE.Vector2();
-    mesh.onBeforeRender = (renderer, _scene, camera) => {
-      if (!(camera instanceof THREE.PerspectiveCamera)) return;
-      frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
-      eye.setFromMatrixPosition(camera.matrixWorld);
-      // World units that cover one canvas pixel at distance 1.
-      const unit = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / renderer.getDrawingBufferSize(size).y;
-      let changed = false;
-      for (let t = 0; t < side * side; t++) {
-        const x = (t % side) * TILE - half, z = Math.floor(t / side) * TILE - half;
-        box.min.set(x, floor[t], z);
-        box.max.set(x + TILE, ceiling[t], z + TILE);
-        let v = -1;
-        // Checks set fullLand to compare against the whole mesh in one session.
-        if (scene.userData.fullLand) v = lengths[t * versions] ? 0 : -1;
-        else if (lengths[t * versions] && frustum.intersectsBox(box)) {
-          const allowed = PIXELS * unit * Math.max(camera.near, box.distanceToPoint(eye));
-          v = 0;
-          while (v + 1 < versions && errors[t * versions + v + 1] <= allowed) v++;
+
+    const pick = Fn(() => {
+      const sum = uint(0).toVar();
+      Loop(tileCount, ({ i }) => {
+        const t = uint(i);
+        const x = float(t.mod(side).mul(TILE)).sub(half), z = float(t.div(side).mul(TILE)).sub(half);
+        const lo = vec3(x, height.element(t), z), hi = vec3(x.add(TILE), height.element(t.add(tileCount)), z.add(TILE));
+        // A box is outside when its corner farthest along a plane's normal is behind it.
+        let inside: THREE.Node<"bool"> | undefined;
+        for (let k = 0; k < 6; k++) {
+          const plane = view.plane(k);
+          const pick = (a: "x" | "y" | "z") => select(plane[a].greaterThanEqual(0), hi[a], lo[a]);
+          const corner = vec3(pick("x"), pick("y"), pick("z"));
+          const test = plane.xyz.dot(corner).add(plane.w).greaterThanEqual(0);
+          inside = inside ? inside.and(test) : test;
         }
-        if (chosen[t] !== v) changed = true;
-        chosen[t] = v;
-      }
-      if (!changed) return;
-      let count = 0;
-      for (let t = 0; t < side * side; t++) {
-        if (chosen[t] < 0) continue;
-        const k = t * versions + chosen[t];
-        drawn.set(indices.subarray(starts[k], starts[k] + lengths[k]), count);
-        count += lengths[k];
-      }
-      geometry.setDrawRange(0, count);
-      index.clearUpdateRanges();
-      index.addUpdateRange(0, count);
-      index.needsUpdate = true;
-    };
+        const nearest = max(lo.sub(view.eye), max(view.eye.sub(hi), vec3(0))).length();
+        const allowed = float(PIXELS).mul(max(nearest, float(1))).div(view.pixels);
+        const v = uint(0).toVar();
+        // Errors never fall as versions coarsen, so the last within the allowance is the coarsest.
+        for (let k = 1; k < versions; k++)
+          If(view.full.equal(uint(0)).and(error.element(t.mul(versions).add(k)).lessThanEqual(allowed)), () => {
+            v.assign(k);
+          });
+        const k = t.mul(versions).add(v);
+        offset.element(t).assign(sum);
+        first.element(t).assign(range.element(k.mul(2)));
+        version.element(t).assign(uint(versions));
+        If(view.full.equal(uint(1)).or(inside!), () => {
+          sum.addAssign(range.element(k.mul(2).add(1)));
+          version.element(t).assign(v);
+        });
+      });
+      total.element(0).assign(sum);
+    })().compute(1);
+
+    // Find each index's tile among the ranges laid end to end.
+    const steps = Math.ceil(Math.log2(tileCount)) + 1;
+    const copy = Fn(() => {
+      If(instanceIndex.greaterThanEqual(total.element(0)), () => {
+        Return();
+      });
+      const lo = uint(0).toVar(), hi = uint(tileCount - 1).toVar();
+      Loop(steps, () => {
+        // offset[0] is 0, so a range above i never starts at the first tile.
+        const mid = lo.add(hi).add(1).div(2);
+        If(offset.element(mid).lessThanEqual(instanceIndex), () => {
+          lo.assign(mid);
+        }).Else(() => {
+          hi.assign(mid.sub(1));
+        });
+      });
+      target.element(instanceIndex).assign(source.element(first.element(lo).add(instanceIndex.sub(offset.element(lo)))));
+    })().compute(count);
+    add(pick, copy);
+    counts.push({ name: "Land", args, slot: 0, per: 1 / 3, most: count / 3 });
+    const measured = performance.getEntriesByName("land tiles").at(-1) as PerformanceMeasure | undefined;
+    Object.assign(land, { side, versions, lengths, shown, ms: measured?.duration ?? 0, workers: parts });
   }
 }

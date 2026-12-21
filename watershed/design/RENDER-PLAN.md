@@ -1,6 +1,6 @@
 # Watershed rendering plan
 
-Status: direction set by Jugal on 2026-12-20. Steps 0 and 1 are built and uncommitted on branch `claude/land-lod` (worktree `/private/tmp/watershed-lod`, issue 63, dev server on port 5297). Later steps are proposed, not approved one by one.
+Status: direction set by Jugal on 2026-12-20. Steps 0 to 3 are built on branch `claude/land-lod` (issue 63), without occlusion and grass in step 3. Later steps are proposed, not approved one by one.
 
 ## Goal
 
@@ -69,9 +69,9 @@ Fine terrain is generated per tile near the camera instead of for the whole map.
 Each step ships on its own with before and after numbers from `checks/gpu-cost.mjs`.
 
 0. **GPU timers and a cost check.** Built: `?gpu-time`, `window.watershed.gpuMs`, `checks/gpu-cost.mjs`.
-1. **Land tiles with versions, picked per frame on the CPU.** Built: `src/view/terrainDetail.ts`, `terrainDetail.build.ts`, `terrainDetail.worker.ts`. See the results below.
-2. **Worker pool and job queue** with priorities and an upload allowance. Move tile building into it.
-3. **GPU picking** for land tiles and all instances (grass, trees, rock) with indirect draws and occlusion.
+1. **Land tiles with versions.** Built: `src/view/terrainDetail.build.ts`. See the results below.
+2. **Worker pool.** Built for the tile build: rows shared across (cores minus 2) workers, at most 6, joined in order. No job queue or upload allowance yet; they come with the first work that streams.
+3. **GPU picking.** Built: `src/view/allocate.ts` and `terrainDetail.ts`. Land tiles, trees, scrub, loose stone and rock draw through indirect draws chosen by compute each frame. WebGL2 draws everything. Still to do: grass, which culls and fades on the CPU, and occlusion behind terrain.
 4. **Prediction.** The year simulated ahead at commit, and camera prediction.
 5. **Fine terrain per tile** near the camera, shared with the film export.
 6. **Fine water on the GPU** where water is on screen.
@@ -97,11 +97,24 @@ Alpine seed 42, 1280 x 800. Triangle counts are exact. GPU times are from a busy
 - The coarsest version stops at the 256 lattice (about 155,000 triangles for the whole map), because the water lies on it.
 - The film export must read the mesh named `Land shadow`. The visible land now holds only the tiles in view.
 
+## Steps 2 and 3 results
+
+Alpine seed 42, 1280 x 800, WebGPU, load average 25 to 33 from other agents. "Everything" draws every triangle in the same session, alternating with the allocated frames.
+
+- Over a 12 second orbit and zoom, median GPU time was 17.0 and 19.0 ms for everything, 9.2 and 10.3 ms allocated.
+- Four still poses, everything to allocated: 13.3 to 10.1, 11.0 to 9.0, 19.5 to 11.1 and 8.9 to 7.3 ms.
+- At the landing pose the frame holds 6.7 million triangles and draws about 0.9 million.
+- The land's 0.8 MB per frame index upload during camera motion is gone. About 0.49 MB per frame remains, from grass.
+- With everything drawn the picture matches the step 1 commit exactly. Allocated, it matches the CPU-picked land of step 1 to within 0.004 of 255.
+- Tiles built in 1.5 s on 6 workers against 3.6 to 4.1 s on one, on the busy machine. The pooled build equals the single build table for table on seeds 42 and 7.
+- `?allocation` shows triangles drawn per object, each land tile shaded by the share of its triangles drawn, GPU time and the build.
+- Basin 7 runs without errors. `dam:play` passes at 59.9 fps.
+
 ## Open decisions
 
-1. Shared memory between workers: transferable buffers only (recommended), or a service worker that enables shared memory.
-2. A view that shows the allocation live (tiles coloured by version, work per core, GPU time per pass) behind a URL flag, as the tech demo's proof.
-3. When fine water on the GPU comes: after land and vegetation (recommended), or earlier.
+1. Shared memory between workers: transferable buffers only (chosen 2026-12-20).
+2. A live allocation view behind a URL flag (chosen 2026-12-20, built as `?allocation`).
+3. Fine water on the GPU after land and vegetation (chosen 2026-12-20).
 
 ## Constraints to respect
 

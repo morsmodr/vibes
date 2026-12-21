@@ -177,6 +177,7 @@ export function groves(n: number, cell: number, heights: Float32Array, depth: Fl
   // Patches of low riparian scrub. Follow soil height above the initial
   // river and leave the open dry benches and freshly edited soil clear.
   const brush = new THREE.InstancedMesh(tree(true), material, basin ? 2550 : 1500);
+  brush.name = "Scrub";
   const thickets: number[] = [];
   const leaf = new THREE.Color(basin ? "#728156" : "#688451");
   const dry = new THREE.Color(basin ? "#cfb883" : "#abaf59");

@@ -2,12 +2,14 @@
 // node checks/gpu-cost.mjs http://127.0.0.1:<port>/ [out-dir] [--hide] [--landscape=basin] [--seed=42] [--cpu]
 // out-dir receives cost.json and one PNG per pose for picture comparison.
 // --hide also times each large object hidden, to attribute cost.
-// --compare times the whole land against the land drawn by tiles, turn about,
+// --compare times everything drawn against what the GPU allocates, turn about,
 // and reports how far the two pictures differ beyond the scene's own motion.
+// --against=<dir> also compares each whole picture with an earlier run's, to
+// catch a change that alters both modes alike.
 // GPU time comes from timestamp queries, so it is not capped by vsync.
 // It still varies with other GPU work: run on a quiet machine.
 import { chromium } from "playwright-core";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CHROME, GPU_ARGS } from "../metrics/chrome.ts";
 
@@ -121,7 +123,7 @@ const difference = (a, b) =>
     }
     return { mean: sum / (p.length / 4), worst, over: (over / (p.length / 4)) * 100 };
   }, [a.toString("base64"), b.toString("base64")]);
-const whole = (on) => page.evaluate((on) => (watershed.stage.scene.userData.fullLand = on), on);
+const whole = (on) => page.evaluate((on) => (watershed.stage.scene.userData.fullDetail = on), on);
 
 const result = { url: url.href, backend, canvas: await page.evaluate(() => [view.width, view.height]), poses: {} };
 for (const name of Object.keys(poses)) {
@@ -158,9 +160,14 @@ for (const name of Object.keys(poses)) {
     await page.waitForTimeout(400);
     const c = await page.screenshot(out ? { path: join(out, `${name}-tiles.png`) } : {});
     entry.compare = { whole: least(full), tiles: least(tiled), motion: await difference(a, b), change: await difference(b, c) };
+    const earlier = flag("against") && join(flag("against"), `${name}-whole.png`);
+    if (earlier && existsSync(earlier)) {
+      entry.compare.earlier = await difference(readFileSync(earlier), a);
+      console.log(`   whole picture against ${earlier}: ${entry.compare.earlier.mean.toFixed(3)} mean, ${entry.compare.earlier.over.toFixed(2)}% over 8`);
+    }
     const { whole: w, tiles: t, motion, change } = entry.compare;
     console.log(
-      `   whole land ${w.gpu.toFixed(2)} ms, ${w.triangles} triangles | by tiles ${t.gpu.toFixed(2)} ms, ${t.triangles} triangles` +
+      `   everything ${w.gpu.toFixed(2)} ms | allocated ${t.gpu.toFixed(2)} ms` +
         ` | picture: scene motion alone ${motion.mean.toFixed(3)} mean, ${motion.over.toFixed(2)}% over 8; whole to tiles ${change.mean.toFixed(3)} mean, ${change.over.toFixed(2)}% over 8`,
     );
   }

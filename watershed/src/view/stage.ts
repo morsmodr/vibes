@@ -6,6 +6,8 @@ import { passTitle } from "./title.ts";
 import { course } from "./approach.ts";
 import { descent, firstPaint, matchEye } from "./flyover.ts";
 import { frameBudget } from "./resolution.ts";
+import { allocation } from "./allocate.ts";
+import { allocationView } from "./allocationView.ts";
 import { basin, study, integrated } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
 
@@ -34,7 +36,9 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   if (!study) await yieldTask();
   // ?gpu-time records GPU time per frame at a fixed resolution, for checks.
   const timed = new URLSearchParams(location.search).has("gpu-time");
-  const renderer = new THREE.WebGPURenderer({ canvas, antialias: !integrated, forceWebGL: !gpu, trackTimestamp: timed });
+  // ?allocation shows what the GPU chose to draw.
+  const shown = new URLSearchParams(location.search).has("allocation");
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: !integrated, forceWebGL: !gpu, trackTimestamp: timed || shown });
   if (!study && !gpu) await yieldTask();
   await renderer.init();
   const fallback = !("isWebGPUBackend" in renderer.backend);
@@ -146,6 +150,10 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   Object.assign(sun.shadow.camera, { left: -SIZE * 0.6, right: SIZE * 0.6, top: SIZE * 0.6, bottom: -SIZE * 0.6, far: SIZE * 3 });
   sun.shadow.bias = -0.0005;
   scene.add(sun);
+  // WebGPU decides on the GPU what each frame draws. WebGL2 draws everything.
+  const allocated = fallback ? undefined : allocation(renderer, scene);
+  scene.userData.allocation = allocated;
+  if (allocated && shown) allocationView(renderer, allocated);
 
   // The sun changes intensity but never direction. Keep the shadow map
   // until a caster appears, disappears, moves or is reshaped by the brush.
@@ -280,6 +288,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       scene.userData.firstWater?.();
       if (scene.userData.firstWater) return;
       scene.userData.clearSites?.();
+      allocated?.scan();
       refit?.();
       if (groundAt) {
         const d = camera.position.distanceTo(controls.target);
@@ -298,8 +307,9 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       // The overlap is temporary. Sampling it as gameplay pressure
       // resizes the backing store right as the title passes overhead.
       if (!fly) budget?.sample(performance.now());
+      allocated?.frame(camera, scene.userData.fullDetail);
       renderer.render(scene, camera);
-      if (timed) void renderer.resolveTimestampsAsync("render");
+      if (timed || shown) void renderer.resolveTimestampsAsync("render");
       return true;
     },
   };
