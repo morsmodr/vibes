@@ -55,7 +55,8 @@ After that every push to `main` publishes. A Pages site is public even when the 
 - Moving between apps, the next app rises over the one on screen behind a rough edge (`front.svg`, a ramp to the
   page colour broken up by noise and grain), while the one on screen sinks back at a quarter of the page's speed.
   It is driven by the scroll position, so it follows a wheel or trackpad exactly, both ways, and it only moves layers.
-- On a touch screen a swipe moves a whole app at once, like a page, with none of that.
+- On a touch screen a swipe moves a whole app at once, like a page, with none of that. The apps scroll inside a
+  frame fixed to the screen, so the browser's bars stay put.
 - A name in the list goes straight to its app, sliding the two screens past as one piece.
 - The next app starts playing as soon as Chrome knows a scroll will land on it, and the apps either side start loading.
 
@@ -85,5 +86,10 @@ After that every push to `main` publishes. A Pages site is public even when the 
 - **The font is not trimmed.** It already holds only Latin letters. Trimming it to the characters the page could use
   saved 9 to 15 KB of 131 KB.
 - **No front on touch screens.** On a phone the edge and the sinking got in the way of a plain swipe between apps.
+- **On a touch screen the apps scroll inside `<main>`, not the page.** When the page scrolled, Chrome on an iPhone
+  hid its bars during a swipe and every app grew from 713 to 758 pixels. Recorded frame by frame on the phone, the
+  swipe crawled at a pixel a frame or less for half a second, short of the new end, then jumped 79 pixels in one
+  frame. Inside a fixed `<main>` the window height never changed in 6 swipes and each one glided to its end.
+  The cost: the bars no longer hide on a phone.
 - **The wheel.** One notch of a mouse wheel is shorter than half a screen, so the browser snaps it back.
   The script finishes the move instead.

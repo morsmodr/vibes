@@ -45,14 +45,17 @@ function show() {
 // The app on screen. Chrome says which app a scroll will settle on as soon as it knows (a swipe that
 // will carry on, a key, a wheel notch), so the next app is already playing when it arrives.
 // Elsewhere, and after every scroll, it is the app nearest the top of the window.
-function settle(panel = panels.reduce((a, b) => Math.abs(b.offsetTop - scrollY) < Math.abs(a.offsetTop - scrollY) ? b : a)) {
+// On a touch screen the apps scroll inside <main> (see style.css), elsewhere the page does, so the position is
+// the sum of the two. Scroll events from <main> do not bubble, so they are caught on the way down.
+const scrolled = () => scrollY + panels[0].parentElement.scrollTop;
+function settle(panel = panels.reduce((a, b) => Math.abs(b.offsetTop - scrolled()) < Math.abs(a.offsetTop - scrolled()) ? b : a)) {
   if (panel === current || !panels.includes(panel)) return;
   current = panel;
   show();
 }
-for (const type of ["scrollsnapchanging", "scrollsnapchange"]) document.addEventListener(type, (event) => settle(event.snapTargetBlock));
-addEventListener("scrollend", () => settle());
-addEventListener("scroll", () => { if (!("onscrollsnapchanging" in window)) settle(); }, { passive: true });
+for (const type of ["scrollsnapchanging", "scrollsnapchange"]) addEventListener(type, (event) => settle(event.snapTargetBlock), true);
+addEventListener("scrollend", () => settle(), true);
+addEventListener("scroll", () => { if (!("onscrollsnapchanging" in window)) settle(); }, { passive: true, capture: true });
 addEventListener("load", () => settle());
 
 // A name in the list goes straight to its app.
