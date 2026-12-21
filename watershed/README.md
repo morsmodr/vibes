@@ -1,16 +1,16 @@
 # Watershed
 
-A daily water game. Everyone gets the same valley and the same year of weather, shapes the land, plants fields and watches where the water goes.
-
-Plan spring, summer and autumn at your own pace. Start each season below its weather heading to watch about 20 seconds of water flow. At year-end you can copy your score.
+A shared year in a living valley. For the January 3, 2027 demo, choose a dam crossing and raise homes before the weather turns. Five farms already work the river.
 
 ## Read first
 
-- [BRIEF.md](BRIEF.md): what the game is for, what good looks like, and who owns which files. Read it before any work.
-- [AGENTS.md](AGENTS.md): how agents coordinate.
-- [DESIGN.md](DESIGN.md): what was measured and decided.
+1. [BRIEF.md](BRIEF.md) sets production goals and file ownership. Read it before any work.
+2. [GAME-DESIGN.md](design/GAME-DESIGN.md) is the approved reference for play, scoring, evidence and open questions.
+3. [AGENTS.md](AGENTS.md) explains coordination. [DESIGN.md](DESIGN.md) preserves the decision and measurement history.
 
-## Run
+## Run the earlier build
+
+At `ba4dd6a5`, the game still uses earthworks, planting, seasonal planning, manual sandbags and an earth tiebreak. The controls below describe that revision. They are superseded for the demo.
 
 ```bash
 npm install

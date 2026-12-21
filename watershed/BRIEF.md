@@ -2,15 +2,13 @@
 
 Read this before any work in `watershed/`. It says what the game is for and what good looks like.
 
-- `AGENTS.md` says how agents coordinate.
-- `DESIGN.md` records what was measured and decided.
-- When this file and older notes disagree, this file wins. Tell your human about the disagreement.
+- [Game design](design/GAME-DESIGN.md) defines the approved player experience for January 3, 2027. Follow it for play, scoring and validation. This brief governs production requirements.
+- [AGENTS.md](AGENTS.md) governs coordination. [DESIGN.md](DESIGN.md) records decisions and measurements.
+- These requirements supersede older notes, issue examples and mockup controls. Tell your human about disagreements. The [README](README.md) identifies what the earlier build implements.
 
 ## The game
 
-It is called **Watershed, Year N**. Each day is one year: Year 1 was 20 December 2026 (UTC), and the number goes up by one each UTC day.
-
-Every day, everyone gets the same valley and the same year of weather. You shape the land and plant fields before each season, then watch the water decide. At the end you paste your result to friends who played the same valley.
+**Watershed, Year N** gives everyone one valley and one year of weather per UTC day. Read old flood marks, choose where to hold water for five farms and decide which of five homes to raise. Commit once and watch the consequences together.
 
 It has to be five things. Each has a test.
 
@@ -18,23 +16,18 @@ It has to be five things. Each has a test.
 | --- | --- |
 | Simple | A new player makes a move that matters within 30 seconds, without reading anything |
 | Engaging | People play again the next day |
-| Challenging | No single layout wins on every seed, and a skilled player beats a careful one |
+| Challenging | Reading the clues beats a simple strategy across varied valleys, and players can explain their losses |
 | Beautiful | A screenshot from any moment of a run is worth sending to someone |
 | Fun | A playtester asks to play again without being asked |
 
 ## One year, start to finish
 
-1. **Arrive.** The camera comes down through cloud into today's valley.
-2. **Plan spring.** Read the year's weather. Dig, fill and plant fields. Earth is limited.
-3. **Start spring.** The controls leave the screen and the season plays in about 20 seconds.
-4. **Plan and play summer, then autumn.** The land and the fields carry over.
-5. **Result.** Harvest, homes kept dry, and one sentence for each loss. Copy the result and paste it to a friend.
+1. **Arrive.** Descend through cloud. Frame the homes, working farms and viable crossings.
+2. **Plan once.** Compare the forecast with old stains. Preview one dam and decide how to use the valley’s one or two foundations. Allow free changes.
+3. **Start year.** Withdraw the controls. Play spring, summer and autumn continuously at about 20 seconds each. Show the automatic autumn release.
+4. **Result.** Show homes kept, then grain, with one sentence per loss. Keep the valley available for inspection, sharing and replay.
 
-- **At stake:** five homes that belong to the valley, and up to five fields the player plants.
-- **Score order:** homes saved, then harvest, then least earth moved (`compareScores` in `src/daily.ts`).
-- **Fair for everyone:** every game, today's valley and practice alike, runs the 256×256 CPU simulation on every device. The GPU only draws (issues 10 to 14).
-- **The water does not step while the player plans.** Otherwise the result would depend on how long someone took. It must still look alive, through drawn motion only.
-- **Practice is unlimited** on other seeds. The first run of the day is recorded.
+Run the 256×256 CPU simulation on every device, including practice. The GPU only draws (issues 10 to 14). During planning, draw motion without stepping the water. Keep the first daily score distinct from retries and unlimited practice.
 
 ## Rules we hold to
 
@@ -43,18 +36,16 @@ In priority order. When two conflict, the earlier one wins.
 1. **The water is the game.** Every rule is something the water visibly does.
 2. **State lives on the land.** If the player cannot see it, it is not in the game. Field health, fertile ground and danger show on the terrain, not in text.
 3. **See it coming, commit, watch.** The forecast is always visible. Every loss is explained by something the player saw.
-4. **Every choice costs.** Earth is limited. Safe ground is poor ground.
-5. **Same for everyone.** The same seed and the same edits give the same result on every device.
-6. **Honest physics.** Water is conserved and moves at a believable speed. A target is what we want, not the last measurement. Example: the dam-break front runs at 0.559 of the ideal speed (`DESIGN.md`). That is a gap to close, not a pass.
+4. **Every choice costs.** Choosing a pool gives up another crossing. Each foundation can protect only one doorway.
+5. **Same for everyone.** The same challenge version, seed and final choices give the same result on every device.
+6. **Honest physics.** Water is conserved and moves at a believable speed. A target is what we want, not the last measurement. Example: the December 19 dam-break measurement ran at 0.559 of the ideal speed (`DESIGN.md`). That is a gap to close, not a pass.
 7. **A landscape, not a model.** See "The look".
 8. **Only what is needed on screen.** See "The interface".
 9. **60 frames per second,** on a laptop and on a phone.
 
 ## The look
 
-The target is `design/target-frame.html`. Open it in a browser, and add `#watch` or `#result` to the address for the other two states. The same frames are saved as `design/target-desktop-plan.jpg`, `design/target-desktop-watch.jpg`, `design/target-desktop-result.jpg` and `design/target-phone-plan.jpg`.
-
-It is a 2D painting of the intent. Match the feeling, not the pixels.
+Use [the target frame](design/target-frame.html) for the painting, light and composition. Open it in a browser and add `#watch` or `#result` for the other states. See also the [desktop plan](design/target-desktop-plan.jpg), [watch](design/target-desktop-watch.jpg), [result](design/target-desktop-result.jpg) and [phone plan](design/target-phone-plan.jpg). The controls and field flags in these paintings belong to the earlier design.
 
 - **We are looking down through a gap in the cloud** at one stretch of a much larger country.
 - **Land fills the screen from edge to edge** and runs to the horizon. Far ranges fade into haze. Nothing floats, nothing has an edge wall, and no empty sky shows beside or below the valley.
@@ -70,7 +61,7 @@ It is a 2D painting of the intent. Match the feeling, not the pixels.
 
 Every game runs the 256×256 CPU simulation. Build the look on that: 256×256 heights and depths, drawn smooth on the GPU.
 
-In today's build these work against the look: the earth walls around the map (`skirtMesh`), flat shading, colours picked by height thresholds (`cellColor`), a single flat sky colour, and rain shown only as a greyer sky. The first three are in `src/view/land.ts`, the sky and rain in `src/view/stage.ts`.
+Check for edge walls, flat shading, altitude bands, a single flat sky colour and rain conveyed by greying the sky alone. All work against the look.
 
 ## The interface
 
@@ -83,19 +74,19 @@ The land carries the colour. The interface is ink on cloud, plus one pink.
 | Meltwater | `#5fa9b3` | Water arriving |
 | Wheat | `#d7b24a` | Water leaving, dry ground |
 | Sun | `#ffe9b5` | Light shafts, glint on water |
-| Flag pink | `#ff4f93` | Everything the player does: field flags, cursor, playhead, the one button |
+| Flag pink | `#ff4f93` | Everything the player does: selected crossing, raised homes, cursor, playhead, the one button |
 
 - **Type:** National Park for things people made (numbers, tools, buttons). Newsreader italic for water and weather words, as maps set water names in italic. Bundle both with the game. Check their licence files first.
 - **Top of the screen:** the day on the left, with the season and its weather under it as one phrase ("Autumn storm"). The five homes and the harvest on the right.
-- **Bottom of the screen:** a band of cloud holding the tools, the earth left and one button.
+- **Bottom of the screen:** a band of cloud showing remaining foundations and one Start year button.
 - **The year:** one curve under the controls. Rain rises above the line, drying falls below it. It is drawn from the real rates in `src/weather.ts`.
-- **While a season plays:** the controls leave. Only the curve, the homes and the harvest stay.
+- **While the year plays:** the controls leave. Only the curve, the homes and the harvest stay.
 - **At the end:** the cloud rises and the year is read back on it.
-- **Fields carry a pink flag.** Homes do not, because the player did not place them.
-- **Three tools: Dig, Fill, Plant a field.** The left button or one finger uses the tool. The right button or two fingers turn the view. A field is planted on release, so a pinch never plants one.
+- **The land shows the plan.** Keep all five farms visible. Show the selected dam, raised steps and old flood lines. Show risk through current and crop posture. Keep the gate visible as autumn begins.
+- **Tap or left-click** a crossing to select or move the dam and a home to toggle its foundation. Right drag or two fingers turn the view. A pinch never changes the plan. During play, looking around cannot change the result.
 - **What has happened fades on the year curve.** What is coming stays clear.
 - **No cards, panels or pill buttons.** No debug text unless the address has `?debug`.
-- **Words:** sentence case and plain verbs. A button says what it does ("Start spring", "Copy result"). The same action keeps the same name everywhere.
+- **Words:** sentence case and plain verbs. A button says what it does ("Start year", "Copy result"). The same action keeps the same name everywhere.
 - **Motion marks change.** Nothing moves for decoration. Honour the reduced-motion setting.
 - **It works on a phone,** by touch, at 390 px wide.
 
@@ -113,21 +104,21 @@ Take screenshots from the default camera on seeds 42, 777 and 5 (`?seed=42`), in
 
 ## Three streams
 
-Three agents work at the same time. Each stream owns its files, and only that stream edits them.
+Three streams can work concurrently. Check live reservations before editing. Each stream owns its files, and only that stream edits them.
 
 | Stream | Agent | Owns |
 | --- | --- | --- |
-| 1. Rules | Claude, rules session | `src/game.ts`, `src/farms.ts`, `src/weather.ts`, `src/daily.ts`, `src/fertility.ts`, `src/random.ts`, new rule modules such as `src/earthworks.ts` and `src/houses.ts`, `tests/`, `metrics/` except `metrics/postcards.ts` |
+| 1. Rules | Claude, rules session | `src/game.ts`, `src/farms.ts`, `src/weather.ts`, `src/daily.ts`, `src/fertility.ts`, `src/random.ts`, `src/earthworks.ts`, `src/houses.ts`, `src/year.ts`, `src/tuning.ts`, new rule modules, `tests/`, `metrics/` except `metrics/postcards.ts` |
 | 2. View | Codex | `src/view/stage.ts`, `src/view/land.ts`, `src/view/water.ts`, any new file in `src/view/` except `markers.ts`, `src/terrain.ts`, `src/sim.ts`, `src/gpu/`, `gpu.html`, `look.html`, `metrics/postcards.ts` |
 | 3. Interface | Claude, interface session | `src/main.ts`, `src/contract.ts`, `src/sim.worker.ts`, `src/hud/`, `src/view/markers.ts`, `src/style.css`, `index.html`, `package.json`, `README.md`, `BRIEF.md`, `design/` |
 
 **Stream 1, Rules.** The year as rules that run with no browser.
-- Three seasons with a planning stop before each.
-- An earth budget (issue 12), five homes (issue 13), and fertile floodplains wired into harvest.
-- Each loss carries a sentence saying what caused it.
-- The result, the share text and a replay (seed plus edits).
-- A season that plays in about 20 seconds. At 0.7 ms per step, the 24,000 steps of today's season take about 17 seconds of CPU alone, so a season needs fewer steps.
-- A bot scorecard that shows no single layout wins on every seed.
+- One reversible planning phase, then three continuous seasons with automatic autumn release.
+- Five homes, five established farms, distinct dam sites and limited raised floors. Fertile floodplains count toward harvest.
+- One sentence per loss. Compare homes first, then unrounded grain. Preserve ties.
+- Reproducible daily history, sharing and replay from the versioned challenge and final plan.
+- About 20 seconds per season. Measure on the current solver and retain physical accuracy.
+- A bot scorecard that checks whether reading visible clues helps across valleys. Follow the locked test in the game design.
 
 **Stream 2, View.** Everything in "The look".
 - Terrain carved by an erosion pass when the world is generated. It lands first, because the rules are tuned on the terrain.
@@ -138,8 +129,8 @@ Three agents work at the same time. Each stream owns its files, and only that st
 - `look.html`, a page that shows the view without the game, for fast iteration.
 
 **Stream 3, Interface.** Everything in "The interface", and the wiring.
-- The screen from the target frame: the year curve, tools, earth, the one button, the result.
-- Flags, homes and the cursor on the land.
+- Keep the target frame’s composition with the year curve, remaining foundations, Start year and the result.
+- Crossings, previews, flood evidence, farms and raised homes on the land.
 - Mouse and touch input (issue 8), the arrival, and `?debug`.
 - Connecting stream 1's rules and stream 2's view in `src/main.ts`.
 
@@ -158,13 +149,13 @@ Three agents work at the same time. Each stream owns its files, and only that st
 
 ## Milestone 1: today's year
 
-Done when a person can do all of this at one address, on a laptop and on a phone, before the Jan 3 demo call.
+Done when a person can do all of this at one address, on a laptop and on a phone, before the January 3, 2027 demo call.
 
 1. Arrive through cloud into today's valley, lit by a low sun, with the landscape running to the horizon.
-2. Plan and play three seasons with limited earth, five homes and up to five fields.
-3. Read the result on the rising cloud, with a sentence for each loss.
-4. Copy the result. A second person who makes the same edits gets the same result.
-5. The game holds 60 frames per second throughout.
+2. Make a consequential choice unaided within 30 seconds. Commit one plan and follow the water through three seasons without another stop.
+3. Read the result on the rising cloud, understand each loss and revisit the affected place.
+4. Copy the result and retry without losing the first score. A second person with the same challenge and plan gets the same result.
+5. Sustain 60 frames per second throughout. Check human replay and return separately from the simulation targets in the game design.
 
 ## Later, not now
 
