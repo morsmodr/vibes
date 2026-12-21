@@ -69,11 +69,16 @@ if (!isMainThread) {
   mkdirSync(folder, { recursive: true });
   if (process.argv.includes("--pool")) report(await collect([...new Set(development)]));
   else if (process.argv.includes("--publish")) {
-    const levels = [...new Set([...development, ...Array.from({ length: 100 }, (_, i) => date(i))])]
-
-      .map(load)
-      .filter((r) => r.level)
-      .map((r) => r.level);
+    // Use exactly the survey horizon, including the ordered continuation.
+    // Incomplete runs must never silently produce a smaller calendar.
+    const levels = [...new Set(development)].map(load).flatMap((r) => r.level ?? []);
+    for (let i = 0, accepted = 0; i < 100 || accepted < 20; i++) {
+      const { level } = load(date(i));
+      if (level) {
+        levels.push(level);
+        accepted++;
+      }
+    }
     if (!levels.length) throw Error("Empty survey");
     writeFileSync("src/reach/levels.json", JSON.stringify({ version, levels }) + "\n");
     console.log(

@@ -24,6 +24,8 @@ test("UTC assignment, practice isolation and demo fallback", () => {
   assert.equal(resolve(20270103, true).daily, null);
   assert(!valid(resolve(42, true), a));
   assert.match(share(m, { homesSaved: 4, harvest: 1 }), /^Watershed, Year 15/);
+  assert(levels.some((l) => l.sites.length === 3));
+  assert.equal(new Set(levels.map((l) => l.seed)).size, levels.length);
   for (const l of levels) {
     assert.equal(l.homes.length, 5);
     assert.equal(l.farms.length, 5);
