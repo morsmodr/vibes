@@ -4,6 +4,7 @@ import { enlargement, hostDisplayRadius, planetDisplayRadius } from "../astronom
 import { length, sunToGalacticCentre } from "../astronomy/frames";
 import { dateFromJulian, julianDate, positionAt } from "../astronomy/kepler";
 import type { PlanetarySystem } from "../astronomy/system";
+import { PanHint } from "./pan-hint";
 import {
   clampJd, SPEEDS, type CameraInput, type CameraView, type SimulationClock,
 } from "./simulation";
@@ -44,6 +45,7 @@ export function Viewer({ system, breadcrumb }: { system: PlanetarySystem; breadc
     input.current.level += 1;
   };
   const [ready, setReady] = useState(false);
+  const surface = useRef<HTMLDivElement>(null);
   const mac = ready && /Mac/i.test(navigator.platform);
   const [view, setView] = useState<CameraView>({ selectedId: "host", mode: "free" });
   const { selectedId } = view;
@@ -129,7 +131,7 @@ export function Viewer({ system, breadcrumb }: { system: PlanetarySystem; breadc
 
   return (
     <main className="fixed inset-0 overflow-hidden bg-black text-gray-100">
-      <div className="absolute inset-0">
+      <div ref={surface} className="absolute inset-0">
         {support === "supported" && ready ? (
           <Suspense fallback={<CenteredNote>Loading the Solar System…</CenteredNote>}>
             <SolarSystemScene
@@ -169,6 +171,7 @@ export function Viewer({ system, breadcrumb }: { system: PlanetarySystem; breadc
       </header>
 
       <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-30 space-y-2 p-4">
+        {support === "supported" && <PanHint surface={surface} mac={mac} />}
         <nav aria-label="Bodies" className="pointer-events-auto flex flex-wrap gap-1.5">
           {[{ id: "host", name: system.host.name }, ...system.planets].map((body) => (
             <button
