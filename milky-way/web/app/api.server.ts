@@ -3,11 +3,32 @@
  * Keep API_BASE_URL here so route modules do not hard-code the backend host.
  */
 
+import { solarSystemSchema } from "./astronomy/system";
+
 export const API_BASE_URL =
   process.env.API_BASE_URL ?? "http://127.0.0.1:8000";
 
 const HEALTH_TIMEOUT_MS = 5_000;
 const GAIA_TIMEOUT_MS = 60_000;
+
+export async function fetchSolarSystem(signal: AbortSignal) {
+  try {
+    const response = await fetch(`${API_BASE_URL}/solar-system`, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+    });
+    if (!response.ok) {
+      return { error: `Solar System data unavailable (HTTP ${response.status}).` } as const;
+    }
+    const result = solarSystemSchema.safeParse(await response.json());
+    if (!result.success) {
+      return { error: "The API returned an incomplete or invalid Solar System." } as const;
+    }
+    return { system: result.data } as const;
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return { error: "Could not load the Solar System. Check that the Milky Way API is running." } as const;
+  }
+}
 
 export type HealthOk = { ok: true; status: string };
 export type HealthError = { ok: false; error: string };

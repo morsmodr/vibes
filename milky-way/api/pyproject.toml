@@ -5,8 +5,12 @@ description = "Milky Way API — Gaia archive sample service"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "astropy>=8.0.3",
     "astroquery>=0.4.12",
+    "beautifulsoup4>=4.15.0",
     "fastapi>=0.168.1",
+    "numpy>=2.4.6",
+    "requests>=2.34.2",
     "uvicorn[standard]>=0.57.0",
 ]
 
