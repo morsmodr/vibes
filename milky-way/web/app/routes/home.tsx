@@ -1,4 +1,4 @@
-import { Form, useNavigation } from "react-router";
+import { Form, Link, useNavigation } from "react-router";
 
 import type { Route } from "./+types/home";
 import { fetchGaiaSample, fetchHealth } from "../api.server";
@@ -43,6 +43,16 @@ export default function Home({
         <h1 className="text-3xl font-semibold tracking-tight">Milky Way</h1>
         <p className="text-gray-600 dark:text-gray-300">
           API health loads with the page. Gaia is queried only when you ask.
+        </p>
+        <p>
+          <Link
+            to="/solar-system"
+            className="text-sm font-medium text-sky-700 underline underline-offset-4 hover:text-sky-900 dark:text-sky-300 dark:hover:text-sky-100"
+          >
+            {navigation.location?.pathname === "/solar-system"
+              ? "Loading the Solar System catalogue…"
+              : "Open the Solar System prototype →"}
+          </Link>
         </p>
       </header>
 
