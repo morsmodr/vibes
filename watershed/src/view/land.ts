@@ -5,6 +5,7 @@ import { contacts } from "./contact.ts";
 import { relief } from "./relief.ts";
 import { bearing, pitch } from "./light.ts";
 import { surveyedLand, sampleSurvey } from "./surveyedLand.ts";
+import { landDetail } from "./terrainDetail.ts";
 import type { Survey } from "../reach/survey.ts";
 import { detailed } from "./studyMode.ts";
 import { basin, study, key } from "./place.ts";
@@ -151,6 +152,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     const rock = survey ? surveyedLand(geometry, survey, n) : yield* relief(geometry, n, waterDepth, cell, key, basin, detailed);
     slopeMesh = rock;
     mesh.geometry = rock.geometry;
+    if (survey) landDetail(scene, mesh, n);
     scene.add(stones.mesh, trees.mesh, trees.brush);
     const debris = stones.mesh;
     footprints.update(stand.mesh, stand.brush, debris);

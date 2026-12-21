@@ -32,12 +32,14 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   const tasks = (globalThis as { scheduler?: { yield?(): Promise<void> } }).scheduler;
   const yieldTask = () => tasks?.yield?.() ?? new Promise<void>(resolve => setTimeout(resolve, 0));
   if (!study) await yieldTask();
-  const renderer = new THREE.WebGPURenderer({ canvas, antialias: !integrated, forceWebGL: !gpu });
+  // ?gpu-time records GPU time per frame at a fixed resolution, for checks.
+  const timed = new URLSearchParams(location.search).has("gpu-time");
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: !integrated, forceWebGL: !gpu, trackTimestamp: timed });
   if (!study && !gpu) await yieldTask();
   await renderer.init();
   const fallback = !("isWebGPUBackend" in renderer.backend);
   if (!study && fallback) await yieldTask();
-  const budget = integrated ? frameBudget(renderer) : undefined;
+  const budget = integrated && !timed ? frameBudget(renderer) : undefined;
   if (!budget) renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -297,6 +299,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       // resizes the backing store right as the title passes overhead.
       if (!fly) budget?.sample(performance.now());
       renderer.render(scene, camera);
+      if (timed) void renderer.resolveTimestampsAsync("render");
       return true;
     },
   };

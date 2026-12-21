@@ -407,6 +407,14 @@ const timing = { frameMs: 0, target: 0, lagMs: 0, drawAgeMs: 0, computeLag: 0, s
   get fps() {
     return fps;
   },
+  /** GPU time of the last resolved frame in ms, with ?gpu-time. */
+  get gpuMs() {
+    return renderer.info.render.timestamp;
+  },
+  /** The live scene, with ?gpu-time, for cost checks. */
+  get stage() {
+    return params.has("gpu-time") ? { scene, camera, controls, renderer } : undefined;
+  },
   get game() {
     return interactive ? game : null;
   },
