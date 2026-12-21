@@ -19,6 +19,7 @@ export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
   // Share the rows among the spare cores, leaving one for this page and one for the water.
   const parts = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 2));
   const built: Tiles[] = [], begun = performance.now();
+  const channels = Array.from({ length: parts - 1 }, () => new MessageChannel());
   for (let part = 0; part < parts; part++) {
     const worker = new Worker(new URL("./terrainDetail.worker.ts", import.meta.url), { type: "module" });
     worker.onerror = () => worker.terminate();
@@ -29,8 +30,15 @@ export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
       performance.measure("land tiles", { start: begun, detail: { parts } });
       start(joinTiles(built), allocation);
     };
-    // Copies, so the workers read the mesh as surveyed while edits continue here.
-    worker.postMessage({ position: position.array.slice(), normal: normal.array.slice(), indices: full.index!.array, n, part, parts });
+    if (part) {
+      const port = channels[part - 1].port2;
+      worker.postMessage({ port, part, parts }, [port]);
+      continue;
+    }
+    // One copy, moved rather than cloned, so the workers read the mesh as surveyed while edits continue here.
+    const ports = channels.map((c) => c.port1);
+    const job = { position: position.array.slice(), normal: normal.array.slice(), indices: (full.index!.array as Uint32Array).slice(), n, part, parts, ports };
+    worker.postMessage(job, [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports]);
   }
 
   function start(tiles: Tiles, { view, add, counts, land }: Allocation) {

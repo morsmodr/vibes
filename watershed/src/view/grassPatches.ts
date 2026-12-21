@@ -1,16 +1,20 @@
 import * as THREE from "three/webgpu";
 import { study } from "./place.ts";
 import type { Rect } from "../terrain.ts";
+import type { Allocation } from "./allocate.ts";
 
 // Immutable source clumps, grouped by 8 x 8 world patches. Only blades
 // are culled here. Rock and tree casters stay in the cached sun view.
 export function* grassPatches(scene: THREE.Scene, mesh: THREE.InstancedMesh, ids: number[], n: number) {
+  // Before the first yield, so the GPU allocation never takes grass as a plain mesh.
+  mesh.userData.blades = true;
   const size = 8,
     columns = n / size;
   const groups = new Map<number, { bounds: THREE.Box3; largest: number; ids: number[] }>();
   const src = mesh.instanceMatrix.array.slice(0, ids.length * 16);
   const colors = mesh.instanceColor!.array.slice(0, ids.length * 3);
-  const radius = new Float32Array(ids.length);
+  // Sized to the mesh, so the GPU can read it with the matrices.
+  const radius = new Float32Array(mesh.instanceMatrix.count);
   const point = new THREE.Vector3();
   for (let j = 0; j < ids.length; j++) {
     if (j % 4096 === 0) yield;
@@ -30,6 +34,24 @@ export function* grassPatches(scene: THREE.Scene, mesh: THREE.InstancedMesh, ids
     group.largest = Math.max(group.largest, radius[j]);
   }
   for (const g of groups.values()) g.bounds.expandByScalar(0.85);
+  const cleared = [0, 0];
+  // With WebGPU the same rule runs on the GPU for every blade, each frame.
+  const allocation = scene.userData.allocation as Allocation | undefined;
+  if (allocation && !study) {
+    const sizes = new THREE.StorageBufferAttribute(radius, 1);
+    mesh.count = ids.length;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    allocation.grass(mesh, sizes);
+    return {
+      mesh,
+      patch(rect: Rect) {
+        if (!clear(rect)) return;
+        sizes.addUpdateRange(cleared[0], cleared[1] - cleared[0] + 1);
+        sizes.needsUpdate = true;
+      },
+    };
+  }
   const frustum = new THREE.Frustum(),
     view = new THREE.Matrix4(),
     last = new THREE.Matrix4();
@@ -93,19 +115,30 @@ export function* grassPatches(scene: THREE.Scene, mesh: THREE.InstancedMesh, ids
   return {
     mesh,
     patch(rect: Rect) {
-      for (let z = Math.floor((rect.y0 - 1) / size); z <= Math.floor((rect.y0 + rect.h) / size); z++)
-        for (let x = Math.floor((rect.x0 - 1) / size); x <= Math.floor((rect.x0 + rect.w) / size); x++) {
-          const group = groups.get(z * columns + x);
-          if (!group) continue;
-          for (const j of group.ids) {
-            const u = (ids[j] % n) - rect.x0,
-              v = Math.floor(ids[j] / n) - rect.y0;
-            if (u >= -1 && u <= rect.w && v >= -1 && v <= rect.h && radius[j]) {
-              radius[j] = 0;
-              dirty = true;
-            }
-          }
-        }
+      if (clear(rect)) dirty = true;
     },
   };
+
+  /** Remove blades on edited ground. True when any went, with cleared the span of those that did. */
+  function clear(rect: Rect) {
+    let any = false;
+    cleared[0] = Infinity;
+    cleared[1] = -1;
+    for (let z = Math.floor((rect.y0 - 1) / size); z <= Math.floor((rect.y0 + rect.h) / size); z++)
+      for (let x = Math.floor((rect.x0 - 1) / size); x <= Math.floor((rect.x0 + rect.w) / size); x++) {
+        const group = groups.get(z * columns + x);
+        if (!group) continue;
+        for (const j of group.ids) {
+          const u = (ids[j] % n) - rect.x0,
+            v = Math.floor(ids[j] / n) - rect.y0;
+          if (u >= -1 && u <= rect.w && v >= -1 && v <= rect.h && radius[j]) {
+            radius[j] = 0;
+            any = true;
+            cleared[0] = Math.min(cleared[0], j);
+            cleared[1] = Math.max(cleared[1], j);
+          }
+        }
+      }
+    return any;
+  }
 }

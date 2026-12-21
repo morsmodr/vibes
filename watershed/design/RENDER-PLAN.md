@@ -1,6 +1,6 @@
 # Watershed rendering plan
 
-Status: direction set by Jugal on 2026-12-20. Steps 0 to 3 are built on branch `claude/land-lod` (issue 63), without occlusion and grass in step 3. Later steps are proposed, not approved one by one.
+Status: direction set by Jugal on 2026-12-20. Steps 0 to 3 are built on branch `claude/land-lod` (issue 63). Occlusion was measured and dropped. Later steps are proposed, not approved one by one.
 
 ## Goal
 
@@ -71,7 +71,7 @@ Each step ships on its own with before and after numbers from `checks/gpu-cost.m
 0. **GPU timers and a cost check.** Built: `?gpu-time`, `window.watershed.gpuMs`, `checks/gpu-cost.mjs`.
 1. **Land tiles with versions.** Built: `src/view/terrainDetail.build.ts`. See the results below.
 2. **Worker pool.** Built for the tile build: rows shared across (cores minus 2) workers, at most 6, joined in order. No job queue or upload allowance yet; they come with the first work that streams.
-3. **GPU picking.** Built: `src/view/allocate.ts` and `terrainDetail.ts`. Land tiles, trees, scrub, loose stone and rock draw through indirect draws chosen by compute each frame. WebGL2 draws everything. Still to do: grass, which culls and fades on the CPU, and occlusion behind terrain.
+3. **GPU picking.** Built: `src/view/allocate.ts` and `terrainDetail.ts`. Land tiles, trees, scrub, loose stone, rock and grass draw through indirect draws chosen by compute each frame. WebGL2 draws everything but grass, which keeps its CPU rule. Occlusion behind terrain was measured and dropped: at reachable camera angles the land hides 0.6 to 14% of itself and about 1% of trees.
 4. **Prediction.** The year simulated ahead at commit, and camera prediction.
 5. **Fine terrain per tile** near the camera, shared with the film export.
 6. **Fine water on the GPU** where water is on screen.
@@ -109,6 +109,13 @@ Alpine seed 42, 1280 x 800, WebGPU, load average 25 to 33 from other agents. "Ev
 - Tiles built in 1.5 s on 6 workers against 3.6 to 4.1 s on one, on the busy machine. The pooled build equals the single build table for table on seeds 42 and 7.
 - `?allocation` shows triangles drawn per object, each land tile shaded by the share of its triangles drawn, GPU time and the build.
 - Basin 7 runs without errors. `dam:play` passes at 59.9 fps.
+
+## What to do next
+
+The ground shader is now most of each frame: with a plain material on the land the landing frame fell from 22.2 to 7.7 ms. Two ways to cut it, which can combine:
+
+- **Temporal upscaling.** Draw at about 0.6 of the canvas and rebuild full resolution from previous frames, inside the existing resolution budget. Leaves `ground.ts` alone. Risks softness and ghosting on rain, water and swaying grass.
+- **Bake the ground.** Evaluate the slow, static part of the ground shader into a texture cache around the camera, refreshed in the background, and keep wetness, storm and wind live. The biggest saving and the AAA answer, but it restructures `ground.ts`, which other agents change daily and the film reads.
 
 ## Open decisions
 

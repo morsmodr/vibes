@@ -5,7 +5,7 @@
 // stay on SHADOW_LAYER for the cached shadow map, so shadows never depend
 // on where the camera was.
 import * as THREE from "three/webgpu";
-import { Fn, If, Return, atomicAdd, atomicStore, float, instanceIndex, max, storage, uint, uniform, uniformArray, vec3, vec4 } from "three/tsl";
+import { Fn, If, Return, atomicAdd, atomicStore, float, instanceIndex, mat4, max, min, storage, uint, uniform, uniformArray, vec3, vec4 } from "three/tsl";
 
 // Layer 1 is rain and smoke, which the main camera draws.
 export const SHADOW_LAYER = 2;
@@ -25,6 +25,8 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
     pixels: uniform(1),
     /** 1 draws everything, for comparisons. */
     full: uniform(0, "uint"),
+    /** Third row of the view matrix: depth along the view is -(dot(row.xyz, p) + row.w). */
+    depth: uniform(new THREE.Vector4()),
     plane: (k: number) => view.planes.element(k) as unknown as THREE.Node<"vec4">,
   };
   const passes: THREE.ComputeNode[] = [];
@@ -40,19 +42,24 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
   });
 
   /** Is a sphere at c with radius r in view and at least SMALLEST pixels across? */
-  const inView = (c: THREE.Node<"vec3">, r: THREE.Node<"float">) => {
-    let visible = view.full.equal(uint(1));
+  const inView = (c: THREE.Node<"vec3">, r: THREE.Node<"float">, frustumOnly = false) => {
     let inside: THREE.Node<"bool"> | undefined;
     for (let k = 0; k < 6; k++) {
       const plane = view.plane(k);
       const test = plane.xyz.dot(c).add(plane.w).greaterThanEqual(r.negate());
       inside = inside ? inside.and(test) : test;
     }
+    if (frustumOnly) return inside!;
     const large = r.mul(view.pixels).greaterThanEqual(max(c.sub(view.eye).length(), float(1)).mul(SMALLEST));
-    return visible.or(inside!.and(large));
+    return view.full.equal(uint(1)).or(inside!.and(large));
   };
 
-  function cull(mesh: THREE.InstancedMesh) {
+  /**
+   * Draw only the instances in view. With blades, each instance has a radius
+   * instead: it is drawn once it covers more than 0.72 pixels and grows to
+   * full size over the next 0.6 pixels, so grass thins with distance without popping.
+   */
+  function cull(mesh: THREE.InstancedMesh, blades?: THREE.StorageBufferAttribute) {
     culled.add(mesh);
     if (!mesh.matrixWorld.equals(new THREE.Matrix4())) return;
     const capacity = mesh.instanceMatrix.count, source = mesh.geometry;
@@ -90,16 +97,30 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
     const reset = Fn(() => {
       atomicStore(counter.element(1), uint(0));
     })().compute(1);
+    const size = blades && storage(blades, "float", capacity).toReadOnly();
     const pass = Fn(() => {
       If(instanceIndex.greaterThanEqual(count), () => {
         Return();
       });
       const m = from.element(instanceIndex).toVar();
-      const c = m.mul(vec4(centre, 1)).xyz;
-      const scale = max(m.mul(vec4(1, 0, 0, 0)).xyz.length(), max(m.mul(vec4(0, 1, 0, 0)).xyz.length(), m.mul(vec4(0, 0, 1, 0)).xyz.length()));
-      If(inView(c, radius.mul(scale)), () => {
+      const column = (k: number) => m.mul(vec4(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0, k === 3 ? 1 : 0));
+      let c: THREE.Node<"vec3">, r: THREE.Node<"float">, shown: THREE.Node<"bool">, drawn: THREE.Node<"mat4"> = m;
+      if (size) {
+        c = column(3).xyz;
+        r = float(0.85);
+        const depth = view.depth.xyz.dot(c).add(view.depth.w).negate();
+        const px = size.element(instanceIndex).mul(view.pixels).div(max(depth, float(0.1))).toVar();
+        const fade = min(px.sub(0.72).mul(1.67), float(1));
+        shown = px.greaterThan(0.72).and(inView(c, r, true));
+        drawn = mat4(column(0).mul(fade), column(1).mul(fade), column(2).mul(fade), column(3));
+      } else {
+        c = m.mul(vec4(centre, 1)).xyz;
+        r = radius.mul(max(column(0).xyz.length(), max(column(1).xyz.length(), column(2).xyz.length())));
+        shown = inView(c, r);
+      }
+      If(shown, () => {
         const slot = atomicAdd(counter.element(1), uint(1)).toVar();
-        to.element(slot).assign(m);
+        to.element(slot).assign(drawn);
         if (tint && tinted) {
           const at = instanceIndex.mul(3);
           tinted.element(slot).assign(vec3(tint.element(at), tint.element(at.add(1)), tint.element(at.add(2))));
@@ -134,7 +155,11 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
     scan() {
       for (const object of scene.children)
         if (object instanceof THREE.InstancedMesh && !culled.has(object) && CULLED.has(object.name) &&
-            object.instanceMatrix.usage !== THREE.DynamicDrawUsage) cull(object);
+            !object.userData.blades && object.instanceMatrix.usage !== THREE.DynamicDrawUsage) cull(object);
+    },
+    /** Take over grass, whose blades thin by their radius on screen. */
+    grass(mesh: THREE.InstancedMesh, radius: THREE.StorageBufferAttribute) {
+      cull(mesh, radius);
     },
     /** Decide this frame's work from the camera. */
     frame(camera: THREE.PerspectiveCamera, full = false) {
@@ -143,6 +168,8 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
       view.eye.value.setFromMatrixPosition(camera.matrixWorld);
       view.pixels.value = renderer.getDrawingBufferSize(size).y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
       view.full.value = full ? 1 : 0;
+      const e = camera.matrixWorldInverse.elements;
+      view.depth.value.set(e[2], e[6], e[10], e[14]);
       for (const update of updates) update();
       if (passes.length) renderer.compute(passes);
       passes.push(...waiting.splice(0));
