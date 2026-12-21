@@ -36,4 +36,4 @@ export function eyeAt(ms: number, route: Course) {
   const back = Math.cos(tilt) * range;
   return { x: Math.sin(yaw) * back, y: cy + Math.sin(tilt) * range, z: Math.cos(yaw) * back, cx, cy, cz };
 }
-export type Surface = { heights: Float32Array; depth?: Float32Array; homes?: { x: number; y: number }[] };
+export type Surface = { landmarks?: { x:number; y:number; z:number }[]; heights: Float32Array; depth?: Float32Array; homes?: { x: number; y: number }[] };

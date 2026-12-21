@@ -53,6 +53,20 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
     const { lerp } = THREE.MathUtils;
     return lerp(lerp(data[a], data[a + stride], x - u), lerp(data[b], data[b + stride], x - u), z - v);
   }
+  // Outside both rows of outlet controls, the solver uses a pyramidal
+  // divide. Ease its dry flanks into the two actual bank profiles.
+  // Never move either control row or the playable bed.
+  function cornerHeight(i: number, j: number) {
+    const bed = outerBed![at(i, j)];
+    const x = THREE.MathUtils.clamp(i, 0, n - 1);
+    const z = THREE.MathUtils.clamp(j, 0, n - 1);
+    const a = Math.abs(i - x), b = Math.abs(j - z);
+    if (!a || !b) return bed;
+    const distance = Math.min(a, b);
+    const bank = THREE.MathUtils.lerp(outerBed![at(x, j)], outerBed![at(i, z)], a * a / (a * a + b * b));
+    const flank = bank + 0.18 * distance;
+    return THREE.MathUtils.lerp(Math.min(flank, bed), bed, THREE.MathUtils.smoothstep(distance, 0, pad));
+  }
   function sample(index: number, x: number, z: number, d: number) {
     const warp = noise(x * 0.029, z * 0.029);
     const scale = Math.max(0, half - d * (0.73 + 0.34 * warp)) / (half + d);
@@ -61,13 +75,38 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
     const blend = THREE.MathUtils.smoothstep(d, 0, 38 + 18 * warp);
     const far = ridgeHeight(x, z, d);
     let h = blend === 1 ? far : THREE.MathUtils.lerp(read(heights, 1, 0, px, pz), far, blend);
-    if (outerBed && d <= pad + 18) {
+    if (outerBed && d <= pad + 68) {
       const i = Math.round(THREE.MathUtils.clamp(x + half, -pad, n - 1 + pad));
       const j = Math.round(THREE.MathUtils.clamp(z + half, -pad, n - 1 + pad));
       // Let floodwater reach unequal distances into low swales. Blending
       // every bank over the same interval traced a ruler-straight shore.
-      const swale = d > pad ? THREE.MathUtils.smoothstep(warp + 0.62 * noise(x * 0.087, z * 0.087), -0.6, 0.8) : 0;
-      h = THREE.MathUtils.lerp(outerBed[at(i, j)], h, THREE.MathUtils.smoothstep(d, pad + 13 * swale, pad + 18));
+      const bed = cornerHeight(i, j);
+      if (d <= pad) {
+        h = bed;
+      } else {
+        const u = d - pad;
+        const fold = noise(x * 0.013 + 17, z * 0.011 - 26);
+        const swale = THREE.MathUtils.smoothstep(0.63 * warp + 0.61 * fold + 0.25 * noise(x * 0.067, z * 0.067), -0.69, 0.74);
+        // Continue the valley floor into staggered spurs. Replace the
+        // uniform ramp to distant relief with overlapping foothills.
+        const t = THREE.MathUtils.smoothstep(u, 1 + 12 * swale, 26 + 42 * swale);
+        const spur = (0.5 + 0.5 * noise(x * 0.043 + 3 * fold, z * 0.037 + warp)) ** 2;
+        const rise = (1 - t) * THREE.MathUtils.smoothstep(u, 0, 15);
+        // Filter the boundary profile at the widening ring footprint.
+        // Nearest-cell extrusion stretched single high cells into fins.
+        const side = Math.abs(x) > Math.abs(z);
+        const cross = side ? z : x;
+        const sampleBank = (v: number) => {
+          const q = THREE.MathUtils.clamp(v + half, -pad, n - 1 + pad);
+          const a = Math.min(n - 2 + pad, Math.floor(q));
+          const left = side ? cornerHeight(i, a) : cornerHeight(a, j);
+          const right = side ? cornerHeight(i, a + 1) : cornerHeight(a + 1, j);
+          return THREE.MathUtils.lerp(left, right, q - a);
+        };
+        const spread = Math.min(7, u * 0.32);
+        const bank = 0.4 * sampleBank(cross) + 0.3 * (sampleBank(cross - spread) + sampleBank(cross + spread));
+        h = THREE.MathUtils.lerp(bank, h, t) + rise * (1.4 + 9 * spur) * (1 - swale);
+      }
     }
     if (outlets && d > pad) h = valleyFloor(outlets, x, z, h, banks, index);
     pos.setXYZ(index, x, h, z);

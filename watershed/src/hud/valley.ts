@@ -1,10 +1,10 @@
-import { basin, key, practice, requested } from "../view/place.ts";
+import { basin, request, practice, requested } from "../view/place.ts";
 import { landscapeSeed } from "../view/landscape.ts";
 import { icon } from "./icons.ts";
 
 // Keep the human seed in practice links. The renderer and worker already share
 // the resolved key from place.ts, including its encoded basin weather.
-if (practice && requested !== key) {
+if (practice && requested !== request) {
   const url = new URL(location.href);
   url.searchParams.set("seed", String(requested));
   history.replaceState(history.state, "", url);
@@ -62,7 +62,7 @@ export function createValleyPicker(root: HTMLElement, day: string, hasProgress: 
             aria-describedby="seed-help" value="${practice ? requested : 42}">
           <button id="shuffle" type="button" title="Random seed" aria-label="Random seed">${icon("shuffle")}</button>
         </div>
-        <p id="seed-help">Use the same seed to revisit a valley.</p>
+        <p id="seed-help">Seeds open a tested valley in this landscape. Some share the same terrain.</p>
       </fieldset>
       <p id="leave-warning" hidden>Switching valleys ends your current year.</p>
       <button class="go" id="open-valley" type="submit">Open valley</button>
@@ -78,7 +78,7 @@ export function createValleyPicker(root: HTMLElement, day: string, hasProgress: 
     // The first uint32 range is for ordinary seeds, the next for saved Basin keys.
     const valid = /^\d+$/.test(seed.value) && value < 2 ** 33;
     seed.setCustomValidity(valid ? "" : "Enter a whole number from 0 to 8589934591.");
-    const same = practice && valid && landscapeSeed(value, select()) === key;
+    const same = practice && valid && landscapeSeed(value, select()) === request;
     open.disabled = same;
     open.textContent = same ? "Current valley" : "Open valley";
   }

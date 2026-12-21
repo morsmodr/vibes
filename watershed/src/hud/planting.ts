@@ -1,6 +1,6 @@
 import { Matrix4, Vector3, type Camera } from "three/webgpu";
 import type { Proposal } from "../planting.ts";
-import type { ToWorker, FromWorker } from "../sim.worker.ts";
+import type { ToWorker, FromWorker } from "./legacy.ts";
 import { crops, layout } from "../view/plot.ts";
 import { icon } from "./icons.ts";
 

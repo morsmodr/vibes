@@ -29,30 +29,46 @@ function profile(o: Outlet, d: number) {
 
 // Mark the banks for local edge splits while sampling the range mesh.
 export function valleyFloor(outlets: Outlet[], x: number, z: number, height: number, banks: Uint8Array, index: number) {
-  const eastWest = Math.abs(x) > Math.abs(z);
-  const side = eastWest ? (x < 0 ? 0 : 1) : (z < 0 ? 2 : 3);
-  const d = Math.max(Math.abs(x), Math.abs(z)) - edge;
-  if (d <= 0 || d >= 160) return height;
-  const along = eastWest ? z : x;
-  let nearest = Infinity, result = height;
+  const outside = Math.max(Math.abs(x), Math.abs(z)) - edge;
+  if (outside <= 0 || outside >= 160) return height;
+  let cutBed = height, bankTop = height, open = 0;
   for (const o of outlets) {
-    if (o.side !== side || along < o.first - half - 60 || along > o.last - half + 60) continue;
+    // Project each channel into its own local frame. Its banks may
+    // cross the diagonal at a corner, so never switch on the nearest side.
+    const along = o.side < 2 ? z : x;
+    const d = (o.side < 2 ? x : z) * (o.side % 2 ? 1 : -1) - edge;
+    if (d <= 0 || along < o.first - half - 98 || along > o.last - half + 98) continue;
     const { center, span, fall, end, joined } = profile(o, d);
     const across = Math.abs(along - center);
     const shore = Math.sin(d * 0.31 + along * 0.17) + 0.6 * Math.sin(along * 0.35 - d * 0.21);
     const bank = across - span * (lerp(0.94, 0.72, smoothstep(d, 6, 26)) + 0.065 * shore);
-    if (bank >= nearest || d >= end + 35) continue;
-    nearest = bank;
+    if (bank >= 54 || d >= end + 35) continue;
     if (bank < 7 && bank > -12 && d < end + 8) banks[index] = 1;
-    const amount = smoothstep(d, 0, joined ? 14 : 6) * (1 - smoothstep(bank, 3, 43 + d * 0.08))
+    // Ease distant banks into the hills farther back than the throat.
+    const approach = lerp(joined ? 16 : 6, 38 + 7 * shore, smoothstep(bank, 0, 15));
+    const amount = smoothstep(d, 0, approach) * (1 - smoothstep(bank, 3, 34 + d * 0.11))
       * (1 - smoothstep(d, end + 4, end + 35));
     // Keep the lake interior submerged. Peninsula relief belongs near
     // the shore, where it cannot make a line of islands across a lake.
     const headland = joined ? smoothstep(bank, -14, 0) * (1.6 * Math.sin(along * 0.13 + d * 0.035) + 0.7 * shore) : 0;
+    // The rounded end cap is defined inside the channel. Extrapolating
+    // the parabola up a narrow outlet's banks creates enormous walls.
+    const cap = Math.min(across, span);
     const section = o.level - fall - 1.8 + Math.max(0, bank + 3.6) * 0.49
-      + Math.max(0, d - end + 0.32 * across * across / span + shore * 2) * 0.55
+      + Math.max(0, d - end + 0.32 * cap * cap / span + shore * 2) * 0.55
       + headland + Math.max(0, bank) * 0.09 * shore;
-    result = lerp(height, section, amount);
+    // Between separate mouths, run the dry divides out into the lake.
+    // Their taper follows distance from live channels, never a ring index.
+    let tongue = 0;
+    if (joined && d < 52) {
+      let gap = Infinity;
+      for (const m of o.mouths) gap = Math.min(gap, Math.abs(along + half - m.center) - m.radius * 0.79);
+      const tip = 15 + 17 * smoothstep(gap, 1, 24) + 6 * shore;
+      tongue = (3.6 + 0.78 * shore + 1.8 * smoothstep(gap, 3, 21))
+        * smoothstep(gap, -1, 7) * (1 - smoothstep(d, tip - 12, tip + 10));
+      if (tongue > 0.2) banks[index] = 1;
+    }
+    let result = lerp(height, section + tongue, amount);
     // Keep every mouth open while the banks converge. The foothills
     // start rising immediately outside the solver, even in a wet notch.
     if (d < 44) {
@@ -67,8 +83,14 @@ export function valleyFloor(outlets: Outlet[], x: number, z: number, height: num
         if (distance < r + 4) banks[index] = 1;
       }
     }
+    // At a confluence the deepest channel wins. Combine raised shoulders
+    // separately so they cannot close a neighbouring watercourse.
+    open = Math.max(open, (1 - smoothstep(bank, 0, 8)) * smoothstep(d, 0, 3)
+      * (1 - smoothstep(d, end, end + 29)) * smoothstep(height - result, 0, 0.4));
+    cutBed = Math.min(cutBed, result);
+    bankTop = Math.max(bankTop, result);
   }
-  return result;
+  return cutBed + (bankTop - height) * (1 - open);
 }
 
 export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
@@ -85,9 +107,19 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
       const length = outlet ? profile(outlet, 0).end + 10 : 22;
       for (let d = 2; d <= length; d += outlet && d < 36 ? 2 : 4) {
         const row = [];
-        const axis = (edge + d) * (side % 2 ? 1 : -1);
-        const section = outlet && profile(outlet, d);
+        // Keep the two local rows, then fan the first lake samples out
+        // past the shallows. Interpolating across a single uniform row
+        // drew a straight colour break through every channel.
+        const lake = outlet && outlet.mouths.length > 1 && d > 4 && d < 32;
+        const common = outlet && !lake ? profile(outlet, d) : undefined;
         for (let i = 0; i < previous.length; i++) {
+          let distance = d;
+          if (lake) {
+            const wave = Math.sin((first + i) * 0.143 + side);
+            distance += (6 + 3.5 * wave) * (32 - d) / 26;
+          }
+          const section = lake ? profile(outlet, distance) : common;
+          const axis = (edge + distance) * (side % 2 ? 1 : -1);
           const cross = section ? section.center + section.span * (2 * i / (last - first) - 1) : first + i - half;
           const dy = section ? -section.fall : -0.024 * d;
           row.push(p.count + cells.length / 2);

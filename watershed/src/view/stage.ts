@@ -54,7 +54,6 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   // Keep the orbit pivot on the playable catchment. At close range look
   // straight at its floor, and lift the camera if a ridge rises behind it.
   let roofs: THREE.Vector3[] = [];
-  let floor = 0;
   let fly: (() => void) | undefined;
   let refit: (() => void) | undefined;
   let groundAt: ((x: number, z: number) => number) | undefined;
@@ -63,7 +62,6 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     const river = new THREE.Vector3(x, 29, z);
     function fit() {
       const end = landing(camera, river, roofs, sample);
-      floor = sample(end.target.x, end.target.z);
       controls.target.copy(end.target);
       camera.position.copy(end.eye);
       controls.maxDistance = Math.max(SIZE * 1.65, end.eye.distanceTo(end.target) + 1);
@@ -283,7 +281,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       refit?.();
       if (groundAt) {
         const d = camera.position.distanceTo(controls.target);
-        const y = THREE.MathUtils.lerp(floor, 29, THREE.MathUtils.smoothstep(d, 40, 145));
+        const y = THREE.MathUtils.lerp(groundAt(controls.target.x,controls.target.z), 29, THREE.MathUtils.smoothstep(d, 40, 145));
         camera.position.y += y - controls.target.y;
         controls.target.y = y;
         const minY = groundAt(camera.position.x, camera.position.z) + 7;

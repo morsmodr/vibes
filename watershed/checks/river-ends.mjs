@@ -45,6 +45,12 @@ function check(id) {
     assert.deepEqual(grid.index.array.subarray(0, prefix), fixed);
   }
   for (const i of fixed) assert(i < position.count && sourceCell.getX(i) < width ** 2);
+  for (let i = 0; i < prefix; i += 3) {
+    const a = fixed[i], b = fixed[i + 1], c = fixed[i + 2];
+    const dx = position.getX(b) - position.getX(a), dz = position.getZ(b) - position.getZ(a);
+    const area = dz * (position.getX(c) - position.getX(a)) - dx * (position.getZ(c) - position.getZ(a));
+    assert(area > 0, id + " folded water triangle " + i);
+  }
   assert.equal(position.count, sourceCell.count);
   assert(position.array.every(Number.isFinite));
   for (const o of outlets) {
@@ -57,6 +63,19 @@ function check(id) {
   if (id === "a42") {
     const group = outlets.find(o => o.side === 3 && o.mouths.length >= 3);
     assert(group, "missing common receiving lake");
+    assert(!outlets.some(o => o.mouths.some(m => m.center > 240)), "isolated fringe pool carved a distant river");
+    // The two divides should reach different distances into open water.
+    // Check a low base plane so that the channel model must form the banks.
+    const tips = [];
+    for (let i = 1; i < group.mouths.length; i++) {
+      const x = (group.mouths[i - 1].center + group.mouths[i].center) / 2 - 127.5;
+      const bank = new Uint8Array(1);
+      let d = 12;
+      while (d <= 36 && valleyFloor(outlets, x, 143.5 + d, 1, bank, 0) > group.level - 0.024 * 12) d++;
+      assert(d >= 16 && d <= 36, "missing headland or disconnected lake");
+      tips.push(d);
+    }
+    assert(Math.max(...tips) - Math.min(...tips) >= 3, "straight lake edge between mouths");
     // Recession can dry the initially strongest branch while another
     // control still feeds the lake. Only downstream source IDs can move.
     const other = group.controls.find(i => i !== group.control);

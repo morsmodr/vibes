@@ -37,6 +37,17 @@ export function outfalls({ lips, sim }: Catchment) {
         total += flow[i];
       }
       if (total <= 0.25) continue;
+      // A little water can collect at the outer weirs without a river
+      // reaching them from the valley. Keep the ordinary short runout
+      // for those pools instead of carving long channels up the hills.
+      let fed = false;
+      for (let k = Math.max(0, first - 4); k <= Math.min(size - 1, j + 4); k++) {
+        if (sim.depth[face(side, k, Math.floor(pad / 4))] > 0.06) {
+          fed = true;
+          break;
+        }
+      }
+      if (!fed && total < 1.5) continue;
       // Nearby mouths at a common elevation can share a receiving
       // lake unless a substantial ridge separates their floodplains.
       const mouth = { center: (first + j) / 2, radius: (j - first) / 2 };

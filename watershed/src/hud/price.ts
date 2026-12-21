@@ -1,4 +1,4 @@
-import type { FromWorker, ToWorker } from "../sim.worker.ts";
+import type { FromWorker, ToWorker } from "./legacy.ts";
 import { DETAIL_RADIUS } from "./earthwork.ts";
 import type { Tool } from "./hud.ts";
 import type { Cell } from "./runoff.ts";

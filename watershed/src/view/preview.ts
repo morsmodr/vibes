@@ -11,7 +11,7 @@ import { course, eyeAt, type Course, type Frame, type Surface, type Valley } fro
 const border = 36;
 type Canvas = HTMLCanvasElement | OffscreenCanvas;
 
-export function survey({ heights, homes, frame }: Surface & { frame: Frame }, depth: Float32Array, focus: { x: number; y: number }) {
+export function survey({ heights, homes, frame, landmarks }: Surface & { frame: Frame }, depth: Float32Array, focus: { x: number; y: number }) {
   const n = Math.sqrt(heights.length), cell = 256 / n, half = (n - 1) / 2;
   const index = (x: number) => Math.max(0, Math.min(n - 1, Math.round(x / cell + half)));
   const ground = (x: number, z: number) => heights[index(z) * n + index(x)];
@@ -20,6 +20,7 @@ export function survey({ heights, homes, frame }: Surface & { frame: Frame }, de
   const river = new Vector3((x - half) * cell, 29, (y - half) * cell);
   const roofs = (homes ?? []).map(h => new Vector3((h.x - half) * cell,
     heights[h.y * n + h.x] + 1.8, (h.y - half) * cell));
+  for (const p of landmarks ?? []) roofs.push(new Vector3(p.x, p.y, p.z));
   const { eye, target } = fitHomes(river, roofs, ground, frame.cssWidth, frame.cssHeight,
     1 / Math.tan(27 * Math.PI / 180), -frame.inset);
   return course(eye, target);
