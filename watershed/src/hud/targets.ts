@@ -55,7 +55,7 @@ export function createTargets(
     for (const { kind, id, button } of targets) {
       const field = chosen?.fields[id];
       const selected = kind === "home" ? plan.raised.includes(id) : kind === "site" && id === plan.site;
-      button.hidden = g.mode !== "planning" || (kind === "field" && !field);
+      button.hidden = g.mode !== "planning";
       if (button.hidden) continue;
       let label = "",
         inside = "";
@@ -87,19 +87,15 @@ export function createTargets(
         inside = `<span class="crossing"><svg viewBox="0 0 32 32" aria-hidden="true" stroke="currentColor" stroke-width="2.4" fill="none">
           <path d="M6 6v16M26 6v16M6 10h20M6 15h20M6 20h20M2 25q4-4 8 0t8 0t8 0l4-2"/></svg></span>`;
       } else {
-        const f = field!;
-        label =
-          g.farms[id].name +
-          " field · " +
-          ["No", "Some", "High"][f.dry] +
-          " drying risk · " +
-          ["No", "Some", "High"][f.flood] +
-          " flood risk";
-        const sun =
-          '<svg width="14" height="14" viewBox="0 0 16 16" stroke="#ffe092" fill="none" stroke-width="1.6"><circle cx="8" cy="8" r="3.4"/><path d="M8 0v3m0 10v3M0 8h3m10 0h3M2 2l2 2m8 8 2 2M2 14l2-2m8-8 2-2"/></svg>';
-        const wave =
-          '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#abeaff" stroke-width="1.7"><path d="M0 5q4-4 8 0t8 0M0 10q4-4 8 0t8 0"/></svg>';
-        inside = `<span class="risk">${f.dry ? `<em class="r${f.dry}">${sun}</em>` : ""}${f.flood ? `<em class="r${f.flood}">${wave}</em>` : ""}${!f.dry && !f.flood ? icon("plant") : ""}</span>`;
+        label = g.farms[id].name + " field";
+        inside = `<span class="farm-sign">${icon("plant")}</span>`;
+        if (field) {
+          const { dry, flood } = field;
+          label += " · " + ["No", "Some", "High"][dry] + " drying risk";
+          label += " · " + ["No", "Some", "High"][flood] + " flood risk";
+          if (dry) inside += `<span class="risk dry r${dry}">${icon("sun")}</span>`;
+          if (flood) inside += `<span class="risk flood r${flood}">${icon("waves")}</span>`;
+        }
       }
       button.title = label;
       button.setAttribute("aria-label", label);

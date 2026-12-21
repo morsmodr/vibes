@@ -115,7 +115,8 @@ const targets = createTargets(
     if (!game || !interactive || game.mode !== "planning" || starting) return;
     if (kind === "field") {
       const risk = level.sites.find((s) => s.id === plan.site)?.fields[id];
-      if (risk)
+      if (!risk) hud.notice("Choose a crossing to preview water at this field");
+      else
         hud.notice(
           [["", "May dry", "Long dry spell"][risk.dry], ["", "May flood", "Prolonged flooding"][risk.flood]]
             .filter(Boolean)
@@ -484,7 +485,7 @@ renderer.setAnimationLoop(() => {
     // the flight. The worker and the planning tools still wait for input.
     setRain(0, dt);
   }
-  if (game) markers?.update(game, dt, rescued, plan.raised, plan.site !== null);
+  if (game) markers?.update(game, dt, rescued, plan.raised);
   if (game && render() && !interactive) {
     // Grading a pre-existing plot must refresh the refined terrain too.
     for (const f of level.farms) applyPatch({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 });

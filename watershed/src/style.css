@@ -155,7 +155,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #targets {position:fixed;inset:0;pointer-events:none}
 .target {position:absolute;left:0;top:0;width:48px;height:48px;pointer-events:auto;touch-action:none;display:grid;place-items:center;isolation:isolate;filter:drop-shadow(0 1px 2px #09101094)}
 .target i {position:absolute;left:50%;top:50%;width:1px;transform-origin:top;background:#fff7dd;z-index:-1}
-.target span.house-sign,.target .crossing,.risk {display:grid;place-items:center;position:relative;background:#182d28;color:#fffae8;border:1.5px solid currentColor}
+.target span.house-sign,.target .farm-sign,.target .crossing {display:grid;place-items:center;position:relative;background:#182d28;color:#fffae8;border:1.5px solid currentColor}
 .target .house-sign {width:30px;height:30px;border-radius:50%;background:#10231f;box-shadow:0 0 0 1px #10231fbf}
 .house-sign svg {width:21px;height:21px;stroke-width:2.1}
 .target .house-sign.high-water {background:#ffd36a;color:#17221d;border-color:#17221d}
@@ -165,8 +165,13 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .crossing svg {width:28px}
 .target.site .crossing {background:#ffedd5;color:#1b2b22}
 .target[aria-pressed=true] span:is(.house-sign,.crossing) {background:var(--flag);color:#101f19;border-color:white;outline:2px solid #47122c}
-.risk {font-weight:700;border-radius:3px;display:flex;color:#b5f8ff;font-size:13px;white-space:nowrap;padding:0 3px;line-height:18px}
-.risk em {font-style:normal;white-space:nowrap;color:#ffe49b;font-size:12px}
+.target .farm-sign {width:28px;height:28px;border-radius:50%;background:#d6f699;color:#10231f;box-shadow:0 0 0 1px #10231fbf}
+.farm-sign svg {width:20px;height:20px;stroke-width:2.35}
+.field .risk {position:absolute;top:0;right:0;display:grid;place-items:center;width:19px;height:19px;border-radius:50%;background:#10231f;color:#ffdf79}
+.field .risk.flood {color:#a4efff}
+.field .risk + .risk {left:0;right:auto}
+.field .risk svg {width:16px;height:16px;stroke-width:2.5}
+.field .r2::after {content:"";position:absolute;bottom:0;width:10px;height:2px;border-radius:2px;background:currentColor}
 .target:focus-visible {outline:2px solid white;outline-offset:-2px}
 :focus-visible {outline:3px solid #111;box-shadow:0 0 0 6px #fff}
 @media(max-width:720px){
@@ -206,11 +211,6 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .bank {gap:4px 5vw;padding-bottom:max(18px,env(safe-area-inset-bottom))}
 .over .bank::before {background:linear-gradient(transparent,#09181cdb 30%,#08161af5)}
 #commands {gap:20px}
-.risk {border:none;gap:3px;padding:3px 4px;border-radius:10px;background:#142721e8}
-.risk svg {width:14px;height:14px}
-.risk em {display:flex;position:relative}
-.risk .r2::after {content:"";position:absolute;bottom:-3px;left:2px;right:2px;height:2px;background:currentColor}
-.risk em:has(svg[stroke="#abeaff"]) {color:#abeaff}
 #score span {font-variant-numeric:tabular-nums}
 .target .crossing {width:32px;height:32px;border-radius:7px}
 .target .crossing svg {width:24px}
