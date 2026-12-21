@@ -8,6 +8,7 @@ import { wind } from "./light.ts";
 const unitsPerTile = 360; // in valley world units
 const east = -.0033 * wind * unitsPerTile;
 const south = .00083 * unitsPerTile;
+const prevailing = uniform(new THREE.Vector2(east, south));
 const sway = .006 * unitsPerTile;
 const rate = .117;
 const stormGust = .86;
@@ -15,7 +16,7 @@ const swellRate = 1.42, swellStrength = .34;
 const flutterRate = 3.13, flutterStrength = .18;
 
 export function cloudOffset(time: THREE.Node<"float">) {
-  return vec2(time.mul(east), time.mul(south).sub(time.mul(rate).sin().mul(sway))).div(-unitsPerTile);
+  return vec2(time.mul(prevailing.x), time.mul(south).sub(time.mul(rate).sin().mul(sway))).div(-unitsPerTile);
 }
 
 export function smokeDrift(birth: THREE.Node<"float">, now: THREE.Node<"float">, storm: THREE.Node<"float">) {
@@ -52,7 +53,7 @@ export function plantBreeze(point: THREE.Node<"vec2">, time: THREE.Node<"float">
   const air = new THREE.Vector2();
   const velocity = uniform(air).onFrameUpdate(() =>
     still.matches ? air.set(0, 0) : airVelocity(time.value, storm.value, air));
-  const along = point.dot(vec2(east, south));
+  const along = point.dot(prevailing);
   // Broad gusts travel across stands. Bow the front across the slope
   // and vary the distance between pulses without rotating the valley.
   const cross = point.y.mul(.105).add(point.x.mul(.042)).sin();
@@ -69,8 +70,8 @@ export function plantBreeze(point: THREE.Node<"vec2">, time: THREE.Node<"float">
 export function windRipples(point: THREE.Node<"vec2">, time: THREE.Node<"float"> & { value: number },
     storm: THREE.Node<"float"> & { value: number }, distortion: THREE.Node<"float">) {
   const gust = varying(plantBreeze(point, time, storm));
-  const frequency = 7.5 / Math.hypot(east, south);
+  const frequency = uniform(7.5 / Math.hypot(east, south));
   const drift = cloudOffset(time).mul(unitsPerTile * 0.38);
-  const phase = varying(point.add(drift).dot(vec2(east, south)).mul(frequency));
+  const phase = varying(point.add(drift).dot(prevailing).mul(frequency));
   return gust.mul(phase.add(distortion).sin()).mul(storm.mul(0.017).add(0.024));
 }

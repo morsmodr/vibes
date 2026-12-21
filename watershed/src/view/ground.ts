@@ -5,7 +5,7 @@ import { sandstonePixels, sectionHeight } from "./materials.ts";
 import { rockSurface, debris } from "./strata.ts";
 import { basin, key, integrated } from "./place.ts";
 import * as THREE from "three/webgpu";
-import { attribute, cameraPosition, cross, dFdx, dFdy, dot, float, Fn, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, uv, varying, vec2, vec3 } from "three/tsl";
+import { attribute, cameraPosition, cross, dFdx, dFdy, dot, float, Fn, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, uniform, uv, varying, vec2, vec3 } from "three/tsl";
 import { plantBreeze } from "./wind.ts";
 import { clock, daylight, field, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { yardMap } from "./yard.ts";
@@ -37,7 +37,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   // One broad displacement across the entire catchment. Rotate the
   // finer layers independently so their repeat axes never line up.
   const axis = vec2(p.x.mul(0.8).sub(p.z.mul(0.6)), p.x.mul(0.6).add(p.z.mul(0.8)));
-  const basinUV = axis.mul(0.0024).add(vec2((key % 97) / 97, (key % 31) / 31));
+  const basinUV = axis.mul(0.0024).add(uniform(new THREE.Vector2((key % 97) / 97, (key % 31) / 31)));
   // Filter out cell-scale jitter before interpolating the warp. The same
   // two world-space samples drive the broad tint, soil grain and rock.
   const valley = varying(vec2(texture(field, basinUV).level(float(1)).r,

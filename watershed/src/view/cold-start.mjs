@@ -3,7 +3,12 @@
 import { chromium } from "playwright-core";
 import { preview } from "vite";
 
-const count = Number(process.argv[2] ?? 20);
+// GL_SEEDS=777,61345 checks for shader variants across new profiles.
+// Use one landscape per invocation. Keep instrumentation out of normal runs.
+const seeds = process.env.GL_SEEDS?.split(",").map(Number);
+if (seeds && (!seeds.every(Number.isSafeInteger) || new Set(seeds).size < 2))
+  throw Error("GL_SEEDS requires at least two distinct integer seeds");
+const count = Number(process.argv[2] ?? (seeds ? 1 : 20));
 if (!Number.isInteger(count) || count < 1) throw Error("Use a positive number of rounds");
 const server = await preview({ logLevel: "error", preview: { host: "127.0.0.1", port: 0 } });
 // Reproduce the narrow WebGL2 case with PHONE=1. This changes only
@@ -16,7 +21,7 @@ if (!Number.isFinite(delay) || delay < 0) throw Error("Invalid DELAY_MS");
 // CSS viewport and drawing-buffer density are independent variables.
 const dpr = Number(process.env.DPR ?? 1);
 if (!Number.isFinite(dpr) || dpr <= 0) throw Error("Invalid DPR");
-const cases = ["webgpu", "webgl2", "webgpu-record", "webgl2-record"];
+const cases = seeds ? ["webgl2", "webgl2-record"] : ["webgpu", "webgl2", "webgpu-record", "webgl2-record"];
 const results = [];
 
 // Mean absolute channel change, in byte values, for consecutive captured
@@ -43,7 +48,8 @@ async function compare(frames) {
   return frames.length > 1 ? { peakChange: +peak.toFixed(2), changeInterval: Math.round(interval) } : {};
 }
 
-async function trial(mode) {
+let reference;
+async function trial(mode, seed) {
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH,
     args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-webgpu"],
@@ -66,6 +72,21 @@ async function trial(mode) {
         }
         requestAnimationFrame(sample);
       }, { once: true });
+    });
+    if (seeds) await page.addInitScript(() => {
+      const gl = WebGL2RenderingContext.prototype;
+      const submit = gl.shaderSource;
+      const sources = new Set();
+      // Snapshot at the same event in every run. The next game frame
+      // prepares rain and may precede the end of tracing on a fast GPU.
+      addEventListener("watershed-landed", () => {
+        window.shaderSources = [...sources];
+        gl.shaderSource = submit;
+      }, { once: true });
+      gl.shaderSource = function(shader, source) {
+        sources.add(source);
+        return submit.call(this, shader, source);
+      };
     });
     let held = false;
     if (delay) await page.route(/\/assets\/three\.webgpu-.*\.js$/, async route => {
@@ -96,7 +117,8 @@ async function trial(mode) {
       await session.send("Page.startScreencast", { format: "jpeg", quality: 88, maxWidth: 896 });
     }
     const cpu = mode.startsWith("webgl2") ? "&cpu" : "";
-    await page.goto(server.resolvedUrls.local[0] + (phone ? "?seed=5" : "?seed=777&landscape=basin") + cpu, { timeout: 90000 });
+    const landscape = phone ? "" : "&landscape=basin";
+    await page.goto(server.resolvedUrls.local[0] + "?seed=" + seed + landscape + cpu, { timeout: 90000 });
     await page.waitForFunction(() => document.documentElement.dataset.landed, null, { timeout: 90000 });
     const { start, marks, renderer, paint, steps } = await page.evaluate(() => ({
       steps: window.cameraSteps,
@@ -111,6 +133,13 @@ async function trial(mode) {
     await session.send("Tracing.end");
     await complete;
     if (recording) await session.send("Page.stopScreencast");
+    if (seeds) {
+      const sources = await page.evaluate(() => window.shaderSources);
+      if (!sources.length) throw Error("No WebGL shaders captured");
+      reference ??= new Set(sources);
+      if (sources.length !== reference.size || sources.some(source => !reference.has(source)))
+        throw Error("WebGL shader sources changed on seed " + seed);
+    }
     const origin = trace.find(e => e.name === "watershed-dawn").t - marks.dawn;
     const visible = trace.filter(e => e.t >= origin + marks.sky && e.t <= origin + marks.landed);
     const displayed = visible.filter(e => e.name === "Display::FrameDisplayed").map(e => e.t - origin).sort((a,b) => a-b);
@@ -148,7 +177,10 @@ async function trial(mode) {
     const reveal = capture.filter(f => Math.abs(f.time - start - marks.flight - 200) < 450);
 
     return {
-      mode, input: Math.round(marks.input), landed: Math.round(marks.landed),
+      mode, ...(seeds && { seed, shaderCount: reference.size }),
+      compileMs: Math.round(marks.compiled - marks.compiling),
+      submissionMs: Math.round(marks.live - marks.submitting),
+      input: Math.round(marks.input), landed: Math.round(marks.landed),
       paint: paint == null ? null : Math.round(paint), clouds: marks.clouds ? Math.round(marks.clouds) : null,
       cloudGap: cloudGaps.length ? Math.round(Math.max(...cloudGaps)) : null,
       fadeGap: fade.length ? Math.round(Math.max(...fade)) : null,
@@ -181,16 +213,18 @@ try {
   // Rotate the order so no mode always runs first on a busy host.
   for (let round = 0; round < count; round++) {
     for (let j = 0; j < cases.length; j++) {
-      const row = await trial(cases[(round + j) % cases.length]);
-      results.push(row);
-      console.log(JSON.stringify(row));
+      for (const seed of seeds ?? [phone ? 5 : 777]) {
+        const row = await trial(cases[(round + j) % cases.length], seed);
+        results.push(row);
+        console.log(JSON.stringify(row));
+      }
     }
   }
   for (const mode of cases) {
     const rows = results.filter(row => row.mode === mode);
-    const summary = { mode, count };
+    const summary = { mode, count: rows.length };
     for (const key of new Set(rows.flatMap(row => Object.keys(row)))) {
-      if (key === "mode") continue;
+      if (key === "mode" || key === "seed") continue;
       const sorted = rows.map(r => r[key]).filter(Number.isFinite).sort((a,b) => a-b);
       const n = sorted.length;
       if (n) summary[key] = { n, median: (sorted[Math.floor((n-1)/2)] + sorted[Math.floor(n/2)]) / 2,

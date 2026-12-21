@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import { dFdx, dFdy, dot, mix, normalWorldGeometry, positionWorld, texture, vec2, vec3 } from "three/tsl";
+import { dFdx, dFdy, dot, mix, normalWorldGeometry, positionWorld, texture, uniform, vec2, vec3 } from "three/tsl";
 import { seededRandom } from "../random.ts";
 import { basin, key } from "./place.ts";
 import { surfaces } from "./startup.ts";
@@ -50,6 +50,7 @@ function offsetMap() {
   return map;
 }
 const offsets = offsetMap();
+const patchSeed = uniform((key % 997) / 997);
 function projection(uv: THREE.Node<"vec2">) {
   const skew = vec2(uv.x.mul(0.84).sub(uv.y.mul(0.46)), uv.y.mul(0.84).add(uv.x.mul(0.46)));
   const warped = uv.add(texture(offsets, skew.mul(0.052)).rg.sub(0.5).mul(0.53));
@@ -70,7 +71,7 @@ function patches(uv: THREE.Node<"vec2">) {
   const edge = f.x.add(f.y).sub(1);
   const corner = edge.greaterThan(0).select(1, 0);
   function patch(id: THREE.Node<"vec2">) {
-    const hash = vec2(dot(id, vec2(0.06711, 0.83569)), dot(id, vec2(0.6134, 0.2377))).add((key % 997) / 997).fract();
+    const hash = vec2(dot(id, vec2(0.06711, 0.83569)), dot(id, vec2(0.6134, 0.2377))).add(patchSeed).fract();
     const shift = hash.mul(hash.add(2.4)).mul(9.14).fract();
     return uv.add(shift);
   }

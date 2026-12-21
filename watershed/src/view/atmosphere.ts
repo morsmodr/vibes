@@ -24,7 +24,10 @@ export const clock = uniform(0);
 export const storm = uniform(0);
 export const clearing = uniform(0);
 export const sunshine = storm.oneMinus().mul(clearing.mul(0.4).add(1));
-export const lowSun = normalize(vec3(bearing, elevation, -1));
+// Keep the program identical across seeds. These are constant for a
+// valley, but baking them into GLSL also specializes every lit material.
+export const lowSun = uniform(new THREE.Vector3(bearing, elevation, -1).normalize());
+const cloudOrigin = uniform(new THREE.Vector2(0.145 - bearing * 0.37, (95 / pitch - 108) / 360 - 0.26));
 const wind = uniform(new THREE.Vector2());
 const velocity = new THREE.Vector2();
 
@@ -47,7 +50,7 @@ function cloud(p: THREE.Node<"vec2">, projected = false) {
 // Project the same gaps along the light path onto peaks and valley floor.
 function cloudUV(point: THREE.Node<"vec3">) {
   const projected = point.xz.add(lowSun.xz.mul(float(95).sub(point.y).div(pitch)));
-  return projected.div(360).add(vec2(0.145 - bearing * 0.37, (95 / pitch - 108) / 360 - 0.26));
+  return projected.div(360).add(cloudOrigin);
 }
 const cover = cloud(cloudUV(positionWorld), true);
 export const daylight = smoothstep(0.403, 0.538, cover).oneMinus();
@@ -62,7 +65,7 @@ export const groundLight = mix(vec3(...palette.shade),
   .add(snowLight).add(skylight.mul(vec3(0.24, 0.28, 0.334)));
 
 const pale = uniform(new THREE.Color());
-const amber = basin ? vec3(1.86, 0.73, 0.22) : vec3(1.83, 1.08 - 0.29 * warmth, 0.4 - 0.18 * warmth);
+const amber = basin ? vec3(1.86, 0.73, 0.22) : uniform(new THREE.Vector3(1.83, 1.08 - 0.29 * warmth, 0.4 - 0.18 * warmth));
 // The upper deck sits far beyond the ridge. Intersect a world-space
 // ray with a gently curved layer, rather than sliding a sky texture by the
 // full camera offset. Keep the break aligned to the original valley light.
@@ -71,14 +74,14 @@ const base = 620;
 const fromSun = Math.sqrt(elevation * elevation * curvature ** 2 + 2 * curvature * (base - 68)) - curvature * elevation;
 const origin = vec3(10, 68, 156);
 const opening = cloudUV(origin.add(lowSun.mul(182)));
-const skyScale = (182 / 360) / fromSun;
+const skyScale = uniform((182 / 360) / fromSun);
 const gapCentre = opening.add(cameraPosition.xz.sub(origin.xz).mul(skyScale));
 
 function shell(ray: THREE.Node<"vec3">) {
   const slope = ray.y.max(-0.08).mul(curvature);
   const height = float(base).sub(cameraPosition.y).max(1);
   const distance = slope.mul(slope).add(height.mul(2 * curvature)).sqrt().sub(slope);
-  return gapCentre.add(ray.xz.mul(distance).sub(lowSun.xz.mul(fromSun)).mul(skyScale));
+  return gapCentre.add(ray.xz.mul(distance).sub(lowSun.xz.mul(uniform(fromSun))).mul(skyScale));
 }
 
 function clearSky(ray: THREE.Node<"vec3">, radius: THREE.Node<"float">) {
