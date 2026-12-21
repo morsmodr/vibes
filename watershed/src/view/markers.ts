@@ -11,7 +11,7 @@ import { cropMesh, primeCrops } from "./crops.ts";
 import { FARM_RADIUS, type Farm } from "../farms.ts";
 import type { Rect } from "../terrain.ts";
 import { HOME } from "../tuning.ts";
-import { sandbags, savedHome, sprout, sun } from "../hud/icons.ts";
+import { icon } from "../hud/icons.ts";
 import { gridGeometry, waterDepth } from "./land.ts";
 import { storm } from "./atmosphere.ts";
 import { basin, key } from "./place.ts";
@@ -74,77 +74,24 @@ function lamplight() {
   return map;
 }
 
-type Sign = "home" | "homeWarning" | "bags" | "bagsWarning" | "saved" | "crop" | "dry" | "flood" | "lost" | "withered";
-const signs = new Map<Sign, THREE.CanvasTexture>();
-function symbol(kind: Sign) {
-  const cached = signs.get(kind);
-  if (cached) return cached;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 64;
-  const c = canvas.getContext("2d")!;
-  const crop = kind === "crop";
-  const dry = kind === "dry";
-  const saved = kind === "saved";
-  const warning = kind === "homeWarning" || kind === "bagsWarning" || kind === "flood";
-  if (warning || dry) c.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(dry ? "--drought" : "--flood").trim();
-  else c.fillStyle = crop ? "#d6f699" : saved ? "#a8ffea" : kind === "lost" || kind === "withered" ? "#8e4127" : "#142d28";
-  c.strokeStyle = crop ? "#10231f" : saved ? "#103a34" : "#fff7d9";
-  c.lineWidth = saved ? 4 : 3;
-  c.beginPath();
-  c.arc(32, 31, 26, 0, Math.PI * 2);
-  c.fill();
-  c.stroke();
-  c.fillStyle = "#fff7d9";
-  if (kind === "home" || kind === "homeWarning") c.fill(new Path2D("M13 31 L32 14 L51 31 H46 V46 H35 V34 H29 V46 H18 V31 Z"));
-  if (crop || dry) {
-    c.strokeStyle = "#10231f";
-    c.translate(10, 9);
-    c.scale(1.83, 1.83);
-    c.lineWidth = 2.5;
-    c.lineJoin = c.lineCap = "round";
-    c.stroke(new Path2D(dry ? sun : sprout));
-  }
-  if (kind === "bags" || kind === "bagsWarning") {
-    c.translate(9, 8);
-    c.scale(1.92, 1.92);
-    c.fillStyle = "#ffe4aa";
-    c.fill(new Path2D(sandbags));
-  }
-  c.lineWidth = 4;
-  c.lineCap = "round";
-  if (saved) {
-    // A mint disc with a checked roof stays legible on sunlit water and dark slopes.
-    c.translate(10, 9);
-    c.scale(1.83, 1.83);
-    c.lineJoin = "round";
-    c.lineWidth = 2.3;
-    c.stroke(new Path2D(savedHome));
-  }
-  if (kind === "withered") c.stroke(new Path2D("M22 21 L42 41 M42 21 L22 41"));
-  if (kind === "flood" || kind === "lost") {
-    c.stroke(new Path2D("M16 31 Q20 26 25 31 T35 31 T45 31 L49 30 M16 41 Q20 36 25 41 T35 41 T45 41 L49 40"));
-  }
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  // The crop disc is close to one half of the 64px texture on a 1× display.
-  // Sample one mip level to keep the two leaf outlines distinct.
-  if (crop || dry) map.minFilter = THREE.LinearMipmapNearestFilter;
-  signs.set(kind, map);
-  return map;
-}
+// Live markers use the same vectors as planning. Keep them at display
+// resolution even when the renderer reduces the valley's pixel budget.
+const glyphs = {
+  home: "cottage", homeWarning: "home", lostHome: "flood", bags: "sandbags", bagsWarning: "sandbags",
+  saved: "saved", crop: "plant", dry: "sun", flood: "waves", lost: "waves", withered: "withered",
+} as const;
+type Sign = keyof typeof glyphs;
 
 function locator() {
-  const sign = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: symbol("home"), transparent: true, depthTest: false, depthWrite: false, fog: false, sizeAttenuation: false,
-  }));
-  sign.renderOrder = 5;
-  sign.layers.set(1);
-  return sign;
+  const el = document.createElement("span");
+  el.className = "live-sign";
+  el.setAttribute("aria-hidden", "true");
+  return { el, anchor: new THREE.Vector3(), visible: false, kind: null as Sign | null };
 }
 
 /** heightAt gives the ground height at a fractional cell. */
 export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: number, cell: number, heightAt: (x: number, y: number) => number, depthAt?: DepthAt) {
-  // Only the player camera needs symbols. The homes overview has its own pins.
+  // Smoke and birds share the player camera’s detail layer.
   camera.layers.enable(1);
   const half = (n - 1) / 2;
 
@@ -171,12 +118,11 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     const group = new THREE.Group(), sign = locator();
     plot ??= { crop: basin ? "chile" : "rye", seed: key, angle: 0 };
     const bed = cropMesh(plot, cropMaterial, (u, v) => surface(x + u/cell, y + v/cell) - group.position.y);
-    group.add(bed.mesh, sign);
+    group.add(bed.mesh);
     function seat() {
       group.position.set((x - half) * cell, heightAt(x, y), (y - half) * cell);
       bed.seat();
     }
-    sign.material.map = symbol("crop");
     return { x, y, plot, group, sign, seat, update: bed.update, geometry: bed.mesh.geometry };
   }
 
@@ -300,7 +246,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
       chimney.addVectors(group.position, outlet);
     }
     seat();
-    group.add(house, sign, reflection, wall);
+    group.add(house, reflection, wall);
     scene.add(group);
     function lift(raised:boolean,dt:number){
       const prev=house.position.y;
@@ -363,7 +309,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         id = i;
       }
       if (sign.visible) {
-        const badge = screenDistance(sign.getWorldPosition(point), x, y);
+        const badge = screenDistance(sign.anchor, x, y);
         if (badge <= radius && badge < best) {
           best = badge;
           id = i;
@@ -374,24 +320,43 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   }
 
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  function locate(site: { group: THREE.Group; sign: THREE.Sprite }, kind: Sign, top: number, size: number) {
-    const { sign, group } = site;
-    const unit = 2 / (innerHeight * camera.projectionMatrix.elements[5]);
-    const pixel = unit * camera.position.distanceTo(group.position);
+  type Site = { group: THREE.Group; sign: ReturnType<typeof locator> };
+  function locate({ group, sign }: Site, kind: Sign, top: number, size: number) {
+    const pixel = 2 * camera.position.distanceTo(group.position) / (innerHeight * camera.projectionMatrix.elements[5]);
     const opacity = kind === "home" ? THREE.MathUtils.smoothstep(pixel, 0.14, 0.23) : 1;
     sign.visible = opacity > 0;
-    sign.material.opacity = opacity;
-    sign.renderOrder = kind === "saved" ? 6 : 5;
-    sign.scale.setScalar(unit * size);
-    sign.position.y = top + pixel * Math.max(15, size / 2 + 5);
-    sign.material.map = symbol(kind);
+    sign.anchor.copy(group.position);
+    sign.anchor.y += top + pixel * Math.max(15, size / 2 + 5);
+    const el = sign.el;
+    if (sign.kind !== kind) {
+      el.dataset.sign = kind;
+      el.innerHTML = icon(glyphs[kind]);
+      sign.kind = kind;
+    }
+    el.style.opacity = String(opacity);
+    el.style.width = Math.round(size) + "px";
+  }
+  function project({ sign }: Site, layer: HTMLElement) {
+    const p = projected.copy(sign.anchor).project(camera);
+    const hidden = !sign.visible || Math.abs(p.z) > 1 || Math.abs(p.x) > 1 || Math.abs(p.y) > 1;
+    const el = sign.el;
+    if (el.hidden !== hidden) el.hidden = hidden;
+    if (hidden) return;
+    if (!el.parentElement) layer.append(el);
+    const x = Math.round((1 + p.x) * innerWidth / 2);
+    const y = Math.round((1 - p.y) * innerHeight / 2);
+    el.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`;
   }
   return {
     homeAt,
+    // Use the final camera transform for this frame, as in planning.
+    projectSigns(layer: HTMLElement) {
+      for (const site of fields) project(site, layer);
+      for (const site of homes) project(site, layer);
+    },
     prepareField(f: Proposal) {
       if (fields.some(site => site.x === f.x && site.y === f.y) || matches(f)) return;
       candidate?.geometry.dispose();
-      candidate?.sign.material.dispose();
       candidate = buildField(f);
     },
     update({ farms, homes: houses, mode }: State, dt: number, rescued?: ReadonlyMap<number, Loss>, raised:number[]=[]) {
@@ -421,12 +386,11 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         const saved = mode === "over" && rescued?.has(h.id);
         const warning = mode === "playing" && h.light >= 0.9;
         const bags = h.sandbag && mode !== "over";
-        const kind = h.loss ? "lost" : saved ? "saved"
+        const kind = h.loss ? "lostHome" : saved ? "saved"
           : bags ? (warning ? "bagsWarning" : "bags")
           : warning ? "homeWarning" : "home";
-        const size = saved ? 34 : h.loss ? 18 : bags ? 22 + site.placed * 12 : warning ? 22 : 15;
-        locate(site, kind, Math.max(ROOF + lift + 0.34, depth), size);
-        if(mode==="planning")site.sign.visible=false;
+        const size = saved ? 32 : h.loss ? 24 : bags ? 22 + site.placed * 10 : warning ? 22 : 18;
+        if (mode !== "planning") locate(site, kind, Math.max(ROOF + lift + 0.34, depth), size);
       }
       farms.forEach((f, i) => {
         const site = fields[i] ??= addField(f);
@@ -434,10 +398,9 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         site.update(f, ease);
         const lost = f.cause === "withered" ? "withered" : "lost";
         // Planning uses the projected, collision-aware field buttons.
-        if (mode === "planning") site.sign.visible = false;
-        else {
+        if (mode !== "planning") {
           const sign = f.state === "dead" ? lost : f.state === "flooded" ? "flood" : f.state === "dry" ? "dry" : "crop";
-          locate(site, sign, depth + 0.68, 28);
+          locate(site, sign, depth + 0.68, 26);
         }
       });
     },

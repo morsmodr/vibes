@@ -27,7 +27,7 @@ export function riverHud(
 
       <div id="commands">
         <div id="guide"><div id="prompt" role="status"></div><div id="supply"></div></div>
-        <button id="begin" class="go" disabled>Start year</button>
+        <button id="begin" class="go" disabled>${icon("play")}Start year</button>
       </div>
       <div id="event" role="status" hidden></div>
       <div id="forecast" role="img">

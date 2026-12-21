@@ -496,6 +496,7 @@ renderer.setAnimationLoop(() => {
     performance.mark("watershed-input");
   }
   if (interactive && game?.mode === "planning") targets.project();
+  else if (interactive) markers?.projectSigns(targets.layer);
   timing.frameMs = performance.now() - t0;
   frames++;
   const now = performance.now();

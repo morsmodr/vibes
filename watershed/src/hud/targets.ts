@@ -9,6 +9,7 @@ type Target = {
   id: number;
   cell: Cell;
   button: HTMLButtonElement;
+  line: HTMLElement;
   position: Vector3;
   x: number;
   y: number;
@@ -43,8 +44,10 @@ export function createTargets(
       if (kind === "home" && button.matches(":focus-visible")) readMark(id);
     };
     const position = new Vector3(cell.x - 127.5, 0, cell.y - 127.5);
-    targets.push({ kind, id, cell, button, position, x: 0, y: 0, px: 0, py: 0 });
-    layer.append(button);
+    // Keep every leader behind all markers, including nearby crossings.
+    const line = document.createElement("i");
+    targets.push({ kind, id, cell, button, line, position, x: 0, y: 0, px: 0, py: 0 });
+    layer.append(line, button);
   }
   for (const s of level.sites) add("site", s.id, centre(s));
   for (const h of level.homes) add("home", h.id, h);
@@ -52,10 +55,10 @@ export function createTargets(
   function refresh(plan: Plan, g: State) {
     planning = g.mode === "planning";
     const chosen = level.sites.find((s) => s.id === plan.site);
-    for (const { kind, id, button } of targets) {
+    for (const { kind, id, button, line } of targets) {
       const field = chosen?.fields[id];
       const selected = kind === "home" ? plan.raised.includes(id) : kind === "site" && id === plan.site;
-      button.hidden = g.mode !== "planning";
+      line.hidden = button.hidden = !planning;
       if (button.hidden) continue;
       let label = "",
         inside = "";
@@ -81,7 +84,7 @@ export function createTargets(
           ? `<span class="duration" style="width:${Math.min(24, h.standing * 3)}px"></span>`
           : "";
         inside = `<span class="house-sign${reached ? " high-water" : ""}">${icon(glyph)}${duration}</span>` +
-          (risk ? '<b class="flood-warning">!</b>' : "") + (selected ? "<b>↑</b>" : "");
+          (risk ? `<b class="flood-warning">${icon("warning")}</b>` : "") + (selected ? `<b>${icon("lift")}</b>` : "");
       } else if (kind === "site") {
         const site = level.sites.find((s) => s.id === id)!;
         const action = selected ? "Remove dam" : chosen ? "Move dam here" : "Build dam here";
@@ -99,10 +102,14 @@ export function createTargets(
           if (flood) inside += `<span class="risk flood r${flood}">${icon("waves")}</span>`;
         }
       }
+      // Leave unchanged markers in place so their motion survives a second choice.
+      if (button.title === label) continue;
+      const changed = selected && button.getAttribute("aria-pressed") !== "true";
       button.title = label;
       button.setAttribute("aria-label", label);
       if (kind !== "field") button.setAttribute("aria-pressed", String(selected));
-      button.innerHTML = inside + "<i></i>";
+      button.innerHTML = inside;
+      if (changed) button.firstElementChild!.classList.add("chosen");
     }
   }
   const projected = new Vector3();
@@ -121,7 +128,7 @@ export function createTargets(
       t.px = ((p.x + 1) * w) / 2;
       t.py = ((1 - p.y) * h) / 2;
       const away = Math.abs(p.z) > 1 || t.px < 0 || t.px > w || t.py < 0 || t.py > h;
-      t.button.style.visibility = away ? "hidden" : "";
+      t.line.style.visibility = t.button.style.visibility = away ? "hidden" : "";
       if (away) continue;
       // Find the nearest free label position. Keep a leader to the actual
       // crossing when a cottage or field would otherwise cover it.
@@ -134,9 +141,9 @@ export function createTargets(
       }
       used.push(t);
       t.button.style.transform = "translate(" + (t.x - 24) + "px," + (t.y - 24) + "px)";
-      const line = t.button.querySelector("i")!;
+      const { line } = t;
       line.style.height = Math.hypot(t.px - t.x, t.py - t.y) + "px";
-      line.style.transform = "rotate(" + Math.atan2(t.x - t.px, t.py - t.y) + "rad)";
+      line.style.transform = `translate(${t.x}px,${t.y}px) rotate(${Math.atan2(t.x - t.px, t.py - t.y)}rad)`;
     }
   }
   function nearest(x: number, y: number) {
@@ -213,6 +220,7 @@ export function createTargets(
     { passive: true },
   );
   return {
+    layer,
     refresh,
     project,
     enable() {

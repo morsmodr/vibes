@@ -29,6 +29,8 @@
   --drought: #ff7624;
   --flood: #c51d27;
   --flood-ink: #fffbed;
+  --pin-ink: #10231f;
+  --leaf: #d6f699;
   --sign: "National Park", "Avenir Next", "Trebuchet MS", sans-serif; /* things people made */
   --water: "Newsreader", "Iowan Old Style", Georgia, serif; /* water and weather, italic as on a map */
   --bank: 120px;
@@ -134,18 +136,38 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #score b {font-size:20px;font-variant-numeric:tabular-nums}
 .bank {
   position:fixed;inset:auto 0 0;justify-content:center;flex-wrap:wrap;
-  padding:10px max(var(--pad),env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(var(--pad),env(safe-area-inset-left));
-  gap:4px 5vw;isolation:isolate;color:#f7f7ee;text-shadow:0 1px 3px #0006
+  padding:10px max(var(--pad),env(safe-area-inset-right)) max(18px,env(safe-area-inset-bottom)) max(var(--pad),env(safe-area-inset-left));
+  gap:4px 5vw;isolation:isolate;color:#f7f7ee;text-shadow:0 1px 3px #041416e6
 }
-.bank::before {content:"";position:absolute;inset:-58px 0 0;z-index:-1;background:linear-gradient(transparent,#0a1a1fb3 42%,#0b191ef2)}
-#commands {gap:28px;font-weight:600}
+.bank::before {content:"";position:absolute;inset:-58px 0 0;z-index:-1;background:linear-gradient(transparent,#08191dcc 46%,#08161bf2)}
+#commands {gap:20px;font-weight:600}
 #supply span {color:var(--flag-bright);letter-spacing:.08em;font-size:14px;line-height:1}
-#prompt {width:100%;text-align:center;font-weight:600;font-size:15px}
+#prompt {width:100%;text-align:left;line-height:1.2;font-weight:600;font-size:15px;text-wrap:balance}
 #prompt:empty {display:none}
 .bank button, summary,#retry,textarea {pointer-events:auto}
-.go {background:var(--flag);color:var(--flag-ink);box-shadow:inset 0 0 0 1px #fff3db45;font-weight:700;min-height:46px;padding:0 20px;border-radius:5px}
-.go:hover {background:var(--flag-hover)}
-.go:disabled {background:#ffffff17;color:#e0e8e5;box-shadow:inset 0 0 0 1px #ffffff36;cursor:default}
+.go {background:var(--flag);color:var(--flag-ink);box-shadow:inset 0 0 0 1px #fff3db45;font-weight:700;min-height:44px;padding:0 16px;border-radius:8px}
+@media(hover:hover) { .go:enabled:hover {background-color:var(--flag-hover)} }
+/* A 38px face inside a full-height touch target. */
+#begin {
+  flex:none;display:flex;align-items:center;justify-content:center;gap:4px;
+  padding:0 9px 0 7px;font-size:14.5px;white-space:nowrap;
+  border-block:3px solid transparent;border-radius:11px;background-clip:padding-box;
+  background-image:linear-gradient(#fff8c85e,transparent 60%,#c667001a);
+  box-shadow:inset 0 0 0 1px #fff1bf70,inset 0 -2px 0 #ad5a003b;
+  -webkit-tap-highlight-color:transparent
+}
+#begin svg {width:12px;height:12px;fill:currentColor;stroke:none}
+#begin:disabled {cursor:default;color:#edf2e9;background:#14272499 padding-box;box-shadow:inset 0 0 0 1px #fffbe45e}
+#begin:disabled svg {opacity:.72}
+#begin:focus-visible {outline:2px solid white;outline-offset:2px}
+#begin:enabled:active {background-color:#efae27}
+@media(prefers-reduced-motion:no-preference) {
+  #begin {transition:background-color .18s,color .18s,box-shadow .18s,transform .12s}
+  #begin:enabled:active {transform:translateY(1px)}
+  #begin:enabled svg {animation:ready .42s ease-out}
+}
+@keyframes ready {from {transform:translateX(-3px);opacity:.45} 55% {transform:translateX(1px)}}
+
 #forecast {width:min(44vw,500px);pointer-events:auto}
 .names {display:grid;grid-template-columns:repeat(3,1fr);font:italic 18px var(--water)}
 #forecast svg {display:block;width:100%;height:34px;overflow:visible}
@@ -162,77 +184,95 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .actions button {min-height:44px;font-weight:600}
 #share {width:100%;min-height:76px;user-select:text}
 #targets {position:fixed;inset:0;pointer-events:none}
-.target {position:absolute;left:0;top:0;width:48px;height:48px;pointer-events:auto;touch-action:none;display:grid;place-items:center;isolation:isolate;filter:drop-shadow(0 1px 2px #09101094)}
-.target i {position:absolute;left:50%;top:50%;width:1px;transform-origin:top;background:#fff7dd;z-index:-1}
-.target span.house-sign,.target .farm-sign,.target .crossing {display:grid;place-items:center;position:relative;background:#182d28;color:#fffae8;border:1.5px solid currentColor}
-.target .house-sign {width:30px;height:30px;border-radius:50%;background:#10231f;box-shadow:0 0 0 1px #10231fbf}
-.house-sign svg {width:21px;height:21px;stroke-width:2.1}
-.target .house-sign.high-water {background:var(--flood);color:var(--flood-ink)}
-.house-sign .duration {position:absolute;bottom:-4px;height:3px;background:var(--flood);border-radius:2px;outline:1px solid var(--flood-ink)}
-.home b {position:absolute;right:0;top:0;display:grid;place-items:center;width:17px;height:17px;font-size:14px;line-height:1;border-radius:50%;background:#10231f;color:var(--flag-bright);outline:1px solid var(--flag-rim)}
-.home .flood-warning + b {left:0;right:auto}
-.target.site .crossing {width:36px;height:36px;border-radius:50%;background:#fff2d4;color:#10231f;box-shadow:0 0 0 1px #10231fbf}
-.crossing svg {width:25px;height:25px;stroke-width:2.1}
-.site-action {display:inline-grid;place-items:center;vertical-align:middle;width:18px;height:18px;border-radius:50%;background:var(--flag);color:var(--flag-ink);box-shadow:0 0 0 1.25px var(--flag-rim)}
-.site-action svg {width:16px;height:16px;stroke-width:3.2}
-.site .site-action {position:absolute;right:0;top:0}
-.site[aria-pressed=true] .site-action {background:#10231f;color:var(--flag-rim)}
-@media (hover:hover) {
- .target.site[aria-pressed=false]:hover .crossing {outline:2px solid var(--flag)}
+/* The disc animates inside a stable 48px hit area. */
+.target {
+  position:absolute;left:0;top:0;width:48px;height:48px;pointer-events:auto;touch-action:none;
+  display:grid;place-items:center;isolation:isolate;-webkit-tap-highlight-color:transparent
 }
-.target[aria-pressed=true] span:is(.house-sign,.crossing) {background:var(--flag);color:var(--flag-ink);border-color:var(--flag-rim);outline:2px solid var(--flag-edge)}
+#targets > i {
+  position:absolute;left:-.5px;top:0;width:1px;transform-origin:top;background:#fff7dd;
+  box-shadow:0 0 2px #071512db;z-index:-1
+}
+.target :is(.house-sign,.farm-sign,.crossing),.live-sign {
+  display:grid;place-items:center;position:relative;border-radius:50%;
+  background-color:var(--pin-ink);color:#fffbed;
+  background-image:linear-gradient(#ffffff1f,transparent 60%,#00110f0f);
+  border:1px solid var(--rim,currentColor);
+  box-shadow:0 0 0 1px #061713ad,0 2px 5px #07151280
+}
+.target .house-sign {width:32px;height:32px}
+.house-sign svg {width:22px;height:22px;stroke-width:2}
+.target .house-sign.high-water {background-color:var(--flood);color:var(--flood-ink)}
+.house-sign .duration {position:absolute;bottom:-4px;height:3px;background:var(--flood);border-radius:2px;box-shadow:0 0 0 1px var(--flood-ink)}
+.target .crossing {width:36px;height:36px;background-color:#fff2d4;color:var(--pin-ink)}
+.crossing svg {width:26px;height:26px;stroke-width:2}
+.target .farm-sign {width:30px;height:30px;background-color:var(--leaf);color:var(--pin-ink)}
+.farm-sign svg {width:22px;height:22px;stroke-width:2.2}
+.target[aria-pressed=true] :is(.house-sign,.crossing) {
+  background-color:var(--flag);color:var(--flag-ink);--rim:var(--flag-rim);
+  box-shadow:0 0 0 2px var(--flag-edge),0 2px 6px #07151294
+}
+.site-action,.target b,.field .risk {
+  display:inline-grid;place-items:center;vertical-align:middle;
+  width:18px;height:18px;border-radius:50%;background:var(--flag);color:var(--flag-ink);
+  box-shadow:0 0 0 1px var(--flag-rim),0 1px 3px #07151299
+}
+.target :is(.site-action,b,.risk) {position:absolute;right:0;top:0}
+.site-action svg,.target b svg,.field .risk svg {width:16px;height:16px;stroke-width:2.6}
+.site-action svg {stroke-width:3}
+.site[aria-pressed=true] .site-action,.home b {background:var(--pin-ink);color:var(--flag-bright)}
+.field .risk.dry {background:var(--drought);color:var(--pin-ink)}
+.home .flood-warning,.field .risk.flood {background:var(--flood);color:var(--flood-ink)}
+.home .flood-warning svg {stroke-width:3.5}
+.home .flood-warning + b,.field .risk + .risk {left:0;right:auto}
+.field .r2::after {content:"";position:absolute;bottom:0;width:9px;height:2px;border-radius:2px;background:currentColor}
+.target:focus-visible {outline:2px solid white;outline-offset:0;box-shadow:0 0 0 4px #071512;border-radius:12px}
+@media(hover:hover) {
+  .target:hover > :first-child {box-shadow:0 0 0 2px var(--flag-rim),0 2px 7px #041512d9}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .target > :first-child {transition:box-shadow .15s,scale .15s}
+  .target:active > :first-child {scale:.94}
+  .target > .chosen {animation:choose .28s cubic-bezier(.2,.7,.3,1)}
+  .target :is(b,.risk) {animation:mark .22s ease-out}
+}
+@keyframes choose {from {transform:scale(.9)} 50% {transform:scale(1.08)}}
+@keyframes mark {from {transform:translateY(2px) scale(.85);opacity:.45}}
+
+/* A live sign stays sharp when terrain resolution changes. */
+.live-sign {position:absolute;left:0;top:0;aspect-ratio:1;pointer-events:none}
+.live-sign svg {width:78%;height:78%;stroke-width:2.4}
+.live-sign[data-sign=home] svg {width:88%;height:88%;fill:currentColor;stroke:none}
+.live-sign[data-sign^=bags] svg {fill:currentColor;stroke:none}
+.live-sign[data-sign=crop] {background-color:var(--leaf);color:var(--pin-ink)}
+.live-sign[data-sign=dry] {background-color:var(--drought);color:var(--pin-ink);--rim:var(--paper)}
+.live-sign:is([data-sign=flood],[data-sign$=Warning]) {background-color:var(--flood)}
+.live-sign:is([data-sign=lost],[data-sign=lostHome],[data-sign=withered]) {background-color:#8e4127}
+.live-sign[data-sign=saved] {z-index:1;background-color:#a8ffea;color:#103a34}
 #now {filter:drop-shadow(0 0 1px #221a08)}
-.target .farm-sign {width:28px;height:28px;border-radius:50%;background:#d6f699;color:#10231f;box-shadow:0 0 0 1px #10231fbf}
-.farm-sign svg {width:20px;height:20px;stroke-width:2.35}
-.field .risk {position:absolute;top:0;right:0;display:grid;place-items:center;width:19px;height:19px;border-radius:50%}
-.field .risk.dry {background:var(--drought);color:#10231f;outline:1px solid #fffbed}
-.home .flood-warning,.field .risk.flood {background:var(--flood);color:var(--flood-ink);outline:1px solid var(--flood-ink)}
-.field .risk + .risk {left:0;right:auto}
-.field .risk svg {width:16px;height:16px;stroke-width:2.5}
-.field .r2::after {content:"";position:absolute;bottom:0;width:10px;height:2px;border-radius:2px;background:currentColor}
-.target:focus-visible {outline:2px solid white;outline-offset:-2px}
 :focus-visible {outline:3px solid #111;box-shadow:0 0 0 6px #fff}
 @media(max-width:720px){
  .top {padding-top:max(10px,env(safe-area-inset-top));padding-bottom:38px}
  .season {font-size:25px}
  #score {flex-direction:column;align-items:flex-end;gap:0;font-size:14px}
  #score b {font-size:17px}
- #commands {width:100%;justify-content:space-between}
- #forecast {width:100%}
- #forecast svg {height:25px}
- #prompt {font-size:13px}
- .bank {gap:5px;padding-bottom:max(9px,env(safe-area-inset-bottom))}
- .names {font-size:16px}
  .go {padding:0 14px}
- #supply {font-size:14px}
  #versus {font-size:13px}
-}
-@media(max-height:490px){
- :root {--bank:60px}
- .bank {display:flex;gap:3px 12px;padding-block:0 max(5px,env(safe-area-inset-bottom))}
- #commands,#forecast {width:46%}
- .season {font-size:20px}
- .top {padding-top:3px;padding-bottom:32px}
- #prompt {font-size:12px}
- #forecast svg {height:22px}
- #commands {font-size:13px}
 }
 @media(forced-colors:active){
  .target[aria-pressed=true] {outline:4px double Highlight}
  .house-sign .duration {background:CanvasText}
 }
-#guide {min-width:230px}
-#prompt {text-align:left;line-height:1.2}
+#guide {width:230px}
 #supply {font-weight:500;font-size:14px;margin-top:3px}
 
 #event {font:italic 21px var(--water);text-align:center}
-.bank {gap:4px 5vw;padding-bottom:max(18px,env(safe-area-inset-bottom))}
 .over .bank::before {background:linear-gradient(transparent,#09181cdb 30%,#08161af5)}
-#commands {gap:20px}
 #score span {font-variant-numeric:tabular-nums}
 .over #score {visibility:hidden}
 @media(max-width:850px){
- #guide {min-width:0;flex:1}
+ #guide {width:auto;min-width:0;flex:1}
+ #begin {padding-inline:6px 8px;gap:3px;font-size:14px}
  #forecast,#commands {width:min(100%,490px)}
  #commands {gap:8px}
  #supply {font-size:13px}
@@ -242,8 +282,17 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
  .bank {padding-bottom:max(9px,env(safe-area-inset-bottom));gap:8px}
  .go {font-size:15px}
 }
+@media(max-width:350px){
+ #prompt {font-size:13px}
+}
 @media(max-height:490px){
+ :root {--bank:60px}
+ .bank {gap:3px 3vw;padding-block:0 max(9px,env(safe-area-inset-bottom))}
+ .season {font-size:20px}
+ .top {padding-top:max(3px,env(safe-area-inset-top));padding-bottom:32px}
+ #forecast svg {height:22px}
  #commands,#forecast {width:46%}
- #begin {padding-inline:10px}
+ #guide {min-width:0;flex:1}
+ #begin {padding-inline:6px 8px;font-size:14px}
  #prompt,#supply {font-size:12px}
 }
