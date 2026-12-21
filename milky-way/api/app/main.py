@@ -1,11 +1,6 @@
 from fastapi import FastAPI, HTTPException
 
-from app.gaia import (
-    GaiaServiceFailure,
-    GaiaTableUnavailable,
-    GaiaTimeout,
-    fetch_sample,
-)
+from app.gaia import GaiaServiceFailure, GaiaTimeout, fetch_sample
 
 app = FastAPI(title="Milky Way API", version="0.1.0")
 
@@ -23,7 +18,7 @@ def health() -> dict[str, str]:
 
 @app.get("/gaia/sample")
 def gaia_sample() -> dict:
-    """Return a five-row Gaia sample, preferring DR4 with DR3 fallback."""
+    """Return a five-row sample from the Gaia DR4 main catalogue."""
     try:
         sample = fetch_sample()
     except GaiaTimeout as exc:
@@ -32,12 +27,6 @@ def gaia_sample() -> dict:
             detail={"error": "timeout", "message": str(exc)},
         ) from exc
     except GaiaServiceFailure as exc:
-        raise HTTPException(
-            status_code=502,
-            detail={"error": "service_failure", "message": str(exc)},
-        ) from exc
-    except GaiaTableUnavailable as exc:
-        # Both DR4 and DR3 unavailable (DR3 raise after DR4 fallback exhausted).
         raise HTTPException(
             status_code=502,
             detail={"error": "service_failure", "message": str(exc)},

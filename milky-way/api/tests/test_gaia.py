@@ -10,14 +10,7 @@ import requests
 from astroquery.exceptions import RemoteServiceError
 from fastapi.testclient import TestClient
 
-from app.gaia import (
-    DR3_TABLE,
-    DR4_TABLE,
-    GaiaServiceFailure,
-    GaiaTableUnavailable,
-    GaiaTimeout,
-    fetch_sample,
-)
+from app.gaia import DR4_TABLE, GaiaServiceFailure, GaiaTimeout, fetch_sample
 from app.main import app
 
 
@@ -48,7 +41,7 @@ def test_health_does_not_contact_gaia(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_fetch_sample_dr4_success() -> None:
     def launch_job(query: str) -> MagicMock:
-        assert DR4_TABLE in query
+        assert query == "SELECT TOP 5 source_id, ra, dec FROM gaiadr4.gaia_source"
         return _fake_job(SAMPLE_ROWS)
 
     sample = fetch_sample(launch_job=launch_job)
@@ -60,29 +53,9 @@ def test_fetch_sample_dr4_success() -> None:
     assert sample.stars[0].dec == -30.0
 
 
-@pytest.mark.parametrize("message", [
-    "Invalid table name: gaiadr4.gaia_source",
-    "Table 'gaiadr4.gaia_source' not found",
-    'Table "gaiadr4.gaia_source" does not exist',
-])
-def test_fetch_sample_falls_back_to_dr3(message: str) -> None:
-    calls: list[str] = []
-
-    def launch_job(query: str) -> MagicMock:
-        calls.append(query)
-        if DR4_TABLE in query:
-            raise RemoteServiceError(message)
-        assert DR3_TABLE in query
-        return _fake_job(SAMPLE_ROWS)
-
-    sample = fetch_sample(launch_job=launch_job)
-    assert sample.release == "DR3"
-    assert sample.table == DR3_TABLE
-    assert len(sample.stars) == 5
-    assert len(calls) == 2
-
-
 @pytest.mark.parametrize("error", [
+    RemoteServiceError("Invalid table name: gaiadr4.gaia_source"),
+    requests.exceptions.HTTPError("Table 'gaiadr4.gaia_source' not found"),
     RemoteServiceError("TAP service temporarily unavailable"),
     requests.exceptions.HTTPError("404 Not Found"),
     RemoteServiceError("Column ra does not exist in table gaiadr4.gaia_source"),
@@ -155,13 +128,3 @@ def test_gaia_sample_endpoint_service_failure(
     response = client.get("/gaia/sample")
     assert response.status_code == 502
     assert response.json()["detail"]["error"] == "service_failure"
-
-
-def test_both_tables_unavailable() -> None:
-    def launch_job(query: str) -> MagicMock:
-        if DR4_TABLE in query:
-            raise RemoteServiceError("Invalid table name: gaiadr4.gaia_source")
-        raise RemoteServiceError("Invalid table name: gaiadr3.gaia_source")
-
-    with pytest.raises(GaiaTableUnavailable):
-        fetch_sample(launch_job=launch_job)
