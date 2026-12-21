@@ -156,10 +156,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .target {position:absolute;left:0;top:0;width:48px;height:48px;pointer-events:auto;touch-action:none;display:grid;place-items:center;isolation:isolate;filter:drop-shadow(0 1px 2px #09101094)}
 .target i {position:absolute;left:50%;top:50%;width:1px;transform-origin:top;background:#fff7dd;z-index:-1}
 .target span.house-sign,.target .crossing,.risk {display:grid;place-items:center;position:relative;background:#182d28;color:#fffae8;border:1.5px solid currentColor}
-.house-sign {width:30px;height:30px;border-radius:50%}
-.house-sign svg {width:21px;z-index:1}
-.house-sign .stain {position:absolute;bottom:5px;left:6px;width:15px;background:#6bb2c0;border-top:1px solid #c7f4ff}
-.duration {position:absolute;bottom:-3px;height:3px;background:#ffe8a6}
+.target .house-sign {width:30px;height:30px;border-radius:50%;background:#10231f;box-shadow:0 0 0 1px #10231fbf}
+.house-sign svg {width:21px;height:21px;stroke-width:2.1}
+.target .house-sign.high-water {background:#ffd36a;color:#17221d;border-color:#17221d}
+.house-sign .duration {position:absolute;bottom:-4px;height:3px;background:#ffde84;border-radius:2px;outline:1px solid #17221d}
 .target b {position:absolute;right:0;top:0;font-size:14px;background:#ffe693;color:#162721;border-radius:50%;min-width:16px}
 .crossing {width:35px;height:35px;border-radius:4px;outline:1px solid #172622}
 .crossing svg {width:28px}
@@ -196,7 +196,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 }
 @media(forced-colors:active){
  .target[aria-pressed=true] {outline:4px double Highlight}
- .stain {forced-color-adjust:none}
+ .house-sign .duration {background:CanvasText}
 }
 #guide {min-width:230px}
 #prompt {text-align:left;line-height:1.2}
@@ -212,7 +212,6 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .risk .r2::after {content:"";position:absolute;bottom:-3px;left:2px;right:2px;height:2px;background:currentColor}
 .risk em:has(svg[stroke="#abeaff"]) {color:#abeaff}
 #score span {font-variant-numeric:tabular-nums}
-.target .house-sign {width:28px;height:28px}
 .target .crossing {width:32px;height:32px;border-radius:7px}
 .target .crossing svg {width:24px}
 .target.site:hover .crossing {outline:2px solid var(--flag)}

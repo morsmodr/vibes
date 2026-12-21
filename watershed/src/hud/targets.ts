@@ -62,21 +62,26 @@ export function createTargets(
       if (kind === "home") {
         const h = level.homes[id],
           risk = chosen?.houses.includes(id);
-        label =
-          (selected ? "Lower" : "Raise") +
-          " " +
-          g.homes[id].name +
-          " home · Past high water " +
-          (h.mark * 0.075).toFixed(3) +
-          (h.mark === 6 ? "+" : "") +
-          " m · " +
-          3 * h.standing +
-          "+ seconds standing · " +
-          h.above +
-          " m above water" +
-          (risk ? " · Flood risk" : "");
-        inside = `<span class="house-sign">${icon("home")}<span class="stain" style="height:${h.mark * 2.3}px"></span>
-          <span class="duration" style="width:${Math.min(24, h.standing * 3)}px"></span></span>${risk ? "<b>!</b>" : selected ? "<b>↑</b>" : ""}`;
+        // Four 7.5 cm survey bands reach the ordinary 30 cm doorway.
+        // The historic waves stay visible even when the foundation is raised.
+        const reached = h.mark >= 4;
+        const glyph = reached ? "flood" : h.mark ? "lowWater" : "home";
+        const mark = (h.mark * 0.075).toFixed(3) + (h.mark === 6 ? "+" : "") + " m";
+        const history = reached
+          ? "Past water reached the door"
+          : h.mark ? "Past water below the door" : "No high-water mark";
+        label = [
+          (selected ? "Lower " : "Raise ") + g.homes[id].name + " home",
+          h.mark ? history + " (" + mark + ")" : history,
+          h.standing ? 3 * h.standing + "+ seconds standing" : "",
+          h.above + " m above water",
+          risk ? "Forecast flood risk" : "",
+        ].filter(Boolean).join(" · ");
+        const duration = h.standing
+          ? `<span class="duration" style="width:${Math.min(24, h.standing * 3)}px"></span>`
+          : "";
+        inside = `<span class="house-sign${reached ? " high-water" : ""}">${icon(glyph)}${duration}</span>` +
+          (risk ? "<b>!</b>" : selected ? "<b>↑</b>" : "");
       } else if (kind === "site") {
         label = selected ? "Clear the dam" : "Build here";
         inside = `<span class="crossing"><svg viewBox="0 0 32 32" aria-hidden="true" stroke="currentColor" stroke-width="2.4" fill="none">
