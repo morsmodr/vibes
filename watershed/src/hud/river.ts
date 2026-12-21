@@ -33,7 +33,7 @@ export function riverHud(
       <div id="forecast" role="img">
         <div class="names"><i>Spring</i><i>Summer</i><i>Autumn</i></div>
         <svg viewBox="0 0 300 58" preserveAspectRatio="none">
-          <path id="wet" fill="#83d0d3"/><path id="dry" fill="#f2c674"/>
+          <path id="wet" fill="#83d0d3"/><path id="dry" fill="var(--drought)"/>
           <path d="M0 41H300" stroke="currentColor" stroke-width="1"/>
           <rect id="past" width="0" height="58" fill="#0c1e23" opacity=".64"/>
           <path id="now" d="M0 0V58" stroke="var(--flag-bright)" stroke-width="2" vector-effect="non-scaling-stroke"/>

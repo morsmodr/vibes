@@ -2,6 +2,7 @@
 export const savedHome = "M2 11 12 3l10 8M5 9v12h14V9M8.5 14l2.5 2.5 5-5";
 export const sandbags = "M5 11Q3 11 4 8L5 6Q6 4 9 4H15Q18 4 19 6L20 8Q21 11 19 11ZM3 20Q1 20 2 17L3 15Q4 13 7 13H9Q12 13 12 16V20ZM12 20V16Q12 13 15 13H17Q20 13 21 15L22 17Q23 20 21 20Z";
 export const sprout = "M4 21q8-3 16 0M12 19v-4C12 7 5 8 2 8q0 8 10 7ZM12 13C12 5 16 3 22 3q0 10-10 10Z";
+export const sun = "M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2M16.5 12a4.5 4.5 0 1 0-9 0 4.5 4.5 0 1 0 9 0";
 const paths = {
   sandbags,
   saved: savedHome,
@@ -16,7 +17,7 @@ const paths = {
   dig: "M15 4l2-2 5 5-2 2q-2 2-4 0l-1-1q-2-2 0-4ZM15.5 8.5l-7 7M7 11l6 6-3 3q-2 2-8 2 0-6 2-8Z",
   fill: "M2 20h20M3 17l5-5q4-4 8 0l5 5M12 8V2m-3 3 3-3 3 3",
   plant: sprout,
-  sun: "M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2M16.5 12a4.5 4.5 0 1 0-9 0 4.5 4.5 0 1 0 9 0",
+  sun,
   waves: "M2 9q2.5-3 5 0t5 0 5 0 5 0M2 16q2.5-3 5 0t5 0 5 0 5 0",
   lowWater: "M2 11 12 3l10 8M5 9v7h5v-4h4v4h5V9M2 20q2-2 5 0t5 0 5 0 5 0",
   flood: "M2 11 12 3l10 8M5 9v5m14-5v5M2 16q2-2 5 0t5 0 5 0 5 0M2 20q2-2 5 0t5 0 5 0 5 0",

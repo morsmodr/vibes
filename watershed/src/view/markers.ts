@@ -11,7 +11,7 @@ import { cropMesh, primeCrops } from "./crops.ts";
 import { FARM_RADIUS, type Farm } from "../farms.ts";
 import type { Rect } from "../terrain.ts";
 import { HOME } from "../tuning.ts";
-import { sandbags, savedHome, sprout } from "../hud/icons.ts";
+import { sandbags, savedHome, sprout, sun } from "../hud/icons.ts";
 import { gridGeometry, waterDepth } from "./land.ts";
 import { storm } from "./atmosphere.ts";
 import { basin, key } from "./place.ts";
@@ -74,7 +74,7 @@ function lamplight() {
   return map;
 }
 
-type Sign = "home" | "homeWarning" | "bags" | "bagsWarning" | "saved" | "crop" | "flood" | "lost" | "withered";
+type Sign = "home" | "homeWarning" | "bags" | "bagsWarning" | "saved" | "crop" | "dry" | "flood" | "lost" | "withered";
 const signs = new Map<Sign, THREE.CanvasTexture>();
 function symbol(kind: Sign) {
   const cached = signs.get(kind);
@@ -83,9 +83,10 @@ function symbol(kind: Sign) {
   canvas.width = canvas.height = 64;
   const c = canvas.getContext("2d")!;
   const crop = kind === "crop";
+  const dry = kind === "dry";
   const saved = kind === "saved";
   const warning = kind === "homeWarning" || kind === "bagsWarning" || kind === "flood";
-  if (warning) c.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--flood").trim();
+  if (warning || dry) c.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(dry ? "--drought" : "--flood").trim();
   else c.fillStyle = crop ? "#d6f699" : saved ? "#a8ffea" : kind === "lost" || kind === "withered" ? "#8e4127" : "#142d28";
   c.strokeStyle = crop ? "#10231f" : saved ? "#103a34" : "#fff7d9";
   c.lineWidth = saved ? 4 : 3;
@@ -95,12 +96,13 @@ function symbol(kind: Sign) {
   c.stroke();
   c.fillStyle = "#fff7d9";
   if (kind === "home" || kind === "homeWarning") c.fill(new Path2D("M13 31 L32 14 L51 31 H46 V46 H35 V34 H29 V46 H18 V31 Z"));
-  if (crop) {
+  if (crop || dry) {
+    c.strokeStyle = "#10231f";
     c.translate(10, 9);
     c.scale(1.83, 1.83);
     c.lineWidth = 2.5;
     c.lineJoin = c.lineCap = "round";
-    c.stroke(new Path2D(sprout));
+    c.stroke(new Path2D(dry ? sun : sprout));
   }
   if (kind === "bags" || kind === "bagsWarning") {
     c.translate(9, 8);
@@ -126,7 +128,7 @@ function symbol(kind: Sign) {
   map.colorSpace = THREE.SRGBColorSpace;
   // The crop disc is close to one half of the 64px texture on a 1× display.
   // Sample one mip level to keep the two leaf outlines distinct.
-  if (crop) map.minFilter = THREE.LinearMipmapNearestFilter;
+  if (crop || dry) map.minFilter = THREE.LinearMipmapNearestFilter;
   signs.set(kind, map);
   return map;
 }
@@ -433,7 +435,10 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         const lost = f.cause === "withered" ? "withered" : "lost";
         // Planning uses the projected, collision-aware field buttons.
         if (mode === "planning") site.sign.visible = false;
-        else locate(site, f.state === "dead" ? lost : f.state === "flooded" ? "flood" : "crop", depth + 0.68, 28);
+        else {
+          const sign = f.state === "dead" ? lost : f.state === "flooded" ? "flood" : f.state === "dry" ? "dry" : "crop";
+          locate(site, sign, depth + 0.68, 28);
+        }
       });
     },
     warning(id: number) {

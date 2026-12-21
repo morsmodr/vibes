@@ -26,6 +26,7 @@
   --flag-rim: #fff5ce;
   --flag-edge: #302108;
   --flag-cloth: #ffb619;
+  --drought: #ff7624;
   --flood: #c51d27;
   --flood-ink: #fffbed;
   --sign: "National Park", "Avenir Next", "Trebuchet MS", sans-serif; /* things people made */
@@ -183,7 +184,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #now {filter:drop-shadow(0 0 1px #221a08)}
 .target .farm-sign {width:28px;height:28px;border-radius:50%;background:#d6f699;color:#10231f;box-shadow:0 0 0 1px #10231fbf}
 .farm-sign svg {width:20px;height:20px;stroke-width:2.35}
-.field .risk {position:absolute;top:0;right:0;display:grid;place-items:center;width:19px;height:19px;border-radius:50%;background:#10231f;color:#ffdf79}
+.field .risk {position:absolute;top:0;right:0;display:grid;place-items:center;width:19px;height:19px;border-radius:50%}
+.field .risk.dry {background:var(--drought);color:#10231f;outline:1px solid #fffbed}
 .home .flood-warning,.field .risk.flood {background:var(--flood);color:var(--flood-ink);outline:1px solid var(--flood-ink)}
 .field .risk + .risk {left:0;right:auto}
 .field .risk svg {width:16px;height:16px;stroke-width:2.5}
