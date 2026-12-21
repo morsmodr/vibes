@@ -54,7 +54,8 @@ After that every push to `main` publishes. A Pages site is public even when the 
 - Without JavaScript every picture, name, sentence and link is still there.
 - Moving between apps, the next app rises over the one on screen behind a rough edge (`front.svg`, a ramp to the
   page colour broken up by noise and grain), while the one on screen sinks back at a quarter of the page's speed.
-  It is driven by the scroll position, so it follows a finger or a wheel exactly, both ways, and it only moves layers.
+  It is driven by the scroll position, so it follows a wheel or trackpad exactly, both ways, and it only moves layers.
+- On a touch screen a swipe moves a whole app at once, like a page, with none of that.
 - A name in the list goes straight to its app, sliding the two screens past as one piece.
 - The next app starts playing as soon as Chrome knows a scroll will land on it, and the apps either side start loading.
 
@@ -83,5 +84,6 @@ After that every push to `main` publishes. A Pages site is public even when the 
   lighter than the gradient below it, leaving a visible line.
 - **The font is not trimmed.** It already holds only Latin letters. Trimming it to the characters the page could use
   saved 9 to 15 KB of 131 KB.
+- **No front on touch screens.** On a phone the edge and the sinking got in the way of a plain swipe between apps.
 - **The wheel.** One notch of a mouse wheel is shorter than half a screen, so the browser snaps it back.
   The script finishes the move instead.

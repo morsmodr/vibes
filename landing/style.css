@@ -135,8 +135,9 @@ nav { view-transition-name: apps; }
    Moving to the next app, it rises over this one behind a rough edge, while this one sinks back at a
    quarter of the page's speed. An app's text fades as the app leaves, before it can pass under the frame,
    and its name opens out as the app arrives. Everything here only moves or fades layers, which the
-   browser does off the main thread. */
-@media (prefers-reduced-motion: no-preference) {
+   browser does off the main thread. Only with a mouse or trackpad: on a touch screen, a swipe moves a whole
+   app at once, like a page. */
+@media (prefers-reduced-motion: no-preference) and (pointer: fine) {
   @supports ((animation-timeline: view()) and (animation-range: entry)) {
     main > section {
       --edge: clamp(6rem, 24vh, 16rem); /* how tall the rough edge is */
