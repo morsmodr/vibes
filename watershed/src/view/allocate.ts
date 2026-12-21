@@ -16,7 +16,7 @@ const CULLED = new Set(["Standing trees", "Scrub", "Loose stone", "Interior deta
 
 export type Allocation = ReturnType<typeof allocation>;
 
-export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
+export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, lossless = false) {
   const view = {
     /** Frustum planes as (normal, constant). Visible where dot(normal, p) + constant >= 0. */
     planes: uniformArray(Array.from({ length: 6 }, () => new THREE.Vector4()), "vec4"),
@@ -35,13 +35,14 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
   const waiting: THREE.ComputeNode[] = [];
   /** What each indirect draw holds: triangles drawn are args[slot] * per, out of most. */
   const counts: { name: string; args: THREE.IndirectStorageBufferAttribute; slot: number; per: number; most: number }[] = [];
-  const updates: (() => void)[] = [];
+  const updates: (() => boolean)[] = [];
   const culled = new WeakSet<THREE.Object3D>();
+  let dirty = true;
   scene.traverse((light) => {
     if (light instanceof THREE.DirectionalLight) light.shadow.camera.layers.enable(SHADOW_LAYER);
   });
 
-  /** Is a sphere at c with radius r in view and at least SMALLEST pixels across? */
+  /** Is a sphere at c with radius r in view (and at least SMALLEST pixels across unless lossless)? */
   const inView = (c: THREE.Node<"vec3">, r: THREE.Node<"float">, frustumOnly = false) => {
     let inside: THREE.Node<"bool"> | undefined;
     for (let k = 0; k < 6; k++) {
@@ -50,14 +51,15 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
       inside = inside ? inside.and(test) : test;
     }
     if (frustumOnly) return inside!;
+    if (lossless) return view.full.equal(uint(1)).or(inside!);
     const large = r.mul(view.pixels).greaterThanEqual(max(c.sub(view.eye).length(), float(1)).mul(SMALLEST));
     return view.full.equal(uint(1)).or(inside!.and(large));
   };
 
   /**
-   * Draw only the instances in view. With blades, each instance has a radius
-   * instead: it is drawn once it covers more than 0.72 pixels and grows to
-   * full size over the next 0.6 pixels, so grass thins with distance without popping.
+   * Draw only the instances in view. With blades, Performance mode thins grass
+   * with distance (drawn above 0.72 px, grown over the next 0.6 px), while
+   * Cinematic lossless mode keeps every non-cleared blade in view at full size.
    */
   function cull(mesh: THREE.InstancedMesh, blades?: THREE.StorageBufferAttribute) {
     culled.add(mesh);
@@ -90,7 +92,9 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
 
     if (!source.boundingSphere) source.computeBoundingSphere();
     const sphere = source.boundingSphere!;
-    const centre = uniform(sphere.center), radius = uniform(sphere.radius), count = uniform(0, "uint");
+    // Pad frustum spheres on wind-swayed foliage so storm gusts do not pop at viewport edges.
+    const sway = mesh.name === "Standing trees" || mesh.name === "Scrub" ? 0.75 : 0;
+    const centre = uniform(sphere.center), radius = uniform(sphere.radius + sway), count = uniform(0, "uint");
     const from = storage(matrices, "mat4", capacity).toReadOnly(), to = storage(twin.instanceMatrix, "mat4", capacity);
     const tint = colors && storage(colors, "float", capacity * 3).toReadOnly(), tinted = colors && storage(twin.instanceColor!, "vec3", capacity);
     const counter = storage(args, "uint", 5).toAtomic();
@@ -108,11 +112,16 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
       if (size) {
         c = column(3).xyz;
         r = float(0.85);
-        const depth = view.depth.xyz.dot(c).add(view.depth.w).negate();
-        const px = size.element(instanceIndex).mul(view.pixels).div(max(depth, float(0.1))).toVar();
-        const fade = min(px.sub(0.72).mul(1.67), float(1));
-        shown = px.greaterThan(0.72).and(inView(c, r, true));
-        drawn = mat4(column(0).mul(fade), column(1).mul(fade), column(2).mul(fade), column(3));
+        if (lossless) {
+          // Keep every non-cleared blade inside the frustum at full original size.
+          shown = size.element(instanceIndex).greaterThan(0).and(view.full.equal(uint(1)).or(inView(c, r, true)));
+        } else {
+          const depth = view.depth.xyz.dot(c).add(view.depth.w).negate();
+          const px = size.element(instanceIndex).mul(view.pixels).div(max(depth, float(0.1))).toVar();
+          const fade = min(px.sub(0.72).mul(1.67), float(1));
+          shown = px.greaterThan(0.72).and(inView(c, r, true));
+          drawn = mat4(column(0).mul(fade), column(1).mul(fade), column(2).mul(fade), column(3));
+        }
       } else {
         c = m.mul(vec4(centre, 1)).xyz;
         r = radius.mul(max(column(0).xyz.length(), max(column(1).xyz.length(), column(2).xyz.length())));
@@ -127,23 +136,41 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
         }
       });
     })().compute(capacity);
-    let synced = original?.version;
+    let synced = original?.version, syncedMatrix = matrices.version, syncedBlades = blades?.version, syncedCount = -1;
     updates.push(() => {
-      count.value = mesh.count;
-      if (!original || !colors || original.version === synced) return;
-      synced = original.version;
-      colors.updateRanges.splice(0, Infinity, ...original.updateRanges);
-      original.clearUpdateRanges();
-      colors.needsUpdate = true;
+      let changed = false;
+      if (syncedCount !== mesh.count) {
+        syncedCount = mesh.count;
+        count.value = mesh.count;
+        changed = true;
+      }
+      if (matrices.version !== syncedMatrix) {
+        syncedMatrix = matrices.version;
+        changed = true;
+      }
+      if (blades && blades.version !== syncedBlades) {
+        syncedBlades = blades.version;
+        changed = true;
+      }
+      if (original && colors && original.version !== synced) {
+        synced = original.version;
+        colors.updateRanges.splice(0, Infinity, ...original.updateRanges);
+        original.clearUpdateRanges();
+        colors.needsUpdate = true;
+        changed = true;
+      }
+      return changed;
     });
     waiting.push(reset, pass);
     counts.push({ name: mesh.name, args, slot: 1, per: first / 3, most: capacity * (first / 3) });
   }
 
-  const frustum = new THREE.Frustum(), matrix = new THREE.Matrix4(), size = new THREE.Vector2();
+  const frustum = new THREE.Frustum(), matrix = new THREE.Matrix4(), lastMatrix = new THREE.Matrix4(), size = new THREE.Vector2();
+  let lastPixels = -1, lastFull = -1;
   /** Land tiles, once built: the version each drew this frame, and how long the build took. */
   const land: { side?: number; versions?: number; lengths?: Uint32Array; shown?: THREE.StorageBufferAttribute; ms?: number; workers?: number } = {};
   return {
+    lossless,
     view,
     counts,
     land,
@@ -161,18 +188,32 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
     grass(mesh: THREE.InstancedMesh, radius: THREE.StorageBufferAttribute) {
       cull(mesh, radius);
     },
-    /** Decide this frame's work from the camera. */
+    /** Decide this frame's work from the camera. Skip redundant compute when camera and scene are stationary. */
     frame(camera: THREE.PerspectiveCamera, full = false) {
-      frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
-      frustum.planes.forEach((p, k) => (view.planes.array[k] as THREE.Vector4).set(p.normal.x, p.normal.y, p.normal.z, p.constant));
-      view.eye.value.setFromMatrixPosition(camera.matrixWorld);
-      view.pixels.value = renderer.getDrawingBufferSize(size).y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
-      view.full.value = full ? 1 : 0;
-      const e = camera.matrixWorldInverse.elements;
-      view.depth.value.set(e[2], e[6], e[10], e[14]);
-      for (const update of updates) update();
-      if (passes.length) renderer.compute(passes);
-      passes.push(...waiting.splice(0));
+      camera.updateMatrixWorld();
+      matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      const pixels = renderer.getDrawingBufferSize(size).y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+      const fullInt = full ? 1 : 0;
+      let changed = dirty || fullInt !== lastFull || pixels !== lastPixels || !matrix.equals(lastMatrix);
+      for (const update of updates) if (update()) changed = true;
+      if (changed && passes.length) {
+        frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem, camera.reversedDepth);
+        frustum.planes.forEach((p, k) => (view.planes.array[k] as THREE.Vector4).set(p.normal.x, p.normal.y, p.normal.z, p.constant));
+        view.eye.value.setFromMatrixPosition(camera.matrixWorld);
+        view.pixels.value = pixels;
+        view.full.value = fullInt;
+        const e = camera.matrixWorldInverse.elements;
+        view.depth.value.set(e[2], e[6], e[10], e[14]);
+        renderer.compute(passes);
+        lastMatrix.copy(matrix);
+        lastPixels = pixels;
+        lastFull = fullInt;
+        dirty = false;
+      }
+      if (waiting.length) {
+        passes.push(...waiting.splice(0));
+        dirty = true;
+      }
     },
   };
 }

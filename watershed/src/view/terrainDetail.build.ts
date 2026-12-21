@@ -9,7 +9,7 @@ import { MeshoptSimplifier } from "three/examples/jsm/libs/meshopt_simplifier.mo
 /** Cells along one side of a tile. */
 export const TILE = 16;
 /** Largest surface error of each coarser version, in world units. */
-export const ERRORS = [0.05, 0.12, 0.3, 0.8];
+export const ERRORS = [0.018, 0.05, 0.12, 0.3, 0.8];
 const VERSIONS = ERRORS.length + 1;
 
 export interface Tiles {

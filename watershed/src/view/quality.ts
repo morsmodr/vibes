@@ -36,7 +36,7 @@ export function configure(webgpu: boolean) {
     raking = config.photographic;
     photographic = config.photographic;
   }
-  return {...config, originalInstances: config.full || !!page?.pathname.endsWith("/film-valley.html"), gameplay: !film, allocation: !film && config.allocation};
+  return {...config, originalInstances: config.full || !!page?.pathname.endsWith("/film-valley.html"), gameplay: !film, allocation: !film && config.allocation, cull: !film && webgpu};
 }
 export function nativeRatio(w: number, h: number, dpr: number, limit: number, maxSide: number) {
   return Math.min(dpr, Math.sqrt(limit / Math.max(1,w*h)), maxSide / Math.max(1,w,h));

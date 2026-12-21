@@ -7,7 +7,7 @@ import { sandstonePixels, sectionHeight } from "./materials.ts";
 import { rockSurface, debris } from "./strata.ts";
 import { basin, key, integrated } from "./place.ts";
 import * as THREE from "three/webgpu";
-import { textureLoad, ivec2, attribute, cameraPosition, cross, dFdx, dFdy, dot, float, Fn, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, uniform, uv, varying, vec2, vec3 } from "three/tsl";
+import { textureLoad, ivec2, attribute, cameraPosition, cross, dFdx, dFdy, dot, float, Fn, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, uniform, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { plantBreeze } from "./wind.ts";
 import { clock, daylight, field, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { yardMap } from "./yard.ts";
@@ -58,10 +58,18 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   // finer layers independently so their repeat axes never line up.
   const axis = vec2(p.x.mul(0.8).sub(p.z.mul(0.6)), p.x.mul(0.6).add(p.z.mul(0.8)));
   const basinUV = axis.mul(0.0024).add(uniform(new THREE.Vector2((key % 97) / 97, (key % 31) / 31)));
-  // Filter out cell-scale jitter before interpolating the warp. The same
-  // two world-space samples drive the broad tint, soil grain and rock.
-  const valley = varying(vec2(texture(field, basinUV).level(float(1)).r,
-    texture(field, p.xz.mul(0.0031)).level(float(1)).r).sub(0.5));
+  // Keep the outer rock and the edge shared with the range untouched.
+  const border = uv().sub(0.5).abs();
+  // Filter out cell-scale jitter before interpolating the warp. Pack the
+  // broad warp, outer dry mask, and plant breeze into one vertex varying to
+  // stay well inside WebGPU's inter-stage location budget.
+  const broad = varying(vec4(
+    texture(field, basinUV).level(float(1)).r.sub(0.5),
+    texture(field, p.xz.mul(0.0031)).level(float(1)).r.sub(0.5),
+    beyond ? float(0) : smoothstep(0.433, 0.5, border.x.max(border.y)).oneMinus(),
+    occlusion && !beyond ? plantBreeze(p.xz, clock, storm).length() : float(0),
+  ));
+  const valley = broad.xy;
   const wash = valley.x, spur = valley.y;
   const reach = p.xz.add(valley.mul(17));
   const reliefMap = texture(field, reach.mul(0.0127).add(p.y.mul(0.009)));
@@ -84,9 +92,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   // One filtered sample supplies both grit on rock and loose river shingle.
   const chip = texture(fractures, axis.add(valley.mul(16)).mul(0.163).add(vec2(noise, grain).mul(0.36)));
   const patch = noise.mul(0.44).add(grain.mul(0.26)).add(slab.a.sub(0.5).mul(0.09));
-  // Keep the outer rock and the edge shared with the range untouched.
-  const border = uv().sub(0.5).abs();
-  const dry = beyond ? float(0) : varying(smoothstep(0.433, 0.5, border.x.max(border.y)).oneMinus())
+  const dry = beyond ? float(0) : broad.z
     .mul(wet.max(shore).oneMinus()).mul(smoothstep(1.8, 4, p.y));
   const profile = beyond ? float(0) : reliefAttribute("shoulder");
   // Dry shoulders shed soil. Sheltered hollows carry meadow farther
@@ -369,7 +375,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     const cover = site.b.mul(dry).mul(quiet.add(.32).clamp());
     // Below blade resolution, carry the same gust through open meadows
     // and the low scrub beside the river. Keep bare rock and water still.
-    const wave = varying(plantBreeze(p.xz, clock, storm).length()).mul(site.a);
+    const wave = broad.w.mul(site.a);
     const foliage = basin ? quiet.mul(contact ?? float(0)).mul(1.65) : meadow.mul(bare.oneMinus());
     const sheen = wave.mul(foliage).mul(cover.oneMinus()).mul(daylight.mul(sunshine).add(.22));
     land = land.mul(sheen.mul(vec3(.42,.38,.14)).add(1));

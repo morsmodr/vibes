@@ -10,6 +10,7 @@ import { SHADOW_LAYER, type Allocation } from "./allocate.ts";
 
 /** Largest surface error allowed on screen, in canvas pixels. */
 const PIXELS = 1;
+const CINEMATIC_PIXELS = 0.45;
 
 export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
   const allocation = scene.userData.allocation as Allocation | undefined;
@@ -41,9 +42,10 @@ export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
     worker.postMessage(job, [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports]);
   }
 
-  function start(tiles: Tiles, { view, add, counts, land }: Allocation) {
+  function start(tiles: Tiles, { lossless, view, add, counts, land }: Allocation) {
     const { side, versions, indices, starts, lengths, errors, floor, ceiling } = tiles;
     const count = full.index!.count, tileCount = side * side;
+    const pixelLimit = lossless ? CINEMATIC_PIXELS : PIXELS;
     // Start from the whole land so nothing is missing before the first pick.
     const drawn = new THREE.StorageBufferAttribute(new Uint32Array(full.index!.array), 1);
     const args = new THREE.IndirectStorageBufferAttribute(new Uint32Array([count, 1, 0, 0, 0]), 5);
@@ -95,7 +97,7 @@ export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
           inside = inside ? inside.and(test) : test;
         }
         const nearest = max(lo.sub(view.eye), max(view.eye.sub(hi), vec3(0))).length();
-        const allowed = float(PIXELS).mul(max(nearest, float(1))).div(view.pixels);
+        const allowed = float(pixelLimit).mul(max(nearest, float(1))).div(view.pixels);
         const v = uint(0).toVar();
         // Errors never fall as versions coarsen, so the last within the allowance is the coarsest.
         for (let k = 1; k < versions; k++)
@@ -114,24 +116,28 @@ export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
       total.element(0).assign(sum);
     })().compute(1);
 
-    // Find each index's tile among the ranges laid end to end.
+    // Copy one triangle (3 indices) per thread: 3x fewer threads and binary searches.
     const steps = Math.ceil(Math.log2(tileCount)) + 1;
     const copy = Fn(() => {
-      If(instanceIndex.greaterThanEqual(total.element(0)), () => {
+      const base = instanceIndex.mul(3).toVar();
+      If(base.greaterThanEqual(total.element(0)), () => {
         Return();
       });
       const lo = uint(0).toVar(), hi = uint(tileCount - 1).toVar();
       Loop(steps, () => {
-        // offset[0] is 0, so a range above i never starts at the first tile.
+        // offset[0] is 0, so a range above base never starts at the first tile.
         const mid = lo.add(hi).add(1).div(2);
-        If(offset.element(mid).lessThanEqual(instanceIndex), () => {
+        If(offset.element(mid).lessThanEqual(base), () => {
           lo.assign(mid);
         }).Else(() => {
           hi.assign(mid.sub(1));
         });
       });
-      target.element(instanceIndex).assign(source.element(first.element(lo).add(instanceIndex.sub(offset.element(lo)))));
-    })().compute(count);
+      const src = first.element(lo).add(base.sub(offset.element(lo))).toVar();
+      target.element(base).assign(source.element(src));
+      target.element(base.add(1)).assign(source.element(src.add(1)));
+      target.element(base.add(2)).assign(source.element(src.add(2)));
+    })().compute(count / 3);
     add(pick, copy);
     counts.push({ name: "Land", args, slot: 0, per: 1 / 3, most: count / 3 });
     const measured = performance.getEntriesByName("land tiles").at(-1) as PerformanceMeasure | undefined;

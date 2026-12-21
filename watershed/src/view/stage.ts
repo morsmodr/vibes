@@ -47,7 +47,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   if (!study && fallback) await yieldTask();
   const quality = configure(!fallback);
   const palette = quality.gameplay && quality.photographic;
-  const budget = integrated && !timed && quality.adaptive ? frameBudget(renderer,quality.limit) : undefined;
+  const budget = integrated && !timed && quality.adaptive ? frameBudget(renderer, quality.limit, fallback) : undefined;
   if (!budget) renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -162,7 +162,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   sun.shadow.bias = -0.0005;
   scene.add(sun);
   // WebGPU decides on the GPU what each frame draws. WebGL2 draws everything.
-  const allocated = quality.allocation ? allocation(renderer, scene) : undefined;
+  // Cinematic uses lossless frustum culling and sub-pixel land LOD while preserving all visible instances.
+  const allocated = quality.cull ? allocation(renderer, scene, quality.full) : undefined;
   scene.userData.allocation = allocated;
   if (allocated && shown) allocationView(renderer, allocated);
 
@@ -257,7 +258,12 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         });
         try { renderer.render(scene, camera); }
         finally { renderer.setRenderObjectFunction(previous); }
-      } else renderer.render(scene, camera);
+      } else {
+        renderer.render(scene, camera);
+        // Promote scanned culling passes after the hidden warmup draw creates
+        // indirect buffers, so the first visible frame draws all visible instances.
+        allocated?.frame(camera, scene.userData.fullDetail);
+      }
       performance.mark("watershed-submitted");
       if ("getConfiguration" in context) {
         await context.getConfiguration()?.device.queue.onSubmittedWorkDone();

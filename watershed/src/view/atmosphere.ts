@@ -173,17 +173,24 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   // Let the strongest shafts land where the light reaches the terrain.
   // Project a sample partway along the actual sight line through the gap.
   const litAir = cameraPosition.add(delta.mul(0.76));
-  const passage = varying(cloud(cloudUV(litAir)));
+  // The lower vapour belongs to the valley. Use the actual air column
+  // in front of that slope, so an orbit reveals the opposite side of it.
+  const air = cameraPosition.add(ray.mul(distance.min(310)));
+  const mist = cloud(air.xz.div(480).add(air.y.mul(0.003)).sub(wind.mul(0.61)));
+  // Pack the two low-frequency cloud-shaft factors into one vertex varying so
+  // mist stays out of the fragment shader without adding an interpolator slot.
+  const shafts = varying(vec2(
+    cloud(cloudUV(litAir)),
+    photographic ? smoothstep(.32, .72, mist).mul(.32).add(.17) : float(.66),
+  ));
+  const passage = shafts.x;
+  const scatter = shafts.y;
   const slit = cloud(gapCentre.add(vec2(fan.mul(0.28), 0)));
   const beams = smoothstep(0.325, 0.725, slit).oneMinus().mul(away.mul(-2.12).exp())
     .mul(smoothstep(0.38, 0.61, passage).mul(-0.67).add(1))
     .mul(smoothstep(0.01, 0.137, lowSun.y.sub(ray.y)))
     .mul(smoothstep(0.35, 1.24, fan.add(0.28).abs()).oneMinus())
     .mul(smoothstep(60, 200, distance)).mul(smoothstep(-0.3, 0.5, ray.z.negate()));
-  // The lower vapour belongs to the valley. Use the actual air column
-  // in front of that slope, so an orbit reveals the opposite side of it.
-  const air = cameraPosition.add(ray.mul(distance.min(310)));
-  const mist = cloud(air.xz.div(480).add(air.y.mul(0.003)).sub(wind.mul(0.61)));
   const vapour = smoothstep(0.51, 0.74, mist).mul(smoothstep(57, 173, distance))
     .mul(smoothstep(5, 49, air.y).oneMinus()).mul(0.13);
   // Cool vapour pools below the snow line. Keep summits clear of the
@@ -201,7 +208,6 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   const lowMist = smoothstep(0.22, 0.68, mist).mul(smoothstep(176, 418, distance))
     .mul(smoothstep(15, 75, positionWorld.y).oneMinus()).mul(across.mul(0.31).add(0.055));
   // Break up the fan along the line of sight using the moving mist field.
-  const scatter = photographic ? smoothstep(.32, .72, mist).mul(.32).add(.17) : float(.66);
   const light = sunshine.mul(beams.mul(scatter).add(away.mul(-9).exp().mul(0.31)));
   const airTint = mix(basin ? vec3(0.4, 0.48, 0.75) : vec3(0.5, 0.65, 0.87),
     vec3(0.94, 0.79, 0.64), sunshine.mul(away.mul(-3.1).exp()));

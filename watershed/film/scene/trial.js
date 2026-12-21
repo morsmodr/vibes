@@ -1,7 +1,7 @@
 // Optional, deterministic visual relief. Neither the water solver nor the
 // editing grid ever sees this mesh. Evaluate once per posed study frame.
 import {uniform, dot, vec3, vec2, mix, smoothstep, positionWorld, normalWorldGeometry,
-  texture, float} from 'three/tsl';
+  texture, float, Fn, If} from 'three/tsl';
 import {surfaces} from '../../src/view/scene.ts';
 import {field} from '../../src/view/atmosphere.ts';
 import {fractures} from '../../src/view/stone.ts';
@@ -85,17 +85,23 @@ export function prepare(valley, options={}) {
     const relief=joints.b.sub(.5).mul(1.8).add(joints.a.sub(.5).mul(.63));
     const shade=steep.mul(rock).mul(relief.clamp(-.65,.8)).add(1);
     const luminance=dot(s.base,vec3(.2126,.7152,.0722));
-    // Interrupt beds at joints. The snow mask follows the inclination of
-    // the face, so dark rock appears on steep summits before the shoulders.
-    const weather=texture(field,p.xz.mul(.0067).add(bed.mul(.0019))).level(float(1)).r;
-    const line=bed.add(joints.a.mul(.49)).add(weather.sub(.5).mul(2.7));
-    const hard=line.mul(1.56).sin().add(line.mul(.65).sin().mul(.61));
-    const lip=smoothstep(.56,1.2,hard).mul(joints.a.mul(.55).add(.55));
-    const recess=smoothstep(-1.25,-.55,hard).oneMinus();
-    // Only sedimentary cliffs carry these contacts. Vary the strength
-    // around the wall, so broken rock interrupts a resistant layer.
-    const stripe=basin ? lip.mul(.91).sub(recess.mul(.48)).mul(steep).mul(section)
-      .mul(smoothstep(.25,.65,weather)).add(1) : float(1);
+    // Interrupt beds at joints. Skip weather lookup when section stripes are disabled and cirque is off.
+    const weather=options.cirque
+      ? texture(field,p.xz.mul(.0067).add(bed.mul(.0019))).level(float(1)).r
+      : float(.5);
+    const stripe=basin ? Fn(()=>{
+      const out=float(1).toVar();
+      If(section.abs().greaterThan(.001),()=>{
+        const w=options.cirque ? weather : texture(field,p.xz.mul(.0067).add(bed.mul(.0019))).level(float(1)).r;
+        const line=bed.add(joints.a.mul(.49)).add(w.sub(.5).mul(2.7));
+        const hard=line.mul(1.56).sin().add(line.mul(.65).sin().mul(.61));
+        const lip=smoothstep(.56,1.2,hard).mul(joints.a.mul(.55).add(.55));
+        const recess=smoothstep(-1.25,-.55,hard).oneMinus();
+        out.assign(lip.mul(.91).sub(recess.mul(.48)).mul(steep).mul(section)
+          .mul(smoothstep(.25,.65,w)).add(1));
+      });
+      return out;
+    })() : float(1);
     const ice=smoothstep(50,105,p.y).mul(steep).mul(smoothstep(.24,.67,luminance));
     let pigment=mix(s.base,vec3(luminance),chroma).mul(shade).mul(stripe)
       .mul(ice.mul(snow).oneMinus());
