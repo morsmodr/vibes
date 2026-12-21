@@ -76,7 +76,7 @@ export function createHud(root: HTMLElement, { day, practice, debug, onTool, onS
           </details>
         </div>
       </div>
-      <div class="year" id="year" role="button" tabindex="0" data-tip="Blue shows rain. Gold shows drying. Red marks your place in the year." aria-label="The year's weather: rain above the line, drying below it">
+      <div class="year" id="year" role="button" tabindex="0" data-tip="Blue shows rain. Gold shows drying. The vertical line marks your place in the year." aria-label="The year's weather: rain above the line, drying below it">
         <div class="names" aria-hidden="true">${SEASONS.map(s => `<span>${s}</span>`).join("")}</div>
         <svg viewBox="0 0 ${YEAR_WIDTH} ${YEAR_HEIGHT}" preserveAspectRatio="none">
           <path id="wet"/><path id="dry"/><rect class="line" x="0" y="${YEAR_BASE - 0.4}" width="${YEAR_WIDTH}" height="0.8"/>

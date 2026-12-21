@@ -19,7 +19,6 @@ import { chimneySmoke } from "./smoke.ts";
 import { markYards } from "./yard.ts";
 import { houseTexture, village } from "./architecture.ts";
 
-const BRUSH = "#c51d27";
 const RING_POINTS = 48;
 const ROOF = 1.8;
 
@@ -147,7 +146,8 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
 
   const ringGeo = new THREE.BufferGeometry();
   ringGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array((RING_POINTS + 1) * 3), 3)); // closed: the last point repeats the first
-  const ring = new THREE.Line(ringGeo, new THREE.LineBasicMaterial({ color: BRUSH, depthTest: false }));
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--flag").trim();
+  const ring = new THREE.Line(ringGeo, new THREE.LineBasicMaterial({ color: accent, depthTest: false }));
   ring.renderOrder = 10;
   ring.frustumCulled = false; // its points move every frame
   ring.visible = false;

@@ -12,7 +12,7 @@ const still = matchMedia("(prefers-reduced-motion: reduce)");
 // Bake joinery and stone courses into one vertex-coloured draw per moving part.
 function joinery() {
   const parts: THREE.BufferGeometry[] = [];
-  function block(x: number, y: number, z: number, w: number, h: number, d: number, paint: number, lean = 0) {
+  function block(x: number, y: number, z: number, w: number, h: number, d: number, paint: THREE.ColorRepresentation, lean = 0) {
     const part = new THREE.BoxGeometry(w, h, d).rotateX(lean).translate(x, y, z);
     const tint = new THREE.Color(paint).multiplyScalar(0.89 + 0.11 * Math.sin(parts.length * 73));
     const color = new THREE.BufferAttribute(new Float32Array(part.attributes.position.count * 3), 3);
@@ -83,6 +83,7 @@ export function buildDam(
   const posts = joinery(),
     gate = joinery(),
     flags = joinery();
+  const cloth = getComputedStyle(document.documentElement).getPropertyValue("--flag-cloth").trim();
   const downstream = s.direction * (s.dy ? -1 : 1);
   for (const side of [-1, 1]) {
     const bank = point(s, side < 0 ? -1 : span);
@@ -93,7 +94,7 @@ export function buildDam(
       posts.block(x, top - (j + 0.5) * height, 0, 1.02 + 0.06 * (j % 2), height - 0.012, 2.1 + 0.14 * j, stone);
     }
     flags.block(x, top + 0.85, 0, 0.22, 2, 0.23, timber);
-    flags.block(x + side * 0.48, top + 1.43, 0, 0.98, 0.59, 0.095, 0xe22a24);
+    flags.block(x + side * 0.48, top + 1.43, 0, 0.98, 0.59, 0.095, cloth);
     flags.block(x, top + 0.91, 0, 0.29, 0.16, 0.29, 0xffe7bb);
   }
   const survey = posts.bake(),
