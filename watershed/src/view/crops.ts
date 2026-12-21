@@ -266,11 +266,11 @@ export function cropMesh(plot: Plot, material: THREE.MeshLambertNodeMaterial, el
   }
   function update(farm: Farm, ease: number) {
     const flooded = farm.state === "flooded", dead = farm.state === "dead";
-    state.x += ((dead ? .11 : (.24 + .76*farm.health) * (flooded ? .64 : 1)) - state.x) * ease;
-    state.y += ((dead ? 1 : (1-farm.health) * (farm.state === "dry" ? .92 : .35)) - state.y) * ease;
+    state.x += ((dead ? (farm.cause === "drowned" ? .045 : .16) : (.24 + .76*farm.health) * (flooded ? .64 : 1)) - state.x) * ease;
+    state.y += ((dead ? 1 : (1-farm.health) * (farm.state === "dry" ? 1.18 : .5)) - state.y) * ease;
     // Damp soil also reflects rain or nearby irrigation without requiring
     // standing water. Receding floods leave a darker bed while it dries.
-    const moisture = flooded ? .68 : farm.state === "damp" ? .31 : 0;
+    const moisture = farm.cause === "drowned" ? .84 : flooded ? .68 : farm.state === "damp" ? .31 : 0;
     state.z += (moisture - state.z) * ease;
   }
   return { mesh, seat, update };

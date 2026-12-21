@@ -9,7 +9,10 @@
     "check": "tsc",
     "check:terrain": "node --experimental-strip-types checks/terrain-maps.mjs",
     "test": "node --experimental-strip-types --no-warnings --test tests/*.test.ts",
-    "metrics": "node --experimental-strip-types --no-warnings metrics/run.ts"
+    "metrics": "node --experimental-strip-types --no-warnings metrics/run.ts",
+    "dam:test": "node --experimental-strip-types --no-warnings --test checks/one-dam/fixed.mjs",
+    "dam:batch": "node --experimental-strip-types --no-warnings checks/one-dam/batch.mjs",
+    "dam:play": "node --experimental-strip-types --no-warnings checks/one-dam/play.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

@@ -1,45 +1,40 @@
 import "./style.css";
-import type { Action, YearState } from "./contract.ts";
+import { action, change, valid, type Start, type Plan } from "./reach/plan.ts";
+import type { State } from "./reach/season.ts";
+import { historyFor, save } from "./reach/calendar.ts";
+import { buildDam } from "./view/dam.ts";
+import { createTargets } from "./hud/targets.ts";
+import { riverHud } from "./hud/river.ts";
 import { width, at } from "./reach/domain.ts";
 import { reachFrame } from "./reach/frame.ts";
-import { integrated, key as SEED, practice as PRACTICE } from "./view/place.ts";
+import { landmarks, valleyMatch, request, integrated, key as SEED, practice as PRACTICE } from "./view/place.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
-import { STEPS_PER_RUN_SECOND, type YearRecord } from "./year.ts";
+import { STEPS_PER_RUN_SECOND } from "./year.ts";
 import * as THREE from "three/webgpu";
 import { ivec2, textureLoad } from "three/tsl";
 import { wetTiles } from "./view/wetTiles.ts";
-import { holdBrushResolution } from "./view/resolution.ts";
 import { simulation } from "./view/startup.ts";
 import type { Stats, ToWorker } from "./sim.worker.ts";
 import type { Comparison, UntouchedLoss } from "./comparison.worker.ts";
-import { MAX_HEIGHT, type Rect } from "./terrain.ts";
+import { type Rect } from "./terrain.ts";
 import { rainAt, SEASON_SECONDS, type Phase } from "./weather.ts";
 import { MAX_RAIN } from "./hud/year.ts";
-import { createPlanting } from "./hud/planting.ts";
-import { MAX_FARMS } from "./farms.ts";
-import { challengeAt, recordResult, type Result } from "./daily.ts";
 import { createStage, SIZE } from "./view/stage.ts";
 import { createLand, floatTexture, type Land } from "./view/studyLand.ts";
 import { createWater, currentTexture } from "./view/water.ts";
 import { createBirds } from "./view/birds.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";
-import { DETAIL_RADIUS, type Ground } from "./hud/earthwork.ts";
-import { createHomeGuides } from "./hud/guides.ts";
-import { BRUSH_RATE, createPrice } from "./hud/price.ts";
-import type { Traces } from "./hud/runoff.ts";
 import { createHomeFocus } from "./hud/focus.ts";
-import { createEdgeLights } from "./hud/edges.ts";
-import { createHomeMap } from "./hud/homes.ts";
-import { createHud, type Tool } from "./hud/hud.ts";
 
 // Every valley runs the same way on every device, so the same seed and the same moves give the
 // same result: the water runs in a worker at 256² on the CPU, and the GPU only draws. The plain
 // address opens today's valley, seeded by the UTC date. ?seed= opens a practice valley.
 // ?cpu draws with WebGL2, as on a device without WebGPU. ?debug shows timings.
 const params = new URLSearchParams(location.search);
-const challenge = challengeAt(Date.now());
 const preferGPU = !params.has("cpu") && !!navigator.gpu;
-const N = challenge.n;
+const match = valleyMatch!;
+const { level } = match;
+const N = 256;
 const CELL = SIZE / N; // world units per cell
 
 const valley = document.getElementById("valley")!;
@@ -54,21 +49,21 @@ const WEBGPU = "isWebGPUBackend" in renderer.backend;
 const half = (N - 1) / 2;
 let terrain: Float32Array | null = null; // for picking
 let depthData: Float32Array | null = null;
-let traces: Traces = {};
 let land: Land | null = null;
 let birds: ReturnType<typeof createBirds> | undefined;
 let markers: Markers | null = null;
 let phases: Phase[] = [];
 let stats: Stats | null = null;
-let game: YearState | null = null;
-let result: Result | undefined;
-let comparison: Comparison | undefined;
+let game: State | null = null;
+let record: Start | undefined;
+let comparison: Comparison | null | undefined;
 const rescued = new Map<number, UntouchedLoss>();
-// Original and pre-season heights. Later work must not explain an earlier rescue.
-const groundHistory: Float32Array[] = [];
-let revealRescues = false;
 let baseline: Worker | undefined;
-let record: YearRecord | undefined;
+let starting = false,
+  interactive = false,
+  failed = false;
+let plan: Plan = { site: null, raised: [] };
+let dams: ReturnType<typeof buildDam>[] = [];
 let gameReceived = 0;
 let edits = 0; // terrain patches shown, for headless checks
 
@@ -77,9 +72,14 @@ function heightAt(x: number, y: number) {
   const hit = land?.sampleHeight?.(x, y);
   if (hit !== undefined) return hit;
   const h = terrain!;
-  const x0 = Math.max(0, Math.min(N - 2, Math.floor(x))), y0 = Math.max(0, Math.min(N - 2, Math.floor(y)));
-  const fx = Math.min(1, Math.max(0, x - x0)), fy = Math.min(1, Math.max(0, y - y0));
-  const a = h[y0 * N + x0], b = h[y0 * N + x0 + 1], c = h[(y0 + 1) * N + x0], d = h[(y0 + 1) * N + x0 + 1];
+  const x0 = Math.max(0, Math.min(N - 2, Math.floor(x))),
+    y0 = Math.max(0, Math.min(N - 2, Math.floor(y)));
+  const fx = Math.min(1, Math.max(0, x - x0)),
+    fy = Math.min(1, Math.max(0, y - y0));
+  const a = h[y0 * N + x0],
+    b = h[y0 * N + x0 + 1],
+    c = h[(y0 + 1) * N + x0],
+    d = h[(y0 + 1) * N + x0 + 1];
   return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
 }
 
@@ -87,204 +87,169 @@ function heightAt(x: number, y: number) {
 function applyPatch(rect: Rect) {
   if (!terrain || !land) return;
   edits++;
-  planting.terrainChanged();
   land.patch(rect);
   markers?.reseat(rect);
 }
 
-// --- Tools ---
-
-let tool: Tool = "dig";
-const BRUSH_RADIUS = 6;
-const TAP_SLOP = 10; // pixels a tap may wander before becoming a drag
-// Allow the second finger of a pinch to arrive even on a slow renderer.
-// A deliberate drag starts earlier than a stationary press.
-const TOUCH_DRAG_MS = 90, TOUCH_HOLD_MS = 230;
-
-const raycaster = new THREE.Raycaster();
-const ndc = new THREE.Vector2();
-const pointer = { x: 0, y: 0, inside: false, down: false, touch: false, since: 0, startX: 0, startY: 0, dragged: false, onRoof: false };
-const pressed = new Set<number>(); // pointers on the canvas: a second finger turns the view, so the tool lets go
-let tap: { x: number; y: number } | null = null; // where a press began, while it can still plant a field
-
-/** The cell (fractional) under the pointer: march the view ray over the heightfield, then refine by bisection. */
-function pick(): { x: number; y: number } | null {
-  if (!terrain || !pointer.inside) return null;
-  ndc.set((pointer.x / innerWidth) * 2 - 1, -(pointer.y / innerHeight) * 2 + 1);
-  raycaster.setFromCamera(ndc, homeMap.open ? homeMap.camera : camera);
-  const { origin: o, direction: d } = raycaster.ray;
-  const cellAt = (t: number) => ({ x: (o.x + d.x * t) / CELL + half, y: (o.z + d.z * t) / CELL + half });
-  const above = (t: number) => {
-    const { x, y } = cellAt(t);
-    return o.y + d.y * t - heightAt(x, y);
-  };
-  const top = MAX_HEIGHT * 1.25;
-  let t = d.y < 0 && o.y > top ? (top - o.y) / d.y : 0;
-  const far = camera.far, step = 0.5;
-  for (; t < far; t += step) {
-    const { x, y } = cellAt(t);
-    if (x < 0 || y < 0 || x > N - 1 || y > N - 1) {
-      if (d.y >= 0 || o.y + d.y * t < 0) return null;
-      continue;
-    }
-    if (above(t) <= 0) {
-      let lo = t - step, hi = t;
-      for (let k = 0; k < 8; k++) { const mid = (lo + hi) / 2; if (above(mid) > 0) lo = mid; else hi = mid; }
-      return cellAt(hi);
-    }
-  }
-  return null;
-}
-
-const root = document.querySelector<HTMLDivElement>("#hud")!;
-let interactive = false;
-let hintedSandbags = false;
-let starting = false;
-const canEdit = () => interactive && !starting && !homeMap.open && game?.mode === "planning";
-function cancelTool() {
-  pointer.down = false;
-  pointer.inside = false;
-  tap = null;
-}
-addEventListener("blur", () => { pressed.clear(); cancelTool(); });
-function bindBrush(surface: HTMLElement) {
-  surface.addEventListener("lostpointercapture", (e) => {
-    if (pressed.delete(e.pointerId)) cancelTool();
-  });
-
-  surface.addEventListener("contextmenu", (e) => e.preventDefault());
-  surface.addEventListener("pointermove", (e) => {
-    Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true, touch: e.pointerType === "touch" });
-    if (pointer.down && Math.hypot(e.clientX - pointer.startX, e.clientY - pointer.startY) > TAP_SLOP) pointer.dragged = true;
-    if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > TAP_SLOP) tap = null;
-  });
-  surface.addEventListener("pointerleave", () => { pointer.inside = false; });
-  surface.addEventListener("pointerdown", (e) => {
-    if (surface === valley ? !canEdit() : !homeMap.brush) return;
-    pressed.add(e.pointerId);
-    Object.assign(pointer, { x: e.clientX, y: e.clientY, inside: true, touch: e.pointerType === "touch" });
-    pointer.down = false;
-    pointer.since = performance.now();
-    pointer.startX = e.clientX;
-    pointer.startY = e.clientY;
-    pointer.dragged = false;
-    pointer.onRoof = surface === valley && edgeLights.pressingRoof;
-    tap = null;
-    if (e.button !== 0 || pressed.size > 1) return;
-    surface.setPointerCapture(e.pointerId);
-    if (surface === valley && tool === "plant") {
-      if (!pointer.onRoof && game && game.farms.length < MAX_FARMS) tap = { x: e.clientX, y: e.clientY };
-    } else pointer.down = true;
-  });
-  surface.addEventListener("pointerup", release);
-  surface.addEventListener("pointercancel", release);
-}
-function release(e: PointerEvent) {
-  pressed.delete(e.pointerId);
-  pointer.down = false;
-  const hit = tap && e.type === "pointerup" && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= TAP_SLOP
-    ? pick() : null;
-  if (hit && canEdit()) planting.pin(hit);
-  tap = null;
-  if (e.pointerType === "touch") pointer.inside = false; // a finger does not hover
-}
-
-// The left button and one finger use the tool. The right button and two fingers turn the view.
-// Orbit gestures can start over the lights as well as on the canvas.
+const root = document.querySelector<HTMLElement>("#hud")!;
+const focus = createHomeFocus(camera, controls);
 controls.connect(valley);
-controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
-controls.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
-
-function setTool(t: Tool) {
-  cancelTool();
-  tool = t;
-  guides.choose(t);
+controls.enablePan = true;
+controls.screenSpacePanning = false;
+controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
+let retry = false;
+try {
+  retry = !!historyFor(match, localStorage);
+} catch {
+  /* private browsing */
 }
-
-// The simulation result belongs to the replay. Only the finished score we
-// display, share and save includes the independently played valley.
-function finish(g: YearState) {
-  if (!g.result) return;
-  result = { ...g.result };
-  if (comparison) {
-    result.leftAlone = comparison.homesSaved;
-    // A different home can flood in its place, even when the total is tied.
-    for (const loss of comparison.losses) {
-      const home = g.homes.find(h => !h.loss && h.x === loss.x && h.y === loss.y);
-      if (home) rescued.set(home.id, loss);
+const hud = riverHud(root, match, retry, begin, (x, y) => {
+  focus.aim(y * N + x, new THREE.Vector3(x - half, heightAt(x, y) + 1, y - half), "roof");
+});
+const targets = createTargets(
+  valley,
+  camera,
+  level,
+  (kind, id) => {
+    if (!game || !interactive || game.mode !== "planning" || starting) return;
+    if (kind === "field") {
+      const risk = level.sites.find((s) => s.id === plan.site)?.fields[id];
+      if (risk)
+        hud.notice(
+          [["", "May dry", "Long dry spell"][risk.dry], ["", "May flood", "Prolonged flooding"][risk.flood]]
+            .filter(Boolean)
+            .join(" · ") || "Steady moisture expected",
+        );
+      return;
     }
-    revealRescues = rescued.size > 0;
-    homeMap.markRescues(rescued);
-  }
-  if (!baseline) saveResult();
-  hud.finish(g, result, [...rescued.values()]);
+    const next = change(level, plan, kind, id);
+    if (next === plan) {
+      hud.notice("Lower a home to free a foundation");
+      return;
+    }
+    plan = next;
+    hud.plan(plan);
+    targets.refresh(plan, game);
+    if (kind === "site" && plan.site !== null) {
+      hud.notice("Water held until autumn");
+    }
+    if (kind === "home") {
+      const h = level.homes[id];
+      hud.notice(
+        (plan.raised.includes(id) ? "Raised 1 m" : "Lowered") +
+          " · " +
+          (h.mark >= 4 ? "Past flood" : "Low mark") +
+          (h.standing ? " for " + h.standing * 3 + "+ seconds" : ""),
+      );
+    }
+  },
+  (c) => heightAt(c.x, c.y),
+  (id) => markers!.roof(id),
+  (x, y) => {
+    if (!game || !markers || failed) return;
+    const id = markers.homeAt(x, y, true, focus.current);
+    if (id === undefined) return;
+    const h = game.homes[id];
+    focus.aim(id, markers.roof(id), "roof");
+    hud.notice(
+      h.loss?.reason ??
+        (h.raised ? "Raised home" : "Home") + " · " + (h.sandbag ? "Sandbags in place" : "Doorway intact"),
+    );
+  },
+  (id) => {
+    const h = level.homes[id];
+    hud.notice(
+      "Past mark " +
+        Number((h.mark * 0.075).toFixed(3)) +
+        (h.mark === 6 ? "+" : "") +
+        " m · " +
+        h.above +
+        " m above river" +
+        (h.standing ? " · Wet " + h.standing * 3 + "+ s" : ""),
+    );
+  },
+);
+function begin() {
+  const a = action(match, plan);
+  if (!interactive || starting || game?.mode !== "planning" || !valid(match, a)) return;
+  starting = true;
+  hud.plan(plan, true);
+  send({ type: "commit", action: a });
 }
-
-function saveResult() {
-  if (PRACTICE || !result || !record || !("physics" in record)) return;
-  // A tied score won't replace the day's first record. Wait for the comparison
-  // before writing unless the player leaves or the worker failed.
-  try {
-    // Keep legacy firsts intact. A changed outlet can change a home's fate,
-    // so bests must compete only within the same physics version.
-    const prefix = record.physics + ":";
-    recordResult({
-      getItem: key => localStorage.getItem(prefix + key),
-      setItem: (key, value) => localStorage.setItem(prefix + key, value),
-    }, result);
-  } catch { /* session only */ }
+function fail() {
+  if (failed) return;
+  failed = true;
+  interactive = false;
+  document.getElementById("targets")?.remove();
+  simulation().worker.terminate();
+  baseline?.terminate();
+  document.getElementById("dawn")?.remove();
+  root.inert = false;
+  root.innerHTML = '<button class="go" id="retry">Valley interrupted · Reload</button>';
+  document.getElementById("retry")!.onclick = () => location.reload();
+  renderer.setAnimationLoop(null);
 }
-
 function compareValley() {
-  if (baseline || comparison || !groundHistory[0]) return;
   try {
     const worker = new Worker(new URL("./comparison.worker.ts", import.meta.url), { type: "module" });
     baseline = worker;
-    function done(answer?: Comparison) {
-      if (worker !== baseline) return;
+    const deadline = window.setTimeout(() => done(null), 120000);
+    function done(answer: Comparison | null) {
+      clearTimeout(deadline);
+      if (worker !== baseline || failed) return;
       worker.terminate();
       baseline = undefined;
       comparison = answer;
-      if (game?.result) finish(game);
+      if (answer && game)
+        for (const loss of answer.losses) {
+          const h = game.homes.find((h) => h.x === loss.x && h.y === loss.y);
+          if (h) rescued.set(h.id, loss);
+        }
+      if (game?.result) hud.finish(game, answer);
     }
-    worker.onmessage = (e: MessageEvent<Comparison>) => done(e.data);
-    worker.onerror = () => done();
-    worker.postMessage({ seed: SEED, bed: groundHistory[0] });
+    worker.onmessage = ({ data }: MessageEvent<Comparison | null>) =>
+      done(data?.challenge === match.id ? data : null);
+    worker.onerror = worker.onmessageerror = () => done(null);
+    worker.postMessage({ request, practice: PRACTICE });
   } catch {
     baseline?.terminate();
     baseline = undefined;
+    comparison = null;
   }
 }
-
-function showGame(g: YearState) {
-  if (g.season === 1 && g.mode === "planning") compareValley();
-  if (game?.mode !== g.mode) {
-    if (g.mode === "playing" && terrain) {
-      timing.target = performance.timeOrigin + performance.now();
-      timing.lagMs = timing.drawAgeMs = timing.computeLag = 0;
-      groundHistory[g.season + 1] = terrain.slice();
-    }
-    cancelTool();
-    edgeLights.clear();
-    pressed.clear();
-    starting = false;
-  }
-  if (g.result && !game?.result) finish(g);
+function showGame(g: State) {
+  if (game && (game.ended || g.time < game.time || (game.mode === "playing" && g.mode === "planning"))) return;
   if (!game && markers) {
-    // Lay out the first forecast and load the typefaces behind the descent.
-    hud.update(g.time, g);
+    markers.update(g, 0);
     const sites = markers;
-    sites.update(g, 0);
-    frameHomes(g.homes.map(h => sites.roof(h.id)));
+    frameHomes([
+      ...g.homes.map((h) => sites.roof(h.id)),
+      ...landmarks(terrain!).map((p) => new THREE.Vector3(p.x, p.y, p.z)),
+    ]);
+    hud.plan(plan);
+    targets.refresh(plan, g);
   }
-  if (game && g.farms.length > game.farms.length) {
-    planting.planted(g.farms[g.farms.length - 1]);
-    // Removing the button must not open a new quote under a resting mouse.
-    pointer.inside = false;
+  if (g.mode === "playing" && game?.mode === "planning") {
+    targets.refresh(plan, g);
+    if (document.hidden) send({ type: "pause", hidden: true });
+    compareValley();
+  }
+  if (game && g.sandbags < game.sandbags) {
+    const home = g.homes.find((h) => h.sandbag && !game!.homes[h.id].sandbag);
+    if (home) hud.notice("Sandbags at the " + home.name + " home");
   }
   game = g;
-  if (homeMap.open) homeMap.update(g);
   gameReceived = performance.now();
+  if (g.result && record) {
+    for (const h of g.homes) if (h.loss) rescued.delete(h.id);
+    try {
+      save(match, localStorage, { score: g.result, record });
+    } catch {
+      /* session only */
+    }
+    hud.finish(g, comparison);
+  }
 }
 
 /** A worker runs the whole game on the CPU and streams depth and current together. */
@@ -299,33 +264,49 @@ function workerSim() {
   function grid(source: Float32Array) {
     return new THREE.DataTexture(source, width, width, THREE.RedFormat, THREE.FloatType);
   }
-  const depth = grid(river.river), bed = grid(river.bed);
+  const depth = grid(river.river),
+    bed = grid(river.bed);
   let depthTex: THREE.DataTexture | null = null;
-  listen(msg => {
+  listen((msg) => {
+    if (failed) return;
+    if (msg.type === "failed") return fail();
+    if (msg.type === "water" && msg.step < timing.step) {
+      send({ type: "buffer", buffer: msg.buffer }, [msg.buffer]);
+      return;
+    }
     if (msg.type === "ground") {
       original = msg.heights;
     } else if (msg.type === "terrain") {
       const { n, mesh, outer } = msg;
       depthData = new Float32Array(n * n);
-      const tex = depthTex = floatTexture(n, depthData);
+      const tex = (depthTex = floatTexture(n, depthData));
       terrain = msg.terrain;
-      groundHistory.push(terrain.slice());
+
       land = createLand(scene, n, CELL, terrain, mesh, outer, original, msg.outlets);
       original = undefined;
       land.prepareGround();
-      const water = createWater(width, CELL, bed, (x, y) => textureLoad(depth, ivec2(x, y)).r, current.map, 0, msg.outlets);
+      const water = createWater(
+        width,
+        CELL,
+        bed,
+        (x, y) => textureLoad(depth, ivec2(x, y)).r,
+        current.map,
+        0,
+        msg.outlets,
+      );
       const updateTiles = wetTiles(water.geometry, width);
-      updateWater = frame => {
+      updateWater = (frame) => {
         updateTiles(frame.tiles);
         water.updateOutlets?.(frame.river);
       };
       scene.add(water);
       markers = createMarkers(scene, camera, n, CELL, heightAt, (x, y) => textureLoad(tex, ivec2(x, y)).r);
+
       phases = msg.phases;
       hud.setYear(phases);
     } else if (msg.type === "patch") {
       const { rect, data } = msg;
-      // A planning stroke changes ground, never depth or velocity.
+      // Closing or removing the gate changes the bed without deleting water.
       // Preserve the thin-sheet correction already in the display bed.
       for (let r = 0; r < rect.h; r++) {
         const start = (rect.y0 + r) * N + rect.x0;
@@ -356,23 +337,22 @@ function workerSim() {
         river.bed.set(frame.bed);
         depth.needsUpdate = bed.needsUpdate = true;
         depthData.set(frame.depth);
+        if (!dams.length) dams = level.sites.map((s) => buildDam(scene, s, terrain!, depthData!, current.data));
         current.data.set(frame.current);
         current.map.needsUpdate = true;
         depthTex.needsUpdate = true;
       }
       send({ type: "buffer", buffer: msg.buffer }, [msg.buffer]);
     } else if (msg.type === "game") {
-      if (msg.record) record = msg.record;
+      if (msg.record && !valid(match, msg.record)) return fail();
+      if (msg.record && !record) record = msg.record;
       showGame(msg.game);
     } else if (msg.type === "notice") {
-      planting.rejected();
-      if (homeMap.open) homeMap.notice(msg.text);
-      else hud.notice(msg.text);
-    } else if (msg.type === "runoff") {
-      traces = msg.traces;
-    } else if (msg.type === "quoted") {
-      if (msg.id < 0) planting.quoted(msg);
-      else price.quoted(msg);
+      if (game?.mode === "planning") {
+        starting = false;
+        hud.plan(plan);
+        hud.notice(msg.text);
+      }
     } else if (msg.type === "stats") {
       stats = msg.stats;
     }
@@ -380,109 +360,83 @@ function workerSim() {
   return send;
 }
 
-// --- The screen ---
-
-const day = new Date(`${challenge.day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-const hud = createHud(root, {
-  day: `Year ${challenge.year} · ${day}`,
-  practice: PRACTICE,
-  onChoose: cancelTool,
-  hasProgress: () => game?.mode === "planning" && (edits > 0 || game.season > 0),
-  debug: params.has("debug"),
-  onTool: setTool,
-  canEdit,
-  onHomes: () => inspectHomes(),
-  onStart() {
-    if (!canEdit()) return;
-    starting = true;
-    cancelTool();
-    act({ type: "start" });
-  },
-});
-const focus = createHomeFocus(camera, controls);
-valley.addEventListener("pointerdown", focus.cancel);
-function inspectHomes(id?: number) {
-  if (!game || !markers || pressed.size || (!canEdit() && !game.ended)) return;
-  cancelTool();
-  focus.cancel();
-  homeMap.show(game, traces, markers.roof, id);
-}
-function homeAt(x: number, y: number, touch: boolean) {
-  if (!interactive || homeMap.open) return;
-  return markers?.homeAt(x, y, touch, focus.current, game?.ended ? rescued : undefined);
-}
-const edgeLights = createEdgeLights(valley, camera, TAP_SLOP, {
-  homeAt,
-  aim(id, source) {
-    if (!markers || homeMap.open) return;
-    if (game?.ended) {
-      if (source === "roof" && rescued.has(id)) inspectHomes(id);
-      return;
-    }
-    cancelTool();
-    if (game?.mode === "playing") {
-      act({ type: "sandbag", home: id });
-      // Stay wide for the next rescue. An edge tap still reveals its target.
-      if (source === "roof") return;
-    }
-    focus.aim(id, markers.roof(id), source);
-  },
-});
-const ground: Ground = {
-  n: N,
-  height: heightAt,
-  depth: (x, y) => depthData![y * N + x],
-};
-const homeMap = createHomeMap(root, camera, ground, cancelTool, groundHistory);
-const guides = createHomeGuides(root, camera, ground, hud);
-bindBrush(valley);
-bindBrush(homeMap.area);
-setTool(tool);
-
-// Keep the playable valley centred as the toolbar changes height.
-
+// Keep the play area above the cloud bank at every aspect ratio.
 function frameView() {
-  camera.setViewOffset(innerWidth, innerHeight, 0, hud.bankHeight() / 2, innerWidth, innerHeight);
+  camera.setViewOffset(
+    innerWidth,
+    innerHeight,
+    0,
+    Math.min(innerHeight * 0.12, innerHeight < 490 ? 30 : 60),
+    innerWidth,
+    innerHeight,
+  );
 }
-addEventListener("resize", frameView); // after the stage's own listener, which resets the projection
+addEventListener("resize", frameView);
 frameView();
-const bank = document.getElementById("bank")!;
-new ResizeObserver(frameView).observe(bank);
-// The controls arrive with the first interactive frame.
-function revealHud() {
-  if (game) root.classList.add("arriving");
-}
-window.addEventListener("watershed-settling", revealHud, { once: true });
-
-// --- Frame loop ---
-
 const send = workerSim();
-const price = createPrice(send);
-const planting = createPlanting(root, camera, half, heightAt, send, canEdit, field => markers?.prepareField(field));
-const act = (action: Action) => send({ type: "action", action });
-window.addEventListener("pagehide", e => {
-  if (!baseline) return;
-  baseline.terminate();
-  baseline = undefined;
-  if (!e.persisted) saveResult();
+document.addEventListener("visibilitychange", () => send({ type: "pause", hidden: document.hidden }));
+canvas.addEventListener("webglcontextlost", fail);
+const context = renderer.getContext() as GPUCanvasContext | WebGL2RenderingContext;
+if ("getConfiguration" in context) void context.getConfiguration()?.device.lost.then(fail);
+window.addEventListener("pagehide", (e) => {
+  if (e.persisted) return;
+  baseline?.terminate();
+  simulation().worker.terminate();
+  renderer.setAnimationLoop(null);
+  controls.dispose();
+  scene.traverse((o) => {
+    if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
+      o.geometry.dispose();
+      for (const m of [o.material].flat()) m.dispose();
+    }
+  });
+  renderer.dispose();
 });
-window.addEventListener("pageshow", e => { if (e.persisted) compareValley(); });
-
-let frames = 0, fps = 0, fpsStart = performance.now(), last = performance.now();
+let frames = 0,
+  fps = 0,
+  fpsStart = performance.now(),
+  last = performance.now();
 const timing = { frameMs: 0, target: 0, lagMs: 0, drawAgeMs: 0, computeLag: 0, step: 0, samples: 0 }; // exposed for headless measurement
 (window as unknown as { watershed: object }).watershed = {
   timing,
-  get stats() { return stats; },
+  get stats() {
+    return stats;
+  },
   integrated,
-  get fps() { return fps; },
-  get game() { return interactive ? game : null; },
-  get result() { return result; },
-  get record() { return record; },
-  get phases() { return phases; },
+  get fps() {
+    return fps;
+  },
+  get game() {
+    return interactive ? game : null;
+  },
+  get result() {
+    return game?.result;
+  },
+  get comparison() {
+    return comparison;
+  },
+  get plan() {
+    return plan;
+  },
+  match,
+  get record() {
+    return record;
+  },
+  get phases() {
+    return phases;
+  },
   backend: "cpu", // where the water runs
   renderer: WEBGPU ? "webgpu" : "webgl2",
-  get edits() { return edits; },
-  get view() { return { azimuth: controls.getAzimuthalAngle(), polar: controls.getPolarAngle(), distance: controls.getDistance() }; },
+  get edits() {
+    return edits;
+  },
+  get view() {
+    return {
+      azimuth: controls.getAzimuthalAngle(),
+      polar: controls.getPolarAngle(),
+      distance: controls.getDistance(),
+    };
+  },
   seed: SEED,
   n: N,
 };
@@ -495,42 +449,34 @@ renderer.setAnimationLoop(() => {
   const t0 = performance.now();
   const dt = Math.min(0.1, (t0 - last) / 1000);
   last = t0;
-  if (!homeMap.open) focus.update(dt);
-
-  const selected = canEdit() && !focus.moving ? focus.current : undefined;
-  const valleyTool = guides.select(selected, game, traces, tool);
-  const brush = homeMap.brush ?? valleyTool;
-  const radius = homeMap.open || guides.detail ? DETAIL_RADIUS : BRUSH_RADIUS;
-  // Reserve a tap on any roof. A deliberate drag still paints in planning.
-  const overRoof = pointer.inside && !pointer.down && homeAt(pointer.x, pointer.y, false) !== undefined;
-  const cursor = overRoof ? "pointer" : "";
-  if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
-  const editing = (canEdit() || homeMap.brush) && !(pointer.down && pointer.onRoof && !pointer.dragged);
-  const hit = editing && !overRoof && (brush !== "plant" || (game?.farms.length ?? 0) < MAX_FARMS) ? pick() : null;
-  // Include the real brush material in the initial scene compile.
-  // The zero-radius line is degenerate and never covers a pixel.
-  if (!interactive) markers?.ring({ x: half, y: half }, 0);
-  else markers?.ring(brush === "plant" ? null : hit, radius / CELL);
-  const delay = pointer.dragged ? TOUCH_DRAG_MS : TOUCH_HOLD_MS;
-  if (pointer.down && hit && brush !== "plant" && (!pointer.touch || t0 - pointer.since > delay)) {
-    holdBrushResolution(t0);
-    act({ type: brush, ...hit, radius, amount: BRUSH_RATE * dt });
+  if (interactive && document.documentElement.dataset.landed === "true") {
+    focus.update(dt);
+    controls.target.x = THREE.MathUtils.clamp(controls.target.x, -half, half);
+    controls.target.z = THREE.MathUtils.clamp(controls.target.z, -half, half);
   }
-
+  let overflow = false;
+  if (game)
+    dams.forEach((dam, i) => {
+      const overtopped = dam.update(level.sites[i].id === plan.site, game!.mode === "planning", timing.step, dt);
+      overflow ||= overtopped;
+    });
   if (game && interactive) {
     // Once the camera looks down, shaded ground replaces the sky behind the HUD.
     root.classList.toggle("near", controls.getDistance() < 145 || controls.getPolarAngle() < 1.1);
     // Extrapolate between the worker's updates so the playhead glides.
     const elapsed = Math.min(0.15, (t0 - gameReceived) / 1000);
-    const time = game.mode === "playing"
-      ? Math.min((game.season + 1) * SEASON_SECONDS, game.time + elapsed * STEPS_PER_SECOND / STEPS_PER_RUN_SECOND)
-      : game.time;
-    hud.update(time, game);
+    const time =
+      game.mode === "playing"
+        ? Math.min(
+            (game.season + 1) * SEASON_SECONDS,
+            game.time + (elapsed * STEPS_PER_SECOND) / STEPS_PER_RUN_SECOND,
+          )
+        : game.time;
+    hud.update(time, game, overflow);
     const rain = game.ended ? 0 : rainAt(phases, time) / MAX_RAIN;
     setRain(rain, dt);
-    if (!homeMap.open && document.documentElement.dataset.landed === "true") {
-      birds ??= createBirds(scene, camera, controls.target,
-        (x, z) => heightAt(x / CELL + half, z / CELL + half));
+    if (document.documentElement.dataset.landed === "true") {
+      birds ??= createBirds(scene, camera, controls.target, (x, z) => heightAt(x / CELL + half, z / CELL + half));
       birds(dt);
     }
   } else if (game) {
@@ -538,38 +484,17 @@ renderer.setAnimationLoop(() => {
     // the flight. The worker and the planning tools still wait for input.
     setRain(0, dt);
   }
-  // Seat the houses for the first live frame.
-  if (game) markers?.update(game, dt, rescued);
-  // Wait for the recap to finish rising before checking the space above it.
-  if (revealRescues && markers && !homeMap.open && !bank.getAnimations().length) {
-    revealRescues = false;
-    frameView();
-    const sites = markers;
-    focus.reveal([...rescued.keys()].map(id => sites.roof(id)), innerHeight - hud.bankHeight(),
-      (x, z) => heightAt(x / CELL + half, z / CELL + half));
-  }
-
-  if (homeMap.open) renderer.render(scene, homeMap.camera);
-  else if (game && render() && !interactive) {
-    // The first live frame is playable. The camera can finish on its own.
+  if (game) markers?.update(game, dt, rescued, plan.raised, plan.site !== null);
+  if (game && render() && !interactive) {
+    // Grading a pre-existing plot must refresh the refined terrain too.
+    for (const f of level.farms) applyPatch({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 });
     interactive = true;
-    revealHud();
+    root.classList.add("arriving");
     root.inert = false;
+    targets.enable();
     performance.mark("watershed-input");
   }
-  // Project with the final camera for this frame, including the orbit and zoom.
-  planting.update(canEdit() && brush === "plant", pointer.touch || (pressed.size && !tap) ? null : hit, dt);
-  guides.paint(edits);
-  price.update(homeMap.open ? homeMap : guides, brush, edits, pointer.down);
-  if (game?.mode === "playing" && markers) {
-    const sites = markers;
-    edgeLights.update(game, sites);
-    if (!hintedSandbags && game.season === 0 && game.sandbags &&
-        game.homes.some(h => !h.sandbag && sites.warning(h.id) >= .14)) {
-      hintedSandbags = true;
-      hud.notice("Tap a home to sandbag it");
-    }
-  }
+  if (interactive && game?.mode === "planning") targets.project();
   timing.frameMs = performance.now() - t0;
   frames++;
   const now = performance.now();
@@ -577,6 +502,11 @@ renderer.setAnimationLoop(() => {
     fps = (frames * 1000) / (now - fpsStart);
     frames = 0;
     fpsStart = now;
-    hud.debug(stats ? `${N}×${N}, seed ${SEED}, ${stats.msPerStep.toFixed(2)} ms/step, ${Math.round(stats.stepsPerSecond)} steps/s, ${Math.round(fps)} fps, ${WEBGPU ? "WebGPU" : "WebGL2"}` : `${N}×${N}, seed ${SEED}, generating terrain`);
+    if (params.has("debug"))
+      hud.debug(
+        stats
+          ? `${N}×${N}, seed ${SEED}, ${stats.msPerStep.toFixed(2)} ms/step, ${Math.round(stats.stepsPerSecond)} steps/s, ${Math.round(fps)} fps, ${WEBGPU ? "WebGPU" : "WebGL2"}`
+          : `${N}×${N}, seed ${SEED}, generating terrain`,
+      );
   }
 });

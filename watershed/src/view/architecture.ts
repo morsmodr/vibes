@@ -578,7 +578,7 @@ function yard(house: House, ground: Ground, basin: boolean, fence: boolean, side
       index.needsUpdate = true;
     }
   }
-  return { shape, reseat, flue: house.flue, foot: house.foot, walk, supports };
+  return { shape, yardStart: first, reseat, flue: house.flue, foot: house.foot, walk, supports };
 }
 
 export function village(seed: number, basin: boolean) {

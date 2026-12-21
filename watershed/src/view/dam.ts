@@ -1,0 +1,224 @@
+import * as THREE from "three/webgpu";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { centre, index, point, type Site } from "../reach/plan.ts";
+import { at } from "../reach/domain.ts";
+import { SEASON_STEPS } from "../tuning.ts";
+import { basin } from "./place.ts";
+
+const stone = basin ? 0xb07c55 : 0x837e71;
+const timber = basin ? 0x874728 : 0x714735;
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+
+// Bake joinery and stone courses into one vertex-coloured draw per moving part.
+function joinery() {
+  const parts: THREE.BufferGeometry[] = [];
+  function block(x: number, y: number, z: number, w: number, h: number, d: number, paint: number, lean = 0) {
+    const part = new THREE.BoxGeometry(w, h, d).rotateX(lean).translate(x, y, z);
+    const tint = new THREE.Color(paint).multiplyScalar(0.89 + 0.11 * Math.sin(parts.length * 73));
+    const color = new THREE.BufferAttribute(new Float32Array(part.attributes.position.count * 3), 3);
+    for (let i = 0; i < color.count; i++) color.setXYZ(i, tint.r, tint.g, tint.b);
+    part.setAttribute("color", color);
+    parts.push(part);
+  }
+  function bake() {
+    const mesh = new THREE.Mesh(
+      mergeGeometries(parts),
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 }),
+    );
+    mesh.castShadow = mesh.receiveShadow = true;
+    for (const part of parts) part.dispose();
+    return mesh;
+  }
+  return { block, bake };
+}
+
+export function footing(
+  foot: { width: number; depth: number },
+  door: { x: number; z: number },
+  mark: number,
+  standing: number,
+  ground: (x: number, z: number) => number,
+) {
+  const base = joinery(),
+    gauge = joinery();
+  for (let j = 0; j < 6; j++) {
+    base.block(0, 0.06 + j * 0.18, 0, foot.width + 0.15 + (j % 2) * 0.03, 0.172, foot.depth + 0.16, stone);
+  }
+  for (let i = 0; i < 6; i++) {
+    const z = door.z + 0.09 + i * 0.19;
+    const bottom = ground(door.x, z) - 0.14,
+      top = 1.29 - i * 0.195;
+    base.block(door.x, (top + bottom) / 2, z, 0.74, Math.max(0.06, top - bottom), 0.2, stone);
+  }
+  // Fixed high-water stain and the contrasting brass edge on the moving step.
+  const x = door.x + 0.5,
+    z = door.z + 0.06;
+  gauge.block(x, 0.45, z, 0.105, 1.85, 0.1, 0x583f30);
+  if (mark) gauge.block(x, mark * 0.075, z, 0.155, 0.038 + 0.012 * standing, 0.14, 0xd8ebde);
+  const lip = joinery();
+  lip.block(door.x, 0.28, door.z, 0.7, 0.045, 0.2, 0xffcd79);
+  const plinth = base.bake(),
+    edge = lip.bake(),
+    post = gauge.bake();
+  function lift(amount: number) {
+    plinth.visible = amount > 0.001;
+    plinth.position.y = amount - 1;
+    edge.position.y = amount;
+  }
+  return { plinth, edge, post, lift };
+}
+
+export function buildDam(
+  scene: THREE.Scene,
+  s: Site,
+  terrain: Float32Array,
+  water: Float32Array,
+  current: Uint8Array,
+) {
+  const c = centre(s),
+    span = s.length;
+  const group = new THREE.Group();
+  group.position.set(c.x - 127.5, s.crest, c.y - 127.5);
+  group.rotation.y = -Math.atan2(s.dy, s.dx);
+  const posts = joinery(),
+    gate = joinery(),
+    flags = joinery();
+  const downstream = s.direction * (s.dy ? -1 : 1);
+  for (const side of [-1, 1]) {
+    const bank = point(s, side < 0 ? -1 : span);
+    const top = Math.max(0.35, terrain[index(bank)] - s.crest + 0.28);
+    const x = side * (span / 2 + 0.43);
+    for (let j = 0; j < 6; j++) {
+      const height = (top + 2.2) / 6;
+      posts.block(x, top - (j + 0.5) * height, 0, 1.02 + 0.06 * (j % 2), height - 0.012, 2.1 + 0.14 * j, stone);
+    }
+    flags.block(x, top + 0.85, 0, 0.22, 2, 0.23, timber);
+    flags.block(x + side * 0.48, top + 1.43, 0, 0.98, 0.59, 0.095, 0xff4f93);
+    flags.block(x, top + 0.91, 0, 0.29, 0.16, 0.29, 0xffe7bb);
+  }
+  const survey = posts.bake(),
+    candidate = flags.bake();
+  // Each stack reaches its own surveyed invert. Upstream facing boards
+  // hide the raised lattice, with braces leaning onto the downstream bed.
+  for (let j = 0; j < span; j++) {
+    const p = point(s, j),
+      x = j - (span - 1) / 2;
+    const depth = s.crest - terrain[index(p)];
+    const count = Math.ceil((depth + 0.15) / 0.28);
+    const height = (depth + 0.15) / count;
+    for (let r = 0; r < count; r++)
+      gate.block(x, 0.04 - (r + 0.5) * height, 0, 1.01, height - 0.009, 1.22, timber);
+    if (j % 2 === 0) {
+      gate.block(x, -depth / 2 + 0.15, downstream * 0.62, 0.24, depth + 0.68, 0.26, 0x422f23);
+      gate.block(x, 0.43, downstream * 0.62, 0.29, 0.12, 0.32, 0xc89c62);
+      const foot = terrain[index(p) + s.direction * (s.dy ? 1 : 256)];
+      const drop = Math.max(0.1, s.crest - foot + 0.36);
+      gate.block(
+        x,
+        0.26 - drop / 2,
+        downstream * 0.99,
+        0.18,
+        Math.hypot(drop, 0.75),
+        0.18,
+        0x836045,
+        -downstream * Math.atan2(0.75, drop),
+      );
+    }
+  }
+  gate.block(0, 0.105, 0, span + 0.22, 0.18, 1.35, 0xb6844c);
+  gate.block(0, 0.22, -downstream * 0.39, span, 0.065, 0.14, 0xffce80);
+  const logs = gate.bake();
+  group.add(survey, logs, candidate);
+  scene.add(group);
+  const foam = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(1, 6, 4),
+    new THREE.MeshBasicMaterial({ color: 0xe1eee4 }),
+    span,
+  );
+  foam.frustumCulled = false;
+  scene.add(foam);
+  const particle = new THREE.Object3D();
+  const hints = new THREE.Group();
+  group.add(hints);
+  for (const [indices, color] of [
+    [s.pool, 0xfffae0],
+    [s.exposed, 0xffc16d],
+  ] as const) {
+    if (!indices.length) continue;
+    const mesh = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1.25, 0.085, 0.24),
+      new THREE.MeshBasicMaterial({ color }),
+      indices.length,
+    );
+    indices.forEach((i, j) => {
+      const u = (i % 256) - c.x,
+        v = (i >> 8) - c.y;
+      particle.position.set(s.dx * u + s.dy * v, terrain[i] + water[i] - s.crest + 0.16, s.dx * v - s.dy * u);
+      particle.scale.setScalar(1);
+      particle.updateMatrix();
+      mesh.setMatrixAt(j, particle.matrix);
+    });
+    hints.add(mesh);
+  }
+  let amount = 0;
+  // Keep the timber rigid as the gate withdraws into a bank housing.
+  // Clip translated boards at the abutment instead of stretching the mesh.
+  const positions = logs.geometry.attributes.position;
+  const built = positions.array.slice();
+  logs.frustumCulled = false;
+  function slide(fraction: number) {
+    const offset = (1 - fraction) * (span + 0.24);
+    for (let j = 0; j < positions.count; j++) positions.setX(j, Math.min(span / 2 + 0.12, built[3 * j] + offset));
+    positions.needsUpdate = true;
+  }
+  function update(selected: boolean, planning: boolean, step: number, dt: number) {
+    const before = amount;
+    const opening = Math.max(0, step - 2 * SEASON_STEPS + 1);
+    if (!planning) amount = selected ? 1 - Math.min(1, opening / (still.matches ? 1 : 108)) : 0;
+    else
+      amount = still.matches
+        ? Number(selected)
+        : THREE.MathUtils.clamp(amount + (selected ? 1 : -1) * dt * 5, 0, 1);
+    group.visible = planning || selected;
+    hints.visible = planning && selected;
+    candidate.visible = planning || selected;
+    survey.visible = selected || amount > 0;
+    logs.visible = amount > 0;
+    // Withdraw the stoplogs horizontally, clearing the entire wetted span.
+    if (before !== amount) {
+      slide(amount);
+      scene.userData.invalidateShadows?.();
+    }
+    let bubbles = 0,
+      wet = 0;
+    if (selected && !planning)
+      for (let j = 0; j < span; j++) {
+        const p = point(s, j),
+          i = index(p),
+          k = i + s.direction * (s.dy ? 1 : 256);
+        const reach = at(k % 256, k >> 8);
+        const speed = Math.hypot(current[reach * 2] - 128, current[reach * 2 + 1] - 128);
+        wet = Math.max(wet, water[i]);
+        // An open, level channel has no stationary foam line. A falling
+        // nappe or fast initial release throws flecks into the tailwater.
+        const fall = terrain[i] + water[i] - terrain[k] - water[k];
+        if (opening > 260 || water[i] < 0.08 || water[k] < 0.09 || speed < 32 || fall < 0.095) continue;
+        const phase = ((still.matches ? 0 : step / 95) + j * 0.618) % 1;
+        const size = Math.min(0.35, speed * 0.004) * Math.sin(Math.PI * phase);
+        particle.scale.set(size, 0.045, size * 1.3);
+        particle.position.set(
+          (k % 256) - 127.5 + s.dy * (phase - 0.35) * s.direction * 0.82,
+          terrain[k] + water[k] + 0.03,
+          (k >> 8) - 127.5 + s.dx * (phase - 0.35) * s.direction * 0.82,
+        );
+        particle.updateMatrix();
+        foam.setMatrixAt(bubbles++, particle.matrix);
+      }
+    foam.count = bubbles;
+    foam.visible = bubbles > 0;
+    if (bubbles) foam.instanceMatrix.needsUpdate = true;
+    logs.material.color.setScalar(planning ? 1.25 : 1 - Math.min(0.48, wet));
+    return wet > 0.12 && step < 2 * SEASON_STEPS;
+  }
+  return { update };
+}

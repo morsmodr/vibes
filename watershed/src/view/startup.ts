@@ -1,5 +1,5 @@
 import type { FromWorker, ToWorker } from "../sim.worker.ts";
-import { basin, key } from "./place.ts";
+import { basin, request, practice } from "./place.ts";
 
 // The entry point and the renderer must request precisely the same pair.
 export const surfaces = [
@@ -18,6 +18,8 @@ function start() {
   let surface: Preview | undefined;
   let warming = true;
   let heights: Float32Array | undefined, depth: Float32Array | undefined;
+  worker.onerror = () => deliver({type:"failed"});
+  worker.onmessageerror = () => deliver({type:"failed"});
   worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
     // The preview takes a copy before the UI transfers this buffer back.
     if (data.type === "ground") {
@@ -49,7 +51,7 @@ function start() {
     }
     deliver(data);
   };
-  worker.postMessage({ type: "init", seed: key } satisfies ToWorker);
+  worker.postMessage({ type: "init", request, practice } satisfies ToWorker);
   return {
     worker,
     onSurface(show: Preview) { surface = show; },

@@ -1,4 +1,7 @@
-import type { Loss, YearState } from "../contract.ts";
+import type { Loss } from "../contract.ts";
+import type { State } from "../reach/season.ts";
+import { valleyMatch } from "./place.ts";
+import { footing } from "./dam.ts";
 import * as THREE from "three/webgpu";
 import { attribute, positionLocal, smoothstep, texture, uniform, uv, vec3 } from "three/tsl";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -205,7 +208,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   const lightMap = lamplight();
   let smoke: ReturnType<typeof chimneySmoke>;
   const reach = 6;
-  function addHome(h: YearState["homes"][number]) {
+  function addHome(h: State["homes"][number]) {
     const group = new THREE.Group(), sign = locator();
     const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.86 });
     const highWater = uniform(-1), damage = uniform(0);
@@ -253,6 +256,22 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     const site = cottage(h.id, (x, z) =>
       surface(h.x + cos * x + sin * z, h.y + cos * z - sin * x) - heightAt(h.x, h.y));
     markYard(h.x, h.y, yaw, site);
+    // The indexed yard follows the house in the original regional mesh.
+    // Draw it at grade while translating the complete building rigidly.
+    const yardGeometry = site.shape.clone();
+    yardGeometry.setIndex(site.shape.index!);
+    yardGeometry.setDrawRange(site.yardStart, Infinity);
+    site.shape.setDrawRange(0, site.yardStart);
+    const yard = new THREE.Mesh(yardGeometry, material);
+    yard.rotation.y = yaw;
+    yard.receiveShadow = true;
+    const mark = valleyMatch!.level.homes[h.id];
+    const base = footing(site.foot, site.walk[0], mark.mark, mark.standing,
+      (x,z)=>surface(h.x+cos*x+sin*z,h.y+cos*z-sin*x)-heightAt(h.x,h.y));
+    const supports=new THREE.Group();
+    supports.add(base.plinth,base.edge,base.post);
+    supports.rotation.y=yaw;
+    group.add(yard,supports);
     const house = new THREE.Mesh(site.shape, material);
     const wall = new THREE.Mesh(bags, material);
     wall.visible = false;
@@ -269,7 +288,16 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     seat();
     group.add(house, sign, reflection, wall);
     scene.add(group);
-    return { x: h.x, y: h.y, group, chimney, sign, highWater, damage, light, lamp, dusk: site.dusk, warn, seat, wall, placed: 0 };
+    function lift(raised:boolean,dt:number){
+      const prev=house.position.y;
+      const y=still.matches?Number(raised):THREE.MathUtils.clamp(prev+(raised?1:-1)*dt*3.6,0,1);
+      house.position.y=y;
+      base.lift(y);
+      chimney.y=group.position.y+outlet.y+y;
+      if(prev!==y)scene.userData.invalidateShadows?.();
+      return y;
+    }
+    return { x: h.x, y: h.y, group, house, lift, chimney, sign, highWater, damage, light, lamp, dusk: site.dusk, warn, seat, wall, placed: 0 };
   }
 
   // Use the same 3×3 footprint as the rules. The UI contract only
@@ -314,7 +342,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
       if (only && !only.has(i)) continue;
       const radius = i === current ? 28 : touch ? 24 : only ? 17 : 15;
       point.copy(group.position);
-      point.y += ROOF;
+      point.y += ROOF + homes[i].house.position.y;
       const roof = screenDistance(point, x, y);
       if (roof <= radius && roof < best && !behindRidge(point)) {
         best = roof;
@@ -354,18 +382,19 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
       candidate?.sign.material.dispose();
       candidate = buildField(f);
     },
-    update({ farms, homes: houses, mode }: YearState, dt: number, rescued?: ReadonlyMap<number, Loss>) {
+    update({ farms, homes: houses, mode }: State, dt: number, rescued?: ReadonlyMap<number, Loss>, raised:number[]=[], preview=false) {
       const ease = still.matches ? 1 : 1 - Math.exp(-dt * 5);
       smoke ??= chimneySmoke(scene, houses.length);
       for (const h of houses) {
         const site = homes[h.id] ??= addHome(h);
+        const lift=site.lift(mode==="planning"?raised.includes(h.id):h.raised,dt);
         smoke(h.id, site.chimney, !!h.loss, still.matches);
         const depth = standingWater(h.x, h.y);
         // A damp high-water mark recedes slowly, but the actual water mesh
         // determines what disappears below the surface.
-        site.highWater.value = Math.max(depth, site.highWater.value - dt * 0.075);
+        site.highWater.value = Math.max(depth-lift, site.highWater.value - dt * 0.075);
         site.damage.value += ((h.loss ? 1 : 0) - site.damage.value) * ease;
-        site.warn(mode === "playing" && !h.loss, depth, HOME.floodDepth + (h.sandbag ?? 0), dt);
+        site.warn(mode === "playing" && !h.loss, depth, HOME.floodDepth + lift + (h.sandbag ?? 0), dt);
         // Follow the already eased cloud cover. Only flood danger lights
         // every pane, spills onto the bank or triggers an edge warning.
         const dim = THREE.MathUtils.smoothstep(storm.value, site.dusk, site.dusk + .23);
@@ -379,7 +408,8 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         site.placed = Math.max(0, site.placed - dt / .85);
         const saved = mode === "over" && rescued?.has(h.id);
         const kind = h.loss ? "lost" : saved ? "saved" : h.sandbag && mode !== "over" ? "bags" : "home";
-        locate(site, kind, Math.max(ROOF + 0.34, depth), site.placed);
+        locate(site, kind, Math.max(ROOF + lift + 0.34, depth), site.placed);
+        if(mode==="planning")site.sign.visible=false;
       }
       farms.forEach((f, i) => {
         const site = fields[i] ??= addField(f);
@@ -387,13 +417,14 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         site.update(f, ease);
         const lost = f.cause === "withered" ? "withered" : "lost";
         locate(site, f.state === "dead" ? lost : f.state === "flooded" ? "flood" : "crop", depth + 0.68);
+        if(preview && mode==="planning")site.sign.visible=false;
       });
     },
     warning(id: number) {
       return homes[id].light.value;
     },
     roof(id: number, out = new THREE.Vector3()) {
-      return homes[id].group.localToWorld(out.set(0, ROOF, 0));
+      return homes[id].group.localToWorld(out.set(0, ROOF + homes[id].house.position.y, 0));
     },
     reseat(rect: Rect) {
       // The nearest ground triangle can extend a cell beyond a root.
