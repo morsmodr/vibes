@@ -13,7 +13,7 @@ Plain HTML, CSS and one small script. No build step, no dependencies.
      - wide, 2560 × 1440: `name.av1.mp4` (AV1, near 3.5 MB), `name.hevc.mp4` (HEVC, for Safari on Apple devices
        without AV1, near 5 MB);
      - `name.mp4`, H.264 at 1600 × 900, for any browser that plays neither;
-     - tall, 720 × 1280: `name-tall.mp4` (H.264, near 1.5 MB);
+     - tall, 1080 × 1920 for AV1 and HEVC when available, then `name-tall.mp4` (H.264 at 720 × 1280);
      - stills of each video's first frame, shown until it plays: `name.avif` and `name.jpg` (wide),
        `name-tall.avif` and `name-tall.jpg` (tall). AVIF 4:4:4 at crf 30 is near 90 KB wide.
 
@@ -99,14 +99,7 @@ After that every push to `main` publishes. A Pages site is public even when the 
 - **The wheel.** One notch of a mouse wheel is shorter than half a screen, so the browser snaps it back.
   The script finishes the move instead.
 
-## Branch-based Pages deployment
-
-While Pages serves the repository from the root of main, the root entry forwards to
-`landing/`. The Play link uses the relative Vite build in `landing/watershed/`.
-To refresh it, run `npm ci` then `npm run build -- --base=./` inside `watershed/`.
-Replace the previous contents of `landing/watershed/` with that clean dist folder.
-Remove this generated copy when switching to the Actions workflow above, which
-builds the game for each deployment.
+## Watershed film
 
 High Water III runs for 36 seconds. Keep the portrait sources ahead of landscape
 in the video element and version the posters and videos together. The camera

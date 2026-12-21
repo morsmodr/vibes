@@ -1,1 +1,0 @@
-function e(e){let t=e>>>0||1;return()=>(t^=t<<13,t^=t>>>17,((t^=t<<5)>>>0)/4294967296)}export{e as t};
