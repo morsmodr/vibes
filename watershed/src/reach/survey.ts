@@ -12,6 +12,7 @@ export function survey(
   terrain: Float32Array,
   depth: Float32Array,
   homes: { x: number; y: number }[],
+  fine?: Float32Array,
 ) {
   const source = gridGeometry(n, 1);
   const { position, normal } = source.attributes;
@@ -33,7 +34,7 @@ export function survey(
         const k = z * n + u;
         mask[k] *= Math.max(0, Math.min(1, (Math.hypot(u - x, z - y) - 3) / 4));
       }
-  const rock = variant(key, part.value.geometry, terrain, mask, generateTerrain(1024, key), true, true);
+  const rock = variant(key, part.value.geometry, terrain, mask, fine ?? generateTerrain(1024, key), true, true);
   const { position: p, uv, normal: normals, exposure, shoulder } = rock.attributes;
   // Keep the hydraulic lattice rectilinear even at chipped edges.
   for (let i = 0; i < p.count; i++) {

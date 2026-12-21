@@ -45,10 +45,16 @@ export class PlayableWater extends WaterSim {
   }
 }
 
-export function couple(year: YearRun, bed?: Float32Array, kernel?: Kernel, physics: ReachRecord["physics"] = version) {
+export function couple(
+  year: YearRun,
+  bed?: Float32Array,
+  kernel?: Kernel,
+  physics: ReachRecord["physics"] = version,
+  fine?: Float32Array,
+) {
   const { seed } = year;
   const source = !bed && physics === version ? headwaters(year) : undefined;
-  const mesh = bed ? undefined : survey(seed, source?.bed ?? year.natural, source?.mask ?? year.sim.depth, year.game.homes);
+  const mesh = bed ? undefined : survey(seed, source?.bed ?? year.natural, source?.mask ?? year.sim.depth, year.game.homes, fine);
   const terrain = bed ?? Float32Array.from(year.natural, (_, i) => mesh!.position[3 * i + 1]);
   const sim = new PlayableWater(seed, terrain, kernel);
   year.sim = sim;

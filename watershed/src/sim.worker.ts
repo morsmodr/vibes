@@ -2,8 +2,9 @@
 // buffer in flight, so a slow renderer never queues frames), sends back only the terrain cells
 // an edit changed, and reports timing.
 //
+import FineWorker from "./view/fine.worker.ts?worker&inline";
 import { resolve } from "./reach/calendar.ts";
-import { advance, prepare, section, start, type Run, type State } from "./reach/season.ts";
+import { advance, prepare, section, start, warmYear, type Run, type State } from "./reach/season.ts";
 import type { Start } from "./reach/plan.ts";
 import { outfalls, type Outlet } from "./reach/outfalls.ts";
 import { loadKernels } from "./reach/kernel.ts";
@@ -189,20 +190,49 @@ function tick() {
   else scheduled = setTimeout(tick, wait);
 }
 
+// Build the fine survey while the rules warm the initial 256² valley.
+// Embedded browsers may disallow nested workers. In that case survey()
+// generates the same field inline, just as it does for a replay.
+function prepareRelief(seed: number): Promise<Float32Array | undefined> {
+  if (typeof Worker === "undefined" || navigator.hardwareConcurrency <= 2) return Promise.resolve(undefined);
+  return new Promise(resolve => {
+    let worker: Worker | undefined;
+    const finish = (fine?: Float32Array) => {
+      worker?.terminate();
+      resolve(fine);
+    };
+    // Bundle this small worker with its parent to avoid another network round trip.
+    try {
+      worker = new FineWorker();
+      worker.onmessage = ({ data }: MessageEvent<Float32Array>) => finish(data);
+      worker.onmessageerror = () => finish();
+      worker.onerror = event => {
+        event.preventDefault();
+        finish();
+      };
+      worker.postMessage(seed);
+    } catch {
+      finish();
+    }
+  });
+}
+
 async function receive(e: MessageEvent<ToWorker>) {
   const msg = e.data;
   if (msg.type === "init") {
     if (initialized) return;
     initialized = true;
     const t0 = performance.now();
-    const kernels = await loadKernels();
     const m = resolve(msg.request, msg.practice);
-    const { run, sim, mesh } = withTerrainSnapshot(
+    const fine = prepareRelief(m.level.seed);
+    const kernels = await loadKernels();
+    const year = withTerrainSnapshot(
       (heights) => {
         post({ type: "ground", heights }, [heights.buffer]);
       },
-      () => prepare(m, kernels),
+      () => warmYear(m.level.seed, kernels),
     );
+    const { run, sim, mesh } = prepare(m, kernels, { year, fine: await fine });
     world = run;
     const kernel = kernels?.live;
     pack = kernel?.pack;

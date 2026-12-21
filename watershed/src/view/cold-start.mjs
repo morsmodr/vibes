@@ -120,13 +120,15 @@ async function trial(mode, seed) {
     const landscape = phone ? "" : "&landscape=basin";
     await page.goto(server.resolvedUrls.local[0] + "?seed=" + seed + landscape + cpu, { timeout: 90000 });
     await page.waitForFunction(() => document.documentElement.dataset.landed, null, { timeout: 90000 });
-    const { start, marks, renderer, paint, steps } = await page.evaluate(() => ({
+    const { start, marks, renderer, paint, steps, snapshots } = await page.evaluate(() => ({
+      snapshots: performance.getEntriesByName("watershed-terrain").length,
       steps: window.cameraSteps,
       paint: performance.getEntriesByName("first-paint")[0]?.startTime,
       start: performance.timeOrigin, renderer: window.watershed.renderer,
       marks: Object.fromEntries(performance.getEntriesByType("mark")
         .filter(e => e.name.startsWith("watershed-")).map(e => [e.name.slice(10), e.startTime])),
     }));
+    if (snapshots !== 1) throw Error(`Expected one ground preview, got ${snapshots}`);
     if (delay && !held) throw Error("Renderer request not found. Check the production chunk name.");
     if (renderer !== mode.split("-")[0]) throw Error("Unexpected backend " + renderer);
     const complete = new Promise(resolve => session.once("Tracing.tracingComplete", resolve));
@@ -178,6 +180,8 @@ async function trial(mode, seed) {
 
     return {
       mode, ...(seeds && { seed, shaderCount: reference.size }),
+      terrain: Math.round(marks.terrain), water: Math.round(marks.water),
+      waterToInputMs: Math.round(marks.input - marks.water),
       compileMs: Math.round(marks.compiled - marks.compiling),
       submissionMs: Math.round(marks.live - marks.submitting),
       input: Math.round(marks.input), landed: Math.round(marks.landed),

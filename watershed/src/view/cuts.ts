@@ -87,7 +87,8 @@ export function incision(
 // constraints can be solved in one pass from low to high, since only the
 // upper endpoint ever has to give up some of its proposed incision.
 export function supportedCuts(y: Float32Array, index: ArrayLike<number>, cut: Float32Array) {
-  const up = Uint32Array.from(y, (_, i) => i);
+  const up = new Uint32Array(y.length);
+  for (let i = 0; i < y.length; i++) up[i] = i;
   const down = up.slice();
   const total = new Float32Array(y.length);
   const count = new Uint8Array(y.length);
@@ -108,7 +109,6 @@ export function supportedCuts(y: Float32Array, index: ArrayLike<number>, cut: Fl
   }
   // Feather sub-edge features before enforcing the routes. Never bleed
   // a cut into a protected vertex or the original waterline.
-  const order = Uint32Array.from(y, (_, i) => i);
   const floor = y.slice();
   for (let i = 0; i < y.length; i++) {
     if (cut[i] && count[i]) {
@@ -117,7 +117,7 @@ export function supportedCuts(y: Float32Array, index: ArrayLike<number>, cut: Fl
       floor[i] -= 3 * Math.tanh(depth / 3);
     }
   }
-  order.sort((i, j) => y[i] - y[j]);
+  const order = heightOrder(y);
   function limit(low: number, high: number) {
     if (low === high) return;
     // Keep a strict rise even when an almost level edge would round flat
@@ -130,4 +130,35 @@ export function supportedCuts(y: Float32Array, index: ArrayLike<number>, cut: Fl
     limit(i, up[i]);
   }
   return floor;
+}
+
+// Sort the survey's finite Float32 heights in two stable 16-bit passes.
+// Negative floats have reversed magnitude order. Equal heights never
+// constrain one another, so the order of the two signed zeros is immaterial.
+function heightOrder(y: Float32Array) {
+  const bits = new Uint32Array(y.buffer, y.byteOffset, y.length);
+  const count = new Uint32Array(65536);
+  let order = new Uint32Array(y.length), scratch = new Uint32Array(y.length);
+  for (let i = 0; i < y.length; i++) order[i] = i;
+  for (const shift of [0, 16]) {
+    count.fill(0);
+    for (let i = 0; i < y.length; i++) count[digit(bits[i], shift)]++;
+    let at = 0;
+    for (let k = 0; k < count.length; k++) {
+      const total = count[k];
+      count[k] = at;
+      at += total;
+    }
+    for (let k = 0; k < order.length; k++) {
+      const i = order[k];
+      scratch[count[digit(bits[i], shift)]++] = i;
+    }
+    [order, scratch] = [scratch, order];
+  }
+  return order;
+}
+
+function digit(bits: number, shift: number) {
+  const key = bits ^ (bits >>> 31 ? 0xffffffff : 0x80000000);
+  return (key >>> shift) & 0xffff;
 }

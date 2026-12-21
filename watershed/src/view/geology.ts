@@ -8,8 +8,9 @@ import { landscapeOf } from "./landscape.ts";
 const { smoothstep: s, lerp, clamp } = THREE.MathUtils;
 const n = 256;
 const sample = (a: Float32Array, x: number, z: number, size = n) => {
-  const i = Math.floor(x) + Math.floor(z) * size;
-  return lerp(lerp(a[i], a[i + 1], x % 1), lerp(a[i + size], a[i + size + 1], x % 1), z % 1);
+  const ix = Math.floor(x), iz = Math.floor(z), i = ix + iz * size;
+  const u = x - ix;
+  return lerp(lerp(a[i], a[i + 1], u), lerp(a[i + size], a[i + size + 1], u), z - iz);
 };
 
 // A separable tent with the same support in world space on both grids.
@@ -63,21 +64,26 @@ function refine(source: THREE.BufferGeometry, mask: Float32Array) {
     base = source.index!.array;
   const idx = new Uint32Array(base.length * 4);
   idx.set(base);
-  const active = Uint8Array.from({ length: uv.count }, (_, i) => {
-    const x = Math.round(uv.getX(i) * 255),
-      z = Math.round((1 - uv.getY(i)) * 255);
-    return mask[x + z * n] > 0 ? 1 : 0;
-  });
-  const edges = new Map<number, number>(),
-    pairs: number[] = [];
+  // The input triangulation has no crossing edges and uses half-cell
+  // vertices. Each edge therefore has a unique quarter-cell midpoint.
+  // Adding the packed endpoints gives its index with no rounding or hash.
+  const stride = n * 4;
+  const active = new Uint8Array(uv.count);
+  const points = new Uint32Array(uv.count);
+  for (let i = 0; i < uv.count; i++) {
+    const x = uv.getX(i) * 255, z = (1 - uv.getY(i)) * 255;
+    active[i] = mask[Math.round(x) + Math.round(z) * n] > 0 ? 1 : 0;
+    points[i] = Math.round(x * 2) + Math.round(z * 2) * stride;
+  }
+  const edges = new Uint32Array(stride * stride);
+  const pairs: number[] = [];
   const split = subdivide(idx, base.length, (a, b) => {
     if (!active[a] && !active[b]) return -1;
-    const k = Math.min(a, b) * uv.count + Math.max(a, b);
-    const known = edges.get(k);
-    if (known !== undefined) return known;
+    const k = points[a] + points[b];
+    if (edges[k]) return edges[k];
     const next = uv.count + pairs.length / 2;
     pairs.push(a, b);
-    edges.set(k, next);
+    edges[k] = next;
     return next;
   });
   let out = split.next();
@@ -105,23 +111,24 @@ function geology(key: number, field: Float32Array, scale: number, cuts?: Float32
     region = smooth(field, scale, 7);
   const basin = landscapeOf(key) === "basin";
   const phase = key % 239;
+  const axes = [0, 0.7854, 1.571, 2.356].map(a => ({ i: Math.cos(a) * 3, j: Math.sin(a) * 3 }));
   return (x: number, z: number, h: number, runoff: number, bank: number, index: number) => {
     const read = (a: Float32Array, dx = 0, dz = 0) => sample(a, (x + dx) * scale, (z + dz) * scale, width);
-    const short = read(local),
-      body = read(mass),
-      broad = read(region);
-    const dx = (read(mass, 2) - read(mass, -2)) * 0.25,
-      dz = (read(mass, 0, 2) - read(mass, 0, -2)) * 0.25;
+    // The fine survey lands exactly on the quarter-cell grid.
+    const center = (x + z * width) * scale;
+    const short = scale === 4 ? local[center] : read(local),
+      body = scale === 4 ? mass[center] : read(mass),
+      broad = scale === 4 ? region[center] : read(region);
+    const dx = (scale === 4 ? mass[center + 8] - mass[center - 8] : read(mass, 2) - read(mass, -2)) * 0.25,
+      dz = (scale === 4 ? mass[center + 8 * width] - mass[center - 8 * width] : read(mass, 0, 2) - read(mass, 0, -2)) * 0.25;
     const grade = Math.hypot(dx, dz),
       u = dx / (grade + 0.001),
       v = dz / (grade + 0.001);
-    const support = Math.max(
-      ...[0, 0.7854, 1.571, 2.356].map((a) => {
-        const i = Math.cos(a) * 3,
-          j = Math.sin(a) * 3;
-        return Math.min(read(local, i, j), read(local, -i, -j));
-      }),
-    );
+    let support = -Infinity;
+    for (let k = 0; k < axes.length; k++) {
+      const { i, j } = axes[k];
+      support = Math.max(support, Math.min(read(local, i, j), read(local, -i, -j)));
+    }
     // Preserve a connected crest even with a large drop on both sides.
     const orphan = s(short - support, 1.1, 4.8);
     const rock = s(grade, 0.35, 1.55);
@@ -229,8 +236,8 @@ export function variant(
     // Match the existing triangular interpolation, keeping the current
     // weathering offsets in B while replacing its underlying eroded relief.
     const j = Math.floor(x) + n * Math.floor(z),
-      a = x % 1,
-      b = z % 1;
+      a = x - Math.floor(x),
+      b = z - Math.floor(z);
     const old =
       a + b <= 1
         ? terrain[j] * (1 - a - b) + terrain[j + 1] * a + terrain[j + n] * b
@@ -245,8 +252,11 @@ export function variant(
     mix[i] = w;
   }
   if (cut) {
-    const y = Float32Array.from(cut, (_, i) => p.getY(i));
-    for (let i = 0; i < p.count; i++) cut[i] *= mix[i];
+    const y = new Float32Array(p.count);
+    for (let i = 0; i < p.count; i++) {
+      y[i] = p.getY(i);
+      cut[i] *= mix[i];
+    }
     const floor = supportedCuts(y, g.index!.array, cut);
     for (let i = 0; i < p.count; i++) p.setY(i, floor[i]);
   }

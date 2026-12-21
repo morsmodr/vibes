@@ -25,17 +25,22 @@ export interface State {
   result: Score | null;
 }
 export type Kernels = { survey: Kernel; live: Kernel };
-export function surveyYear(seed: number, kernels?: Kernels) {
-  const year = withSurveyKernel(kernels?.survey, () => createYear(seed));
-  const { sim, mesh } = couple(year, undefined, kernels?.live);
+export function warmYear(seed: number, kernels?: Kernels) {
+  return withSurveyKernel(kernels?.survey, () => createYear(seed));
+}
+type Warmup = { year: YearRun; fine?: Float32Array };
+export function surveyYear(seed: number, kernels?: Kernels, warm?: Warmup) {
+  const year = warm?.year ?? warmYear(seed, kernels);
+  if (year.seed !== seed) throw Error("Valley seed mismatch");
+  const { sim, mesh } = couple(year, undefined, kernels?.live, undefined, warm?.fine);
   return { year, sim, mesh: mesh! };
 }
 export function plant(year: YearRun, cell: Cell) {
   const result = act(year, { type: "plant", x: cell.x, y: cell.y });
   return !("problem" in result);
 }
-export function prepare(m: Match, kernels?: Kernels) {
-  const world = surveyYear(m.level.seed, kernels);
+export function prepare(m: Match, kernels?: Kernels, warm?: Warmup) {
+  const world = surveyYear(m.level.seed, kernels, warm);
   const { year } = world;
   if (
     m.level.farms.length !== 5 ||

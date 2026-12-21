@@ -19,7 +19,7 @@ const tags = new Uint32Array(directions);
 const cosine = new Float64Array(directions).fill(1);
 const sine = new Float64Array(directions);
 
-function grad(ix: number, iy: number, seed: number, fx: number, fy: number): number {
+function direction(ix: number, iy: number, seed: number, corners: Float64Array, offset: number) {
   const h = hash(ix, iy, seed), i = h & (directions - 1);
   if (tags[i] !== h) {
     tags[i] = h;
@@ -27,42 +27,52 @@ function grad(ix: number, iy: number, seed: number, fx: number, fy: number): num
     cosine[i] = Math.cos(a);
     sine[i] = Math.sin(a);
   }
-  return cosine[i] * fx + sine[i] * fy;
+  corners[offset] = cosine[i];
+  corners[offset + 1] = sine[i];
 }
 
 const fade = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 
-/** Gradient noise in roughly [-0.7, 0.7]. */
-function noise(x: number, y: number, seed: number): number {
-  const ix = Math.floor(x), iy = Math.floor(y);
-  const fx = x - ix, fy = y - iy;
-  const u = fade(fx), v = fade(fy);
-  const a = grad(ix, iy, seed, fx, fy);
-  const b = grad(ix + 1, iy, seed, fx - 1, fy);
-  const c = grad(ix, iy + 1, seed, fx, fy - 1);
-  const d = grad(ix + 1, iy + 1, seed, fx - 1, fy - 1);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+// Adjacent points in a row usually stay in the same lattice cell.
+// Keep each octave's four directions until a sample crosses an edge.
+function octave(seed: number) {
+  const g = new Float64Array(8);
+  let x0 = NaN, y0 = NaN;
+  return (x: number, y: number) => {
+    const ix = Math.floor(x), iy = Math.floor(y);
+    if (ix !== x0 || iy !== y0) {
+      x0 = ix;
+      y0 = iy;
+      direction(ix, iy, seed, g, 0);
+      direction(ix + 1, iy, seed, g, 2);
+      direction(ix, iy + 1, seed, g, 4);
+      direction(ix + 1, iy + 1, seed, g, 6);
+    }
+    const fx = x - ix, fy = y - iy;
+    const u = fade(fx), v = fade(fy);
+    const a = g[0] * fx + g[1] * fy;
+    const b = g[2] * (fx - 1) + g[3] * fy;
+    const c = g[4] * fx + g[5] * (fy - 1);
+    const d = g[6] * (fx - 1) + g[7] * (fy - 1);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  };
 }
 
-function fbm(x: number, y: number, seed: number, octaves: number): number {
-  let sum = 0, amp = 0.5, freq = 1;
-  for (let o = 0; o < octaves; o++) {
-    sum += amp * noise(x * freq, y * freq, seed + o * 101);
-    amp *= 0.5;
-    freq *= 2;
-  }
-  return sum;
-}
-
-function ridged(x: number, y: number, seed: number, octaves: number): number {
-  let sum = 0, amp = 0.5, freq = 1;
-  for (let o = 0; o < octaves; o++) {
-    const r = 1 - Math.abs(noise(x * freq, y * freq, seed + o * 211) * 1.4);
-    sum += amp * r * r;
-    amp *= 0.5;
-    freq *= 2;
-  }
-  return sum;
+function field(seed: number, octaves: number, ridged = false) {
+  const layers = Array.from({ length: octaves }, (_, i) => octave(seed + i * (ridged ? 211 : 101)));
+  return (x: number, y: number) => {
+    let sum = 0, amp = 0.5, freq = 1;
+    for (let o = 0; o < octaves; o++) {
+      const value = layers[o](x * freq, y * freq);
+      if (ridged) {
+        const r = 1 - Math.abs(value * 1.4);
+        sum += amp * r * r;
+      } else sum += amp * value;
+      amp *= 0.5;
+      freq *= 2;
+    }
+    return sum;
+  };
 }
 
 const smoothstep = (a: number, b: number, x: number) => {
@@ -95,16 +105,18 @@ export function generateTerrain(n: number, seed: number): Float32Array {
 /** The same broad landforms at postcard and simulation resolution, before runoff. */
 export function relief(n: number, seed: number): Float32Array {
   const basin = landscapeOf(seed) === "basin";
+  const warpX = field(seed, 3), warpY = field(seed + 7, 3);
+  const ridge = field(seed + 13, 5, true), hill = field(seed + 29, 5);
   const h = new Float32Array(n * n);
   let min = Infinity, max = -Infinity;
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       const u = x / n, v = y / n;
-      const wx = u + 0.18 * fbm(u * 2 + 5.2, v * 2 + 1.3, seed, 3);
-      const wy = v + 0.18 * fbm(u * 2 + 8.7, v * 2 + 2.8, seed + 7, 3);
+      const wx = u + 0.18 * warpX(u * 2 + 5.2, v * 2 + 1.3);
+      const wy = v + 0.18 * warpY(u * 2 + 8.7, v * 2 + 2.8);
       const back = 1 - wy; // high at the back (row 0), low at the front
-      const mountains = ridged(wx * 3, wy * 3, seed + 13, 5) * smoothstep(0.2, 0.9, back);
-      const hills = fbm(wx * 5, wy * 5, seed + 29, 5);
+      const mountains = ridge(wx * 3, wy * 3) * smoothstep(0.2, 0.9, back);
+      const hills = hill(wx * 5, wy * 5);
       let value = back * 0.45 + mountains * 0.5 + hills * 0.22;
       if (basin) {
         // Resistant sandstone benches above a gently tilted trunk wash.
@@ -148,6 +160,9 @@ function erode(h: Float32Array, n: number, seed: number) {
       if (w) { kernel.push([y * n + x, w]); weight += w; }
     }
   }
+  // The inner erosion loop visits these offsets millions of times.
+  const offsets = Int32Array.from(kernel, tap => tap[0]);
+  const weights = Float64Array.from(kernel, tap => tap[1]);
   const margin = Math.ceil(radius) + 1;
   const inside = (x: number, y: number) => x >= margin && x < n - margin && y >= margin && y < n - margin;
   for (let drop = 0; drop < 21000; drop++) {
@@ -172,9 +187,9 @@ function erode(h: Float32Array, n: number, seed: number) {
       const cut = capacity > load ? (capacity - load) * 0.29 * softness : (capacity - load) * 0.36;
       const centre = Math.round(y) * n + Math.round(x);
       let moved = 0;
-      for (let j = 0; j < kernel.length; j++) {
-        const index = centre + kernel[j][0];
-        const amount = Math.min(h[index] - bedrock[index] * 0.78, h[index] - bedrock[index] + 4, cut * kernel[j][1] * scale * scale / weight);
+      for (let j = 0; j < offsets.length; j++) {
+        const index = centre + offsets[j];
+        const amount = Math.min(h[index] - bedrock[index] * 0.78, h[index] - bedrock[index] + 4, cut * weights[j] * scale * scale / weight);
         h[index] -= amount;
         moved += amount;
       }
@@ -220,36 +235,37 @@ function drainage(h: Float32Array, n: number) {
   const next = new Int32Array(n * n).fill(-1);
   const seen = new Uint8Array(n * n);
   // Binary min-heap of cells keyed by level.
-  const heap: number[] = [];
+  // A cell enters the heap at most once. Move one item at a time,
+  // preserving the original left-first ordering at equal levels.
+  const heap = new Int32Array(n * n);
+  let size = 0;
   const push = (i: number) => {
-    heap.push(i);
-    for (let c = heap.length - 1; c > 0; ) {
+    let c = size++;
+    while (c > 0) {
       const p = (c - 1) >> 1;
-      if (level[heap[p]] <= level[heap[c]]) break;
-      [heap[p], heap[c]] = [heap[c], heap[p]];
+      if (level[heap[p]] <= level[i]) break;
+      heap[c] = heap[p];
       c = p;
     }
+    heap[c] = i;
   };
   const pop = () => {
-    const top = heap[0], last = heap.pop()!;
-    if (heap.length) {
-      heap[0] = last;
-      for (let c = 0; ; ) {
-        const l = 2 * c + 1, r = l + 1;
-        let m = c;
-        if (l < heap.length && level[heap[l]] < level[heap[m]]) m = l;
-        if (r < heap.length && level[heap[r]] < level[heap[m]]) m = r;
-        if (m === c) break;
-        [heap[m], heap[c]] = [heap[c], heap[m]];
-        c = m;
-      }
+    const top = heap[0], last = heap[--size];
+    let c = 0;
+    while (2 * c + 1 < size) {
+      const l = 2 * c + 1, r = l + 1;
+      const m = r < size && level[heap[r]] < level[heap[l]] ? r : l;
+      if (level[heap[m]] >= level[last]) break;
+      heap[c] = heap[m];
+      c = m;
     }
+    heap[c] = last;
     return top;
   };
   for (let i = (n - 1) * n; i < n * n; i++) { level[i] = h[i]; seen[i] = 1; push(i); }
   const order = new Int32Array(n * n);
   let k = 0;
-  while (heap.length) {
+  while (size) {
     const c = pop();
     order[k++] = c;
     const cx = c % n, cy = (c / n) | 0;
