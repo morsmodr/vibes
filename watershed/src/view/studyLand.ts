@@ -1,9 +1,8 @@
 import { surfaces } from "./scene.ts";
-import { grassPatches } from "./grassPatches.ts";
 import * as THREE from "three/webgpu";
 import { seededRandom } from "../random.ts";
 import { createLand as original, waterDepth } from "./land.ts";
-import { block, rockMaterial, grassMaterial, grassTuft } from "./outcrop.ts";
+import { block, rockMaterial } from "./outcrop.ts";
 import { basin, key, study } from "./place.ts";
 import { scatter } from "./stone.ts";
 import { bakeHabitat } from "./topsoil.ts";
@@ -129,9 +128,7 @@ function* populate(
   }
   const blocks = (basin ? [] : [0, 1, 2]).map((k) => batch(block(931 + k, false), rock, 1536));
   const chips = batch(block(511, true), rock, 24000);
-  const blades = batch(grassTuft(), grassMaterial(), basin ? 18000 : compact ? 86000 : 185000);
   surfaces.set(rock,{kind:"stone"});
-  surfaces.set(blades.mesh.material as THREE.Material,{kind:"grass"});
   const cellIndex = (u: number, v: number) => Math.round(v) * n + Math.round(u);
   function height(u: number, v: number) {
     const hit = sampleHeight?.(u, v);
@@ -166,9 +163,8 @@ function* populate(
     if (compact && b === chips && xs < 0.117) return;
     // Leave the mesa tops and thin ridges bare. Outcrops must have
     // support behind them even where the bed reaches a local summit.
-    if (basin && b !== blades && y > 12 && Math.max(h[i - n], h[i + n], h[i + 1], h[i - 1]) < y + ys * 0.83) return;
-    if (mode === "cover" && b !== blades) return;
-    if (mode === "stone" && b === blades) return;
+    if (basin && y > 12 && Math.max(h[i - n], h[i + n], h[i + 1], h[i - 1]) < y + ys * 0.83) return;
+    if (mode === "cover") return;
     if (j >= b.mesh.instanceMatrix.count || depth[i] > 0.018) return;
     // Debris high on a cut must sit on the displaced face. Anchor to a
     // rendered vertex rather than the flat simulation triangle underneath.
@@ -274,29 +270,10 @@ function* populate(
         vein * 0.42 +
         random() * 0.79;
       if (cover < (basin ? 2.52 : -0.39)) continue;
-      const size = (basin ? 0.21 : 0.15) + 0.145 * random();
-      for (let j = 0; j < (basin ? 3 : 6); j++) {
-        const u = x + random() - 0.5,
-          v = z + random() - 0.5,
-          s = size * (0.51 + random() * 0.84);
-        const turn = random() * 6.28,
-          light = 0.71 + random() * 0.57;
-        if (compact && j >= 3) continue;
-        put(
-          blades,
-          u,
-          height(u, v) - 0.03,
-          v,
-          s,
-          s,
-          s,
-          turn,
-          0,
-          0,
-          basin ? 0xb49555 : bank > 0.19 + moisture * 0.42 ? 0xb4a25b : 0x87973f,
-          light,
-        );
-      }
+      // Rocks shared the seed stream with the retired meadow tufts. Skip the
+      // old size draw and five draws per tuft without building any grass.
+      const skip = 1 + 5 * (basin ? 3 : 6);
+      for (let j = 0; j < skip; j++) random();
     }
   }
   const placed: ReturnType<typeof scatter>[] = [];
@@ -304,12 +281,7 @@ function* populate(
     if (!ids.length) continue;
     yield;
     scene.add(mesh);
-    if (compact && mesh === blades.mesh) {
-      placed.push(yield* grassPatches(scene, mesh, ids, n));
-    } else {
-      placed.push(scatter(mesh, ids, n));
-      if (mesh === blades.mesh) mesh.castShadow = false;
-    }
+    placed.push(scatter(mesh, ids, n));
   }
   return placed;
 }
