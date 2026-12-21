@@ -1,4 +1,6 @@
+import type { Outlet } from "../reach/outfalls.ts";
 import { at, pad } from "../reach/domain.ts";
+import { valleyFloor } from "./downstream.ts";
 import { subdivide } from "./subdivide.ts";
 import { balance, bearing, warmth } from "./light.ts";
 import { horizon } from "./horizon.ts";
@@ -9,7 +11,7 @@ import * as THREE from "three/webgpu";
 
 // Square rings share the exact vertex spacing of the outermost playable row.
 // Each successive ring takes a longer step. Only the inner seam needs updates.
-export function createRanges(n: number, cell: number, heights: Float32Array, inner: Float32Array, normals: THREE.BufferAttribute, soil: THREE.DataTexture, outerBed?: Float32Array, original?: Float32Array) {
+export function createRanges(n: number, cell: number, heights: Float32Array, inner: Float32Array, normals: THREE.BufferAttribute, soil: THREE.DataTexture, outerBed?: Float32Array, original?: Float32Array, outlets?: Outlet[]) {
   const half = (n - 1) * cell / 2;
   const edge: number[] = [];
   for (let i = 0; i < n - 1; i++) edge.push(i);
@@ -31,6 +33,7 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   // Keep a fixed ceiling on extra detail. Each interior edge split adds
   // one vertex and two faces. Never discard the seam on larger grids.
   const capacity = Math.max(count, 96000);
+  const banks = new Uint8Array(capacity);
   const pos = new THREE.BufferAttribute(new Float32Array(capacity * 3), 3);
   const colors = new THREE.BufferAttribute(new Float32Array(capacity * 3), 3);
   const IndexArray = capacity <= 65535 ? Uint16Array : Uint32Array;
@@ -61,8 +64,12 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
     if (outerBed && d <= pad + 18) {
       const i = Math.round(THREE.MathUtils.clamp(x + half, -pad, n - 1 + pad));
       const j = Math.round(THREE.MathUtils.clamp(z + half, -pad, n - 1 + pad));
-      h = THREE.MathUtils.lerp(outerBed[at(i, j)], h, THREE.MathUtils.smoothstep(d, pad, pad + 18));
+      // Let floodwater reach unequal distances into low swales. Blending
+      // every bank over the same interval traced a ruler-straight shore.
+      const swale = d > pad ? THREE.MathUtils.smoothstep(warp + 0.62 * noise(x * 0.087, z * 0.087), -0.6, 0.8) : 0;
+      h = THREE.MathUtils.lerp(outerBed[at(i, j)], h, THREE.MathUtils.smoothstep(d, pad + 13 * swale, pad + 18));
     }
+    if (outlets && d > pad) h = valleyFloor(outlets, x, z, h, banks, index);
     pos.setXYZ(index, x, h, z);
     color.copy(grass).lerp(rock, THREE.MathUtils.smoothstep(d, 0, 220));
     const high = THREE.MathUtils.smoothstep(h, 48, 92);
@@ -120,7 +127,8 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
       const x = (pos.getX(a) + pos.getX(b)) * 0.5;
       const z = (pos.getZ(a) + pos.getZ(b)) * 0.5;
       const d = Math.max(Math.abs(x), Math.abs(z)) - half;
-      if (d < 45 || d > 495) return -1;
+      const river = banks[a] || banks[b];
+      if ((!river && d < 45) || d > 495) return -1;
       const h = Math.max(pos.getY(a), pos.getY(b));
       const dy = pos.getY(a) - pos.getY(b);
       const dx = pos.getX(a) - pos.getX(b), dz = pos.getZ(a) - pos.getZ(b);
@@ -129,7 +137,7 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
       const flank = THREE.MathUtils.smoothstep(z, -375, -130);
       const span = 1.58 + d * 0.0075 + (basin ? 1.72 : 3.5) * flank;
       const importance = THREE.MathUtils.smoothstep(h, 47, 93);
-      if ((dx * dx + dz * dz) * importance + dy * dy * 0.43 < span * span) return -1;
+      if (river ? dx * dx + dz * dz < 7 : (dx * dx + dz * dz) * importance + dy * dy * 0.43 < span * span) return -1;
       const id = Math.min(a, b) * capacity + Math.max(a, b);
       const existing = midpoints.get(id);
       if (existing !== undefined) return existing;

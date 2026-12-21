@@ -1,3 +1,4 @@
+import type { Outlet } from "../reach/outfalls.ts";
 import { soilPalette } from "./materials.ts";
 import { riverCell, surveyed } from "./framing.ts";
 import { contacts } from "./contact.ts";
@@ -92,7 +93,7 @@ function ridgeLight(n: number, cell: number, heights: Float32Array, geometry: TH
 }
 
 /** Adds the ground to the scene. heights is shared, not copied: edit it, then call patch. */
-export function createLand(scene: THREE.Scene, n: number, cell: number, heights: Float32Array, survey?: Survey, outerBed?: Float32Array, original?: Float32Array) {
+export function createLand(scene: THREE.Scene, n: number, cell: number, heights: Float32Array, survey?: Survey, outerBed?: Float32Array, original?: Float32Array, outlets?: Outlet[]) {
   const initial = study ? valleyFocus(heights, n) : undefined;
   const half = (n - 1) / 2;
   const index = (p: number) => THREE.MathUtils.clamp(Math.round(p / cell + half), 0, n - 1);
@@ -316,7 +317,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   };
   mesh.receiveShadow = true;
   mesh.castShadow = true;
-  const ranges = createRanges(n, cell, heights, colors, normal, wet, outerBed, original);
+  const ranges = createRanges(n, cell, heights, colors, normal, wet, outerBed, original, outlets);
   const texture = gridTexture(n, heights); // shares the array, so edits reach the water shader
   scene.add(mesh, ranges.mesh);
 

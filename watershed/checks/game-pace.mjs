@@ -148,7 +148,7 @@ try {
       await page.waitForFunction(() => watershed.game.mode === "playing");
       await page.waitForFunction(() => watershed.game.mode !== "playing", null, { timeout: 50000 });
       await report(name);
-      assert.equal(await page.evaluate(() => watershed.record.physics), "weathered-reach-1");
+      assert.equal(await page.evaluate(() => watershed.record.physics), "weathered-reach-2");
       assert.equal(await page.evaluate(() => watershed.timing.step), (s + 1) * SEASON_STEPS);
       await page.waitForTimeout(600);
     }

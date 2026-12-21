@@ -1,7 +1,7 @@
 import { tileSpan as span } from "../reach/frame.ts";
 import type { BufferGeometry } from "three";
 
-// With no decorative apron the shader uses the grid's original vertex IDs.
+// The static prefix holds downstream faces sharing the live boundary.
 // A corner at or below 0.06 gets a negative offset (water.ts), so a triangle
 // with three such corners can never pass the interpolated-depth discard.
 // Keep a conservative superset in the original row/triangle order, including
@@ -33,7 +33,7 @@ export function wetTiles(geometry: BufferGeometry, n: number) {
       active.set(next);
       retained = count;
     }
-    let end = 0;
+    let end = dst.length - last * last * 6;
     for (let y = 0; y < last; y++) {
       const row = Math.floor(y / span) * columns;
       for (let x = 0; x < last; x += span) {

@@ -104,9 +104,13 @@ export function horizon({ key, basin, bearing, balance, warmth }: Omit<Valley, "
         * (1 - math.smoothstep(divide, 0, 38));
       const shelf = 27 * noise(x * 0.007 - 23, z * 0.004 + drift);
       const fissure = Math.abs(noise(x * 0.042 + drift, z * 0.032));
+      const shoulderBlur = math.smoothstep(z, -243, -125) * (1 - terrace);
       const extent = divide * 0.78 + folds + bench + terrace * (14 + shelf)
-        + (0.27 - fissure) * 9 * (1 - math.smoothstep(distance, 300, 445));
-      const blur = 1 + 7 * terrace + 29 * math.smoothstep(distance, 290, 605);
+        + (0.27 - fissure) * (9 - 7 * shoulderBlur) * (1 - math.smoothstep(distance, 300, 445));
+      // A narrow band of high-frequency cuts on the side divides can
+      // cross both ledge thresholds in one sample. Give those shoulders
+      // a broad transition, preserving the headwater towers and pass.
+      const blur = 1 + 16 * shoulderBlur + 7 * terrace + 29 * math.smoothstep(distance, 290, 605);
       const steps = (29 - 8 * terrace) * math.smoothstep(extent, 45 - blur, 55 + blur)
         + 37 * math.smoothstep(extent, 87 - blur, 96 + blur);
       const cap = towers * (0.98 + 0.024 * noise(x * 0.108, z * 0.064));
