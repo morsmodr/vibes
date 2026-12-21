@@ -31,6 +31,7 @@ function show() {
   root.dataset.motion = moving ? "on" : "off";
   button.setAttribute("aria-label", moving ? "Pause motion" : "Play motion");
   root.style.setProperty("--accent", current.style.getPropertyValue("--accent"));
+  root.dataset.app = current.id; // the frame takes this app's ink and shade (style.css)
   for (const panel of panels) {
     const on = moving && panel === current;
     const video = panel.querySelector("video");
@@ -57,6 +58,15 @@ for (const type of ["scrollsnapchanging", "scrollsnapchange"]) addEventListener(
 addEventListener("scrollend", () => settle(), true);
 addEventListener("scroll", () => { if (!("onscrollsnapchanging" in window)) settle(); }, { passive: true, capture: true });
 addEventListener("load", () => settle());
+
+// An app has landed once it fills the window, and stays so until it has left. Its words come in then (style.css).
+const landing = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (entry.intersectionRatio >= 0.98) entry.target.classList.add("landed");
+    else if (entry.intersectionRatio < 0.02) entry.target.classList.remove("landed");
+  }
+}, { threshold: [0.02, 0.98] }); // not 0: an app lying just off the window still touches its edge
+for (const panel of panels) landing.observe(panel);
 
 // A name in the list goes straight to its app.
 list.addEventListener("click", (event) => {

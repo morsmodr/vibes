@@ -7,7 +7,10 @@ Plain HTML, CSS and one small script. No build step, no dependencies.
 
 1. Copy a `<section>` in `index.html` and change the `id`, the name, the sentence, the link and the words on the link.
    An app that is not online yet uses `<div class="about">` in place of the link.
-2. Set `--accent` to one colour from the app.
+2. Set `--accent` to one colour from the app, and give it a voice: a block in `style.css` beside Watershed's and
+   Milky Way's, with the typeface of its name, the typeface of its sentence and link, its ink, the colour its text
+   sits on, and how its name comes in. An app's own typefaces go in `fonts/` with their licences. Without a block
+   the app is set in the page's typeface.
 3. Give it a moving picture, one of:
    - **A recording.** About 15 seconds, no sound, ending where it began. Files in `media/`, named after the app:
      - wide, 2560 × 1440: `name.av1.mp4` (AV1, near 3.5 MB), `name.hevc.mp4` (HEVC, for Safari on Apple devices
@@ -46,9 +49,15 @@ After that every push to `main` publishes. A Pages site is public even when the 
 
 ## What it holds to
 
-- The app's picture is the page. The frame adds one ink colour, one typeface (Bricolage Grotesque, SIL Open Font
-  License, text in `fonts/`) and a shade along the bottom and in the two top corners.
-- Text passes contrast against a pure white picture: 3:1 for the large names, 4.5:1 for the rest.
+- The app's picture is the page. What the app is sits in a small caption at the lower left, on one vignette:
+  the picture darkens toward the corners that hold words, most at the caption, and nowhere has an edge.
+- Each app speaks in its own voice. Watershed uses the game's two typefaces, Newsreader italic for its name and
+  National Park for the rest. Milky Way uses a thin, narrow cut of the page's typeface. The frame is set in
+  Bricolage Grotesque and takes the ink of the app on screen. All three are under the SIL Open Font License,
+  texts in `fonts/`.
+- An app arrives as a picture. Once it fills the window its words come in: the name in the app's own manner
+  (Watershed's runs in from the left, Milky Way's comes into focus), then the sentence, then the link.
+- Text passes contrast against a pure white picture: 3:1 for the large names and the marks, 4.5:1 for the rest.
 - Only the app on screen plays. Pause stops everything and is remembered for the visit. With reduced motion set,
   nothing plays or downloads until Play is pressed.
 - Without JavaScript every picture, name, sentence and link is still there.
@@ -61,6 +70,38 @@ After that every push to `main` publishes. A Pages site is public even when the 
 - The next app starts playing as soon as Chrome knows a scroll will land on it, and the apps either side start loading.
 
 ## Decided, and why
+
+- **A caption, not a title.** The name was set at 56 to 140 pixels on a shade over the lower two thirds of the
+  window, which hid Watershed's river and farms. It is now set at 30 to 44 pixels, scaled a little for each app's
+  typeface, and the shade is sized from the caption.
+  Two other places for the words were built and dropped: a band under the picture on the app's own colour, which
+  covers nothing but costs 74 pixels of picture on a desktop and 22% on a phone, and a line along the top beside the
+  page's name, which darkens the sky and fits on one line only from 1280 pixels wide.
+- **The shade is one vignette, not a box under each block of words.** A box the size of the caption with a soft
+  edge, and another under the list, read on a desktop as four squares in four corners. Each part is now a quarter
+  ellipse centred on its corner of the screen, sized from the words there (the caption's is twice as wide and
+  1.6 times as tall as the caption), deepest at the corner and eased out to nothing. A faint darkening of the
+  whole edge joins the corners; its centre sits high, so the top between the corners stays clear for the sky.
+  All 42 contrast readings pass, the tightest at 1.23 times what it needs; without the caption's part 22 fail,
+  without the list's 8. A move between apps drew 2072 and 2183 frames a second against 2096 and 2507 for the page
+  before, measured as below.
+- **The top corners keep a wider, lighter fall than the caption's.** With the caption's fall they were two dark
+  thumbs on a desktop, and on a phone they met across the top and left a bright notch in the middle.
+- **The frame's shades are inside each app, not in the frame.** A shade fixed to the frame lies over an app's
+  words wherever they come near, and dims them. The same on a phone: the marks lie on the caption's shade.
+- **A phone's marks are in the ink, not the accent.** Watershed's pink has the same lightness as a half-shaded
+  white picture: 1.00:1.
+- **The frame's ink changes at once between apps.** With a 500 ms fade, a move between apps drew 1435 to 1809
+  frames a second, uncapped in headless Chrome at 2x scale, against 3128 to 4286 for the page before. Without it,
+  4288 to 4321 against 4300 to 4307.
+- **Nothing in an arriving name sets the text again.** Milky Way's name first closed up its letter spacing as it
+  came into focus. In headless Chrome, uncapped, that held a single frame for 529 to 2603 ms in 5 of 12 runs,
+  always among the first in a fresh browser. Without the spacing, the longest frame after landing in 10 runs was
+  23 ms, against 20 ms in 4 runs of the page before.
+- **An app has left once under 2% of it shows, not none.** An app lying just off the window still touches its edge,
+  so it never counted as gone and its words did not come in again on the way back.
+- **Contrast is measured on the page as drawn.** Two pictures of each screen on a white picture, with the words and
+  without; where they differ is ink. Measuring only the ground behind the words missed a shade lying over them.
 
 - **Sections written in HTML, not a list rendered by script.** The page works without JavaScript and the browser
   finds the first picture early.
