@@ -93,7 +93,7 @@ export function buildDam(
       posts.block(x, top - (j + 0.5) * height, 0, 1.02 + 0.06 * (j % 2), height - 0.012, 2.1 + 0.14 * j, stone);
     }
     flags.block(x, top + 0.85, 0, 0.22, 2, 0.23, timber);
-    flags.block(x + side * 0.48, top + 1.43, 0, 0.98, 0.59, 0.095, 0xff4f93);
+    flags.block(x + side * 0.48, top + 1.43, 0, 0.98, 0.59, 0.095, 0xe22a24);
     flags.block(x, top + 0.91, 0, 0.29, 0.16, 0.29, 0xffe7bb);
   }
   const survey = posts.bake(),

@@ -36,7 +36,7 @@ export function riverHud(
           <path id="wet" fill="#83d0d3"/><path id="dry" fill="#f2c674"/>
           <path d="M0 41H300" stroke="currentColor" stroke-width="1"/>
           <rect id="past" width="0" height="58" fill="#0c1e23" opacity=".64"/>
-          <path id="now" d="M0 0V58" stroke="#ff609f" stroke-width="2"/>
+          <path id="now" d="M0 0V58" stroke="var(--flag-bright)" stroke-width="2" vector-effect="non-scaling-stroke"/>
         </svg>
       </div>
       <section id="recap" hidden>
@@ -71,11 +71,16 @@ export function riverHud(
     () => active,
     () => {},
   );
+  function showGuide() {
+    if (guide) return set("prompt", guide);
+    const choice = m.level.sites.length === 2 ? "either" : "one";
+    el("prompt").innerHTML = `Tap ${choice} <span class="site-action" role="img" aria-label="plus">${icon("plus")}</span> to build a dam`;
+  }
   function notice(text: string) {
     clearTimeout(timer);
     if (!el("commands").hidden) {
       set("prompt", text);
-      timer = window.setTimeout(() => set("prompt", guide), 2800);
+      timer = window.setTimeout(showGuide, 2800);
       return;
     }
     el("message").hidden = false;
@@ -89,13 +94,8 @@ export function riverHud(
     el("supply").innerHTML =
       `<span aria-hidden="true">${Array.from({ length: m.level.allowance }, (_, i) => (i < left ? "▰" : "▱")).join(" ")}</span> ${left} foundation${left === 1 ? "" : "s"} left`;
     clearTimeout(timer);
-    guide =
-      p.site === null
-        ? "Tap a crossing to place a dam"
-        : left
-          ? "Tap a home to raise it"
-          : "Tap again to lower a home";
-    set("prompt", guide);
+    guide = p.site === null ? "" : left ? "Tap a home to raise it" : "Tap again to lower a home";
+    showGuide();
   }
   function finish(g: State, control?: Score | null) {
     const score = g.result!;

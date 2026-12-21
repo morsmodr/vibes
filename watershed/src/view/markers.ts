@@ -19,7 +19,7 @@ import { chimneySmoke } from "./smoke.ts";
 import { markYards } from "./yard.ts";
 import { houseTexture, village } from "./architecture.ts";
 
-const BRUSH = "#ff4f93";
+const BRUSH = "#c51d27";
 const RING_POINTS = 48;
 const ROOF = 1.8;
 

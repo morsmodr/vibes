@@ -19,7 +19,9 @@
   --peat: #1d2a27; /* ink */
   --melt: #87c7ca; /* water arriving */
   --wheat: #ebc875; /* water leaving, dry ground */
-  --flag: #ff4f93; /* survey-flag pink: everything the player does */
+  --flag: #c51d27; /* Crimson on player actions, brighter on fine strokes over the dark scrim. */
+  --flag-bright: #ff493b;
+  --flag-ink: #fffbed;
   --sign: "National Park", "Avenir Next", "Trebuchet MS", sans-serif; /* things people made */
   --water: "Newsreader", "Iowan Old Style", Georgia, serif; /* water and weather, italic as on a map */
   --bank: 120px;
@@ -76,7 +78,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #daily span { white-space: nowrap; margin-left: auto; font-size: 13px; font-weight: 400; color: #c6d7cc; }
 #daily:disabled { cursor: default; }
 #daily svg, #shuffle svg { width: 19px; height: 19px; }
-#close-valley:hover, #shuffle:hover, #daily:enabled:hover { color: #ff96bf; }
+#close-valley:hover, #shuffle:hover, #daily:enabled:hover { color: var(--flag-bright); }
 #valley-picker fieldset { margin: 18px 0; padding: 0; border: 0; min-width: 0; }
 #valley-picker legend { padding: 0; font-weight: 600; }
 .landscapes { margin: 10px 0 15px; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
@@ -130,12 +132,12 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 }
 .bank::before {content:"";position:absolute;inset:-58px 0 0;z-index:-1;background:linear-gradient(transparent,#0a1a1fb3 42%,#0b191ef2)}
 #commands {gap:28px;font-weight:600}
-#supply span {color:#ff74ac;letter-spacing:.08em;font-size:14px;line-height:1}
+#supply span {color:var(--flag-bright);letter-spacing:.08em;font-size:14px;line-height:1}
 #prompt {width:100%;text-align:center;font-weight:600;font-size:15px}
 #prompt:empty {display:none}
 .bank button, summary,#retry,textarea {pointer-events:auto}
-.go {background:#ff619f;color:#1c1419;font-weight:700;min-height:46px;padding:0 20px;border-radius:5px}
-.go:hover {background:#ff82b4}
+.go {background:var(--flag);color:var(--flag-ink);box-shadow:inset 0 0 0 1px #fff3db45;font-weight:700;min-height:46px;padding:0 20px;border-radius:5px}
+.go:hover {background:#d52629}
 .go:disabled {background:#ffffff17;color:#e0e8e5;box-shadow:inset 0 0 0 1px #ffffff36;cursor:default}
 #forecast {width:min(44vw,500px);pointer-events:auto}
 .names {display:grid;grid-template-columns:repeat(3,1fr);font:italic 18px var(--water)}
@@ -161,10 +163,16 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .target .house-sign.high-water {background:#ffd36a;color:#17221d;border-color:#17221d}
 .house-sign .duration {position:absolute;bottom:-4px;height:3px;background:#ffde84;border-radius:2px;outline:1px solid #17221d}
 .target b {position:absolute;right:0;top:0;font-size:14px;background:#ffe693;color:#162721;border-radius:50%;min-width:16px}
-.crossing {width:35px;height:35px;border-radius:4px;outline:1px solid #172622}
-.crossing svg {width:28px}
-.target.site .crossing {background:#ffedd5;color:#1b2b22}
-.target[aria-pressed=true] span:is(.house-sign,.crossing) {background:var(--flag);color:#101f19;border-color:white;outline:2px solid #47122c}
+.target.site .crossing {width:36px;height:36px;border-radius:50%;background:#fff2d4;color:#10231f;box-shadow:0 0 0 1px #10231fbf}
+.crossing svg {width:25px;height:25px;stroke-width:2.1}
+.site-action {display:inline-grid;place-items:center;vertical-align:middle;width:18px;height:18px;border-radius:50%;background:var(--flag);color:var(--flag-ink);box-shadow:0 0 0 1.25px var(--flag-ink)}
+.site-action svg {width:16px;height:16px;stroke-width:3.2}
+.site .site-action {position:absolute;right:0;top:0}
+.site[aria-pressed=true] .site-action {background:#10231f}
+@media (hover:hover) {
+ .target.site[aria-pressed=false]:hover .crossing {outline:2px solid var(--flag)}
+}
+.target[aria-pressed=true] span:is(.house-sign,.crossing) {background:var(--flag);color:var(--flag-ink);border-color:currentColor;outline:2px solid #490e10}
 .target .farm-sign {width:28px;height:28px;border-radius:50%;background:#d6f699;color:#10231f;box-shadow:0 0 0 1px #10231fbf}
 .farm-sign svg {width:20px;height:20px;stroke-width:2.35}
 .field .risk {position:absolute;top:0;right:0;display:grid;place-items:center;width:19px;height:19px;border-radius:50%;background:#10231f;color:#ffdf79}
@@ -212,9 +220,6 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .over .bank::before {background:linear-gradient(transparent,#09181cdb 30%,#08161af5)}
 #commands {gap:20px}
 #score span {font-variant-numeric:tabular-nums}
-.target .crossing {width:32px;height:32px;border-radius:7px}
-.target .crossing svg {width:24px}
-.target.site:hover .crossing {outline:2px solid var(--flag)}
 .over #score {visibility:hidden}
 @media(max-width:850px){
  #guide {min-width:0;flex:1}

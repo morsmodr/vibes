@@ -83,9 +83,11 @@ export function createTargets(
         inside = `<span class="house-sign${reached ? " high-water" : ""}">${icon(glyph)}${duration}</span>` +
           (risk ? "<b>!</b>" : selected ? "<b>↑</b>" : "");
       } else if (kind === "site") {
-        label = selected ? "Clear the dam" : "Build here";
-        inside = `<span class="crossing"><svg viewBox="0 0 32 32" aria-hidden="true" stroke="currentColor" stroke-width="2.4" fill="none">
-          <path d="M6 6v16M26 6v16M6 10h20M6 15h20M6 20h20M2 25q4-4 8 0t8 0t8 0l4-2"/></svg></span>`;
+        const site = level.sites.find((s) => s.id === id)!;
+        const action = selected ? "Remove dam" : chosen ? "Move dam here" : "Build dam here";
+        label = action + " · Near the " + g.farms[site.field].name + " field";
+        const badge = selected ? "check" : chosen ? "move" : "plus";
+        inside = `<span class="crossing">${icon("dam")}</span><span class="site-action">${icon(badge)}</span>`;
       } else {
         label = g.farms[id].name + " field";
         inside = `<span class="farm-sign">${icon("plant")}</span>`;
@@ -142,6 +144,8 @@ export function createTargets(
       distance = 25;
     for (const t of targets) {
       if (t.button.hidden || t.button.style.visibility === "hidden") continue;
+      // The build badge sits in the corner of the 48px target.
+      if (t.kind === "site" && Math.hypot(x - t.x - 15, y - t.y + 15) <= 9) return t;
       const d = Math.min(Math.hypot(t.x - x, t.y - y), Math.hypot(t.px - x, t.py - y) + 6);
       if (d < distance) {
         distance = d;
