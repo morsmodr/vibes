@@ -64,13 +64,16 @@ function terrainOffsets(mesh, depth) {
 export function prepare(valley, options={}) {
   const rock=uniform(0), fill=uniform(0), chroma=uniform(0);
   const section=uniform(0), shadeLift=uniform(0), snow=uniform(0);
-  const reshape=[];
+  const reshape=[], painted=new Set();
   const hemi=valley.scene.children.find(o=>o.isHemisphereLight);
   const initial=hemi.intensity;
   valley.scene.traverse(o=>{
     const mat=o.material, s=surfaces.get(mat);
     if (!['terrain','ranges'].includes(s?.kind)) return;
-    reshape.push(terrainOffsets(o,valley.depth));
+    // The indirect gameplay mesh and its full shadow caster share material.
+    if (painted.has(mat)) return;
+    painted.add(mat);
+    reshape.push(options.fixed ? ()=>{} : terrainOffsets(o,valley.depth));
     const p=positionWorld, n=normalWorldGeometry;
     const steep=smoothstep(.08,.57,n.y.oneMinus()).mul(smoothstep(4,17,p.y));
     // Sample both cliff projections in world units. Explicit mip levels

@@ -166,6 +166,7 @@ export function buildDam(
   gate.block(0, 0.22, -downstream * 0.39, span, 0.065, 0.14, 0xffce80);
   const logs = gate.bake();
   survey.userData.abutments=true;
+  survey.userData.site=s.id;
   group.add(survey, logs, candidate);
   scene.add(group);
   const foam = new THREE.InstancedMesh(

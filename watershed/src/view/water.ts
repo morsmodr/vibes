@@ -338,7 +338,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
       const returnSky=storm.mul(.095).mul(rapid.oneMinus());
       const environment=mix(mix(cliffLight,skyReturn,returnSky),skyReturn,horizon);
       const mirror=mix(environment,foliage.mul(daylight.add(.38)),cover).mul(.82);
-      const pane=windowReturn(reflection).mul(rapid.oneMinus()).mul(cover.oneMinus());
+      const pane=(detail ? windowReturn(reflection) : float(0)).mul(rapid.oneMinus()).mul(cover.oneMinus());
       const glass=vec3(2.5,1.25,.25).mul(pane).mul(reflectance).mul(film);
       const foamMix=sharedFoam.mul(R.white).clamp();
       const softened=mix(reflectance,reflectance.min(.66),storm.mul(.36).mul(rapid.oneMinus()));
@@ -348,7 +348,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
       // actual houses, trees and refracted bed, with its own contact shadows.
       if(output==="incident")return vec4(mirror.mul(softened).add(highlight),scatter.oneMinus());
       const surface=mix(body.pow(R.gamma).mul(R.depth+R.scatter),mirror,softened.div(opacity))
-        .add(highlight.div(opacity.max(.15))).mul(contact()).add(glass);
+        .add(highlight.div(opacity.max(.15))).mul(detail ? contact() : float(1)).add(glass);
       return vec4(mix(surface,white,foamMix),mix(opacity,float(1),foamMix).mul(film));
     }
     return vec4(mix(water, white, foam), mix(opacity, float(1), foam).mul(film));

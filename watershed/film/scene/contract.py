@@ -46,6 +46,14 @@ def validate(scene, folder):
             if mesh["evaluated"]["file"] != "water.f32" or any(
                     mesh["maps"][k] != k + ".exr" for k in ("wave", "optics")):
                 raise ValueError("Incomplete water surface")
+        if "mats" in mesh or "colors" in mesh:
+            n = mesh["instances"]
+            if not isinstance(n, int) or n < 1:
+                raise ValueError("Empty instance set")
+            for key, stride in (("mats", 16), ("colors", 3)):
+                a = read_array(mesh[key], path)
+                if len(a) != n*stride or not np.isfinite(a).all():
+                    raise ValueError(f"Invalid {kind} instance {key}")
         count = None
         for key in ["position", *sorted(set(mesh["attrs"]) - {"position"})]:
             width, *ref = mesh["attrs"][key]

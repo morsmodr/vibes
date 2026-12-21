@@ -1,3 +1,4 @@
+import { preference, requested as graphics } from "../view/quality.ts";
 import { basin, request, practice, requested } from "../view/place.ts";
 import { landscapeSeed } from "../view/landscape.ts";
 import { icon } from "./icons.ts";
@@ -64,15 +65,49 @@ export function createValleyPicker(root: HTMLElement, day: string, hasProgress: 
         </div>
         <p id="seed-help">Seeds open a tested valley in this landscape. Some share the same terrain.</p>
       </fieldset>
+      <div class="graphics">
+        <label for="quality">Graphics</label>
+        <select id="quality" aria-describedby="quality-note">
+          <option value="performance">Performance</option>
+          <option value="cinematic">Cinematic</option>
+        </select>
+      </div>
+      <p id="quality-note" role="status"></p>
+      <button type="button" id="apply-quality" hidden>Reopen with these graphics</button>
       <p id="leave-warning" hidden>Switching valleys ends your current year.</p>
       <button class="go" id="open-valley" type="submit">Open valley</button>
     </form>`;
   root.append(dialog);
 
+  const quality = dialog.querySelector<HTMLSelectElement>("#quality")!;
+  const note = dialog.querySelector<HTMLElement>("#quality-note")!;
+  const apply = dialog.querySelector<HTMLButtonElement>("#apply-quality")!;
+  let next = graphics;
+  function explain() {
+    const fallback = document.documentElement.dataset.backend === "webgl2";
+    quality.disabled = fallback;
+    quality.value = fallback ? "performance" : next;
+    apply.hidden = fallback || next===graphics || hasProgress();
+    note.textContent = fallback ? "WebGL2 uses Performance. Cinematic requires WebGPU."
+      : next!==graphics ? "Saved for the next valley." :
+      next==="cinematic" ? "Full detail and river wakes. Uses more power." : "Adjusts detail for smoother motion.";
+  }
+  quality.onchange = () => {
+    next = quality.value==="cinematic" ? "cinematic" : "performance";
+    explain();
+    try { localStorage.setItem(preference,next); }
+    catch { note.textContent = "This browser cannot save preferences. Applies on reopening here."; }
+  };
+  apply.onclick = () => {
+    if (hasProgress()) return;
+    const url = new URL(location.href);
+    url.searchParams.set("quality",next);
+    location.assign(url);
+  };
   const form = dialog.querySelector("form")!;
   const seed = dialog.querySelector<HTMLInputElement>("#seed")!;
   const open = dialog.querySelector<HTMLButtonElement>("#open-valley")!;
-  const select = () => form.querySelector<HTMLInputElement>(":checked")!.value;
+  const select = () => form.querySelector<HTMLInputElement>("input[name=landscape]:checked")!.value;
   function validate() {
     const value = Number(seed.value);
     // The first uint32 range is for ordinary seeds, the next for saved Basin keys.
@@ -91,6 +126,7 @@ export function createValleyPicker(root: HTMLElement, day: string, hasProgress: 
       url.searchParams.set("landscape", select());
       url.searchParams.set("seed", String(Number(seed.value)));
     }
+    if(url.searchParams.has("quality") || next!==graphics) url.searchParams.set("quality",next);
     location.assign(url);
   }
 
@@ -111,6 +147,7 @@ export function createValleyPicker(root: HTMLElement, day: string, hasProgress: 
     button.onclick = () => {
       onChoose();
       form.reset();
+      explain();
       validate();
       dialog.querySelector<HTMLElement>("#leave-warning")!.hidden = !hasProgress();
       dialog.showModal();

@@ -6,6 +6,7 @@ import {bearing,pitch,elevation,wind} from '../../src/view/light.ts'
 import {field,clock,clearing,storm} from '../../src/view/atmosphere.ts'
 import {basin,key,requested} from '../../src/view/place.ts'
 import {expose} from './lens.js'
+import {instanceData} from './instances.js'
 import {air,surfaces,bankCutoff,sceneFormat} from '../../src/view/scene.ts'
 import {optics,lightPalette} from '../../src/view/materials.ts'
 
@@ -69,7 +70,13 @@ export async function save(valley,{build,shot,name}){
    return
   }
   const item={kind,world:o.matrixWorld.toArray(),attrs:{},instances:o.isInstancedMesh?o.count:1}
-  if(o.isInstancedMesh){item.mats=add(o.instanceMatrix.array.slice(0,o.count*16));item.colors=add(o.instanceColor.array.slice(0,o.count*3))}
+  if(o.isInstancedMesh){
+    const instances=instanceData(o)
+    if(!instances.count)return
+    item.instances=instances.count
+    item.mats=add(instances.mats)
+    item.colors=add(instances.colors)
+  }
   if(g.index)item.faces=add(g.index.array)
   for(const [k,v] of Object.entries(a))item.attrs[k]=[v.itemSize,...add(v.array)]
   if(kind==='tree')item.alphaTest=mat.alphaTest

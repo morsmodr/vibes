@@ -1,3 +1,5 @@
+import { configure, nativeRatio } from "./quality.ts";
+import { daylight } from "./sunbreak.ts";
 import { compileShadows, compileOutput, pacePipelines, waitForDraw } from "./warmup.ts";
 import { bearing, pitch, warmth } from "./light.ts";
 import { fallingRain } from "./rain.ts";
@@ -43,13 +45,16 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   await renderer.init();
   const fallback = !("isWebGPUBackend" in renderer.backend);
   if (!study && fallback) await yieldTask();
-  const budget = integrated && !timed ? frameBudget(renderer) : undefined;
+  const quality = configure(!fallback);
+  const palette = quality.gameplay && quality.photographic;
+  const budget = integrated && !timed && quality.adaptive ? frameBudget(renderer,quality.limit) : undefined;
   if (!budget) renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const sky = CLEAR_SKY.clone();
   const scene = new THREE.Scene();
+  scene.userData.quality = quality;
   atmosphere(scene, sky);
   const still = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -146,12 +151,18 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   sun.castShadow = true;
   const sunIntensity = sun.intensity;
   let weatherLight = sunIntensity;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(quality.shadows, quality.shadows);
+  if (palette) {
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    const fill = scene.children.find((o): o is THREE.HemisphereLight => o instanceof THREE.HemisphereLight)!;
+    fill.color.setRGB(.65,.79,1);
+    fill.intensity = .94;
+  }
   Object.assign(sun.shadow.camera, { left: -SIZE * 0.6, right: SIZE * 0.6, top: SIZE * 0.6, bottom: -SIZE * 0.6, far: SIZE * 3 });
   sun.shadow.bias = -0.0005;
   scene.add(sun);
   // WebGPU decides on the GPU what each frame draws. WebGL2 draws everything.
-  const allocated = fallback ? undefined : allocation(renderer, scene);
+  const allocated = quality.allocation ? allocation(renderer, scene) : undefined;
   scene.userData.allocation = allocated;
   if (allocated && shown) allocationView(renderer, allocated);
 
@@ -179,6 +190,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   function resize() {
     const w = innerWidth, h = innerHeight;
     budget?.resize();
+    if (quality.full) renderer.setPixelRatio(nativeRatio(w,h,devicePixelRatio,quality.limit,
+      (renderer.backend as {device?:GPUDevice}).device?.limits.maxTextureDimension2D ?? 8192));
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -285,6 +298,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       sky.copy(CLEAR_SKY).lerp(STORM_SKY, storm.value);
       weatherLight = sunIntensity * (1 - 0.63 * storm.value + 0.23 * clearing.value);
       sun.intensity = weatherLight;
+      if (palette) daylight(renderer,sun,scene.userData.returnLight,storm.value,clearing.value);
     },
     render() {
       scene.userData.firstWater?.();

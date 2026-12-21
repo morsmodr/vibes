@@ -296,3 +296,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
  #begin {padding-inline:6px 8px;font-size:14px}
  #prompt,#supply {font-size:12px}
 }
+
+.graphics { display: flex; align-items: center; justify-content: space-between; font-weight: 600; gap: 8px; }
+#quality { font: inherit; color: inherit; background: #213d38; border: 1px solid #ffffff54; padding: 7px; border-radius: 8px; min-height: 42px; }
+#quality-note { color: #c6d7cc; margin: 5px 0 14px; font-size: 13px; }
+#apply-quality { text-decoration: underline; padding-block: 10px; margin-bottom: 10px; }

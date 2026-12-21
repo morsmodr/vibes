@@ -1,3 +1,4 @@
+import { surfaces } from "./scene.ts";
 import { grassPatches } from "./grassPatches.ts";
 import * as THREE from "three/webgpu";
 import { seededRandom } from "../random.ts";
@@ -129,6 +130,8 @@ function* populate(
   const blocks = (basin ? [] : [0, 1, 2]).map((k) => batch(block(931 + k, false), rock, 1536));
   const chips = batch(block(511, true), rock, 24000);
   const blades = batch(grassTuft(), grassMaterial(), basin ? 18000 : compact ? 86000 : 185000);
+  surfaces.set(rock,{kind:"stone"});
+  surfaces.set(blades.mesh.material as THREE.Material,{kind:"grass"});
   const cellIndex = (u: number, v: number) => Math.round(v) * n + Math.round(u);
   function height(u: number, v: number) {
     const hit = sampleHeight?.(u, v);

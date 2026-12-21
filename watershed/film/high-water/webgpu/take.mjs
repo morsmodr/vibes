@@ -47,13 +47,6 @@ const errors=[],started=Date.now()
 let next=-1,hash='',stream=null,packets=[],browser,server,ff
 const plugin={
  name:'webgpu-master',
- transform(code,id){
-   if(id.endsWith('/src/view/stage.ts')){
-    assert(code.includes('sun.shadow.mapSize.set(2048, 2048)'))
-    return code.replace('sun.shadow.mapSize.set(2048, 2048)','sun.shadow.mapSize.set(4096, 4096)')
-   }
- },
- enforce:'pre',
  configureServer(s){s.middlewares.use((req,res,pass)=>{
   if(req.url==='/studio-'+token){
     res.setHeader('Content-Type','text/html')

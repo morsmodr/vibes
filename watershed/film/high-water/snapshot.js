@@ -1,3 +1,4 @@
+import {surfaceRecipe} from "../../src/view/sunbreak.ts"
 import {chart} from "./chart.js"
 import {bake,waterGrid,airPass} from '../scene/atlas.js'
 import * as T from 'three/webgpu'
@@ -6,6 +7,7 @@ import {bearing,pitch,elevation,wind} from '../../src/view/light.ts'
 import {field,clock,clearing,storm} from '../../src/view/atmosphere.ts'
 import {basin,key,requested} from '../../src/view/place.ts'
 
+import {instanceData} from '../scene/instances.js'
 import {air,surfaces,bankCutoff,sceneFormat} from '../../src/view/scene.ts'
 import {optics,lightPalette} from '../../src/view/materials.ts'
 import {forecastTime} from '../../src/view/high-water/time.ts'
@@ -22,7 +24,9 @@ export async function save(valley,{build,source,shot,name}){
  const {scene,camera,renderer,heights,depth,flow,sun,canvas,moisture}=valley
  const t=shot.t
  const state=valley.draw(t,shot.pose)
- if(!location.search.includes('raking')) (await import('../scene/trial.js')).prepare(valley)(shot.recipe)
+ if(scene.userData.allocation || scene.getObjectByName('Land shadow'))throw Error('Cannot export an allocated view')
+ if(scene.userData.quality?.full)shot.recipe=surfaceRecipe
+ else (await import('../scene/trial.js')).prepare(valley)(shot.recipe)
  renderer.render(scene,camera)
  const still=png(canvas)
  if(!renderer.backend.isWebGPUBackend)throw Error('WebGPU required for float readback')
@@ -59,7 +63,13 @@ export async function save(valley,{build,source,shot,name}){
    return
   }
   const item={kind,world:o.matrixWorld.toArray(),attrs:{},instances:o.isInstancedMesh?o.count:1}
-  if(o.isInstancedMesh){item.mats=add(o.instanceMatrix.array.slice(0,o.count*16));item.colors=add(o.instanceColor.array.slice(0,o.count*3))}
+  if(o.isInstancedMesh){
+    const instances=instanceData(o)
+    if(!instances.count)return
+    item.instances=instances.count
+    item.mats=add(instances.mats)
+    item.colors=add(instances.colors)
+  }
   if(g.index)item.faces=add(g.index.array.slice(g.drawRange.start,g.drawRange.start+g.drawRange.count))
   for(const [k,v] of Object.entries(a))item.attrs[k]=[v.itemSize,...add(v.array)]
   if(kind==='tree')item.alphaTest=mat.alphaTest

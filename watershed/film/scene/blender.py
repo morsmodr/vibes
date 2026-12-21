@@ -242,7 +242,7 @@ def shade(it, nt, bs, leaves, g, v):
             transport.material(nt, bs, M, 'raking', wave, optics, None, None, channel("incident"), raster=bool(look))
         elif look:
             evening.material(nt, bs, M, look, wave, optics, attr(nt,'clear')['Fac'], attr(nt,'currentSpeed')['Fac'])
-    elif k in ('tree', 'stone', 'farm', 'house'):
+    elif k in ('tree', 'stone', 'grass', 'farm', 'house'):
         rgb = attr(nt, 'base')['Color']
         if k == 'tree':
             mult = node('MixRGB')
@@ -297,6 +297,8 @@ for i, it in enumerate(M['meshes']):
     v[:, 1] *= -1
     g = mesh(k, v, f)
     o = attach(bpy.data.objects.new(k, g))
+    if k == 'grass':
+        o.visible_shadow = False
     o.pass_index = {'terrain': 1, 'ranges': 1, 'house': 2, 'water': 3}.get(k, 4)
     m, nt, bs = make(k)
     g.materials.append(m)

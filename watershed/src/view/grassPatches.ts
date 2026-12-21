@@ -52,6 +52,20 @@ export function* grassPatches(scene: THREE.Scene, mesh: THREE.InstancedMesh, ids
       },
     };
   }
+  // Direct film views and exports must see the same full, original clumps.
+  // Keep cleared sites out without frustum-dependent instance transforms.
+  if (scene.userData.quality?.originalInstances) {
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    mesh.count = ids.length;
+    return {mesh, patch(rect: Rect) {
+      if (!clear(rect)) return;
+      for (let j=cleared[0]; j<=cleared[1]; j++)
+        if (!radius[j]) mesh.instanceMatrix.array.fill(0,16*j,16*j+12);
+      mesh.instanceMatrix.needsUpdate = true;
+    }};
+  }
   const frustum = new THREE.Frustum(),
     view = new THREE.Matrix4(),
     last = new THREE.Matrix4();

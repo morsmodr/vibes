@@ -8,6 +8,10 @@ export { floatTexture } from "./land.ts";
 
 export function createLand(...args: [...Parameters<typeof build>, DataTexture?]) {
   const [scene,n,cell,,,,,,sheet] = args;
+  // A film/export scene draws the complete survey. The interactive tile
+  // allocator would replace its index buffer and add a second shadow mesh.
+  // Do this before any deferred terrain work starts.
+  if (!scene.userData.quality?.gameplay && scene.userData.allocation) throw Error("Full detail must be selected before creating film terrain");
   const start = scene.children.length;
   beginLand(sheet);
   const land = (() => {

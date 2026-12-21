@@ -1,7 +1,9 @@
+import { mergeWake } from "../flowDetail.ts";
 import { wakeField, wakeVersion } from "./wake.ts";
+import { daylight, returnLight, surfaceRecipe } from "../sunbreak.ts";
 import { contacts } from "./contact.ts";
 import { mouthHistory } from "../downstream.ts";
-import {active,look,captureShape,syncFoot,readGlass,syncGlass} from "./preview.ts";
+import {active,captureShape,syncFoot,readGlass,syncGlass} from "./preview.ts";
 import * as T from "three/webgpu";
 import { ivec2, textureLoad } from "three/tsl";
 import { createStage } from "../stage.ts";
@@ -114,13 +116,8 @@ async function open(){
   }
   if(active){
     const {prepare}=await import("../../../film/scene/trial.js");
-    prepare({scene,depth})({section:0,bounce:.42,snow:.76,carve:0,rock:1.18,fill:.22,chroma:.04});
-    fill.intensity*=look.fill;
-    const sky=new T.DirectionalLight();
-    sky.position.set(.64,.43,.78);
-    sky.name="Valley return";
-    scene.add(sky);
-    scene.userData.returnLight=sky;
+    prepare({scene,depth},{fixed:true})(surfaceRecipe);
+    returnLight(scene,fill);
   }
   const packets=new Map<number,Uint32Array>();
   const bodies=active?contacts(scene):[];
@@ -164,19 +161,8 @@ async function open(){
         writeWaves(bubbles,a0,b0,k);
         // Merge signed sub-grid pressure at affected sites only. The original
         // wave cap, physical level and shoreline mask remain authoritative.
-        const merge=(packet:Uint32Array)=>{
-          for(const code of packet){
-            const p=code&524287,i=p*2;
-            const x=p%side,z=Math.floor(p/side),j=(x>>1)+width*(z>>1),d=river.river;
-            // Between stored solver samples a bank can dry out. Reject
-            // support from any dry neighbour, including during seeking.
-            if(d[j]<.08||((x&1)&&d[j+1]<.08)||((z&1)&&d[j+width]<.08)||((x&z&1)&&d[j+width+1]<.08))bubbles[i+1]=0;
-            else pixels[i]=Math.min(246,Math.max(10,pixels[i]+bubbles[i]-128));
-            bubbles[i]=128;
-          }
-        };
-        merge(a0);
-        if(k>0)merge(b0);
+        mergeWake(pixels,bubbles,a0,river.river,width);
+        if(k>0)mergeWake(pixels,bubbles,b0,river.river,width);
       }else bubbles.fill(0);
       churn.needsUpdate=detail.needsUpdate=true;
     }
@@ -204,11 +190,7 @@ async function open(){
     sun.intensity=3.95*(1-.58*cover+.16*clearing.value);
     renderer.toneMappingExposure=1.08+.24*cover;
     if(active){
-      sun.intensity*=look.key;
-      sun.color.setRGB(1,.78*(1-.043*(1-cover)),.49*(1-.091*(1-cover)));
-      const sky=scene.userData.returnLight;
-      sky.intensity=look.returnLight*(1.18-.44*cover);
-      sky.color.setRGB(1-.28*cover,.82-.01*cover,.6+.4*cover);
+      daylight(renderer,sun,scene.userData.returnLight,cover,clearing.value);
     }
     rain(0,false);
     // Reset the animation from the same planning pose on every seek.

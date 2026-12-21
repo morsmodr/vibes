@@ -9,7 +9,7 @@ export function treeBody(a:ArrayLike<number>,i:number):Body {
   return {kind:"tree",x:a[k+12]-.18*a[k+4],z:a[k+14]-.18*a[k+6],bottom,top:a[k+13]+.84*v,
     leanX:a[k+4]/v,leanZ:a[k+6]/v,rx:r,rz:r,yaw:0};
 }
-export function contacts(scene:T.Scene){
+export function contacts(scene:T.Scene, selected?:number){
   const bodies:Body[]=[];
   scene.updateMatrixWorld(true);
   const world=new T.Matrix4();
@@ -24,6 +24,7 @@ export function contacts(scene:T.Scene){
     const stone=o.userData.footIndex!==undefined,piers=o.userData.abutments;
     const staff=o.userData.staff;
     if(!stone&&!piers&&!staff)return;
+    if(piers && selected!==undefined && o.userData.site!==selected)return;
     // One block per course. Work in local space so rotated houses cast
     // a narrow wake when the flow is aligned with their long axis.
     const p=o.geometry.attributes.position;

@@ -2,6 +2,9 @@
 // buffer in flight, so a slow renderer never queues frames), sends back only the terrain cells
 // an edit changed, and reports timing.
 //
+import { surface, interval, type Detail } from "./view/flowDetail.ts";
+import { width } from "./reach/domain.ts";
+import type { Body } from "./view/high-water/wake.ts";
 import FineWorker from "./view/fine.worker.ts?worker&inline";
 import { resolve } from "./reach/calendar.ts";
 import { advance, prepare, section, start, warmYear, type Run, type State } from "./reach/season.ts";
@@ -20,7 +23,7 @@ import { STEPS_PER_SECOND } from "./game.ts";
 export type ToWorker =
   | { type: "init"; request: number; practice: boolean }
   | { type: "buffer"; buffer: ArrayBuffer }
-  | { type: "commit"; action: Start }
+  | { type: "commit"; action: Start; contacts?: Body[] }
   | { type: "pause"; hidden: boolean };
 
 export interface Stats {
@@ -45,7 +48,7 @@ export type FromWorker =
       outlets: Outlet[];
     }
   | { type: "patch"; rect: Rect; data: Float32Array }
-  | { type: "water"; buffer: ArrayBuffer; step: number; target: number; sent: number }
+  | { type: "water"; detail?: Detail; buffer: ArrayBuffer; step: number; target: number; sent: number }
   | { type: "game"; game: State; record?: Start }
   | { type: "failed" }
   | { type: "notice"; text: string }
@@ -84,6 +87,8 @@ function sendPatch(w: Run, rect: Rect) {
 
 // A boundary may arrive while the renderer still owns the buffer.
 let pack: ((target: Uint8Array) => void) | undefined;
+let detail: Detail | undefined;
+let sampleDetail: ((run: Run) => void) | undefined;
 let snapshots = 0,
   packingMs = 0;
 let dirty = false,
@@ -105,7 +110,8 @@ function flush() {
   const { buffer } = spare.depth;
   const sent = performance.timeOrigin + performance.now();
   const target = startTime ? performance.timeOrigin + deadline : sent;
-  post({ type: "water", buffer, step: world.played, target, sent }, [buffer]);
+  post({ type: "water", buffer, step: world.played, target, sent, detail }, [buffer]);
+  detail = undefined;
   spare = null;
   dirty = false;
 }
@@ -134,7 +140,7 @@ function tick() {
     const t0 = performance.now();
     const before = world.played;
     const season = world.game.season;
-    advance(world, count);
+    advance(world, count, sampleDetail);
     if (season !== world.game.season) {
       if (world.game.season === 2) sendPatch(world, section(world.site!));
       publish();
@@ -264,6 +270,17 @@ async function receive(e: MessageEvent<ToWorker>) {
     if (!start(world, msg.action)) {
       post({ type: "notice", text: "Choose a valid crossing and foundations." });
       return;
+    }
+    if (msg.contacts) {
+      const view = reachFrame();
+      const sample = surface(width,msg.action.seed,msg.contacts,world.site!);
+      sampleDetail = run => {
+        if (run.played % interval) return;
+        view.depth.set(run.sim.depth);
+        if (pack) pack(view.packed);
+        else packReach(coupled.reach.sim,view.depth.buffer);
+        detail = sample(view,run.played);
+      };
     }
     sendPatch(world, section(world.site!));
     publish(world.record);

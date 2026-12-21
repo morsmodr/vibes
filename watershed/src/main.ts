@@ -1,4 +1,8 @@
 import "./style.css";
+import { liveDetail } from "./view/liveDetail.ts";
+import { contacts } from "./view/high-water/contact.ts";
+import { createLand as filmLand } from "./view/filmLand.ts";
+import { returnLight, surfaceRecipe } from "./view/sunbreak.ts";
 import { action, change, valid, type Start, type Plan } from "./reach/plan.ts";
 import type { State } from "./reach/season.ts";
 import { historyFor, save } from "./reach/calendar.ts";
@@ -43,6 +47,10 @@ const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 const { scene, camera, controls, setRain, render, renderer, frameHomes } = await createStage(canvas, preferGPU);
 // Three requests the adapter and falls back to WebGL2 if unavailable.
 const WEBGPU = "isWebGPUBackend" in renderer.backend;
+document.documentElement.dataset.backend = WEBGPU ? "webgpu" : "webgl2";
+const cinematic = scene.userData.quality.full;
+const detail = cinematic ? liveDetail(scene,width) : undefined;
+const surface = WEBGPU ? (await import("../film/scene/trial.js")).prepare : undefined;
 
 // --- World state: a copy of the worker's ---
 
@@ -92,7 +100,14 @@ function gradeFarms() {
   graded = true;
   for (const f of level.farms) applyPatch({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 });
 }
-scene.userData.beforeFirstFrame = gradeFarms;
+scene.userData.beforeFirstFrame = () => {
+  gradeFarms();
+  if(surface && depthData) {
+    surface({scene,depth:depthData},{fixed:true})(surfaceRecipe);
+    const fill=scene.children.find((o):o is THREE.HemisphereLight=>o instanceof THREE.HemisphereLight)!;
+    returnLight(scene,fill);
+  }
+};
 
 function applyPatch(rect: Rect) {
   if (!terrain || !land) return;
@@ -186,7 +201,7 @@ function begin() {
   if (!interactive || starting || game?.mode !== "planning" || !valid(match, a)) return;
   starting = true;
   hud.plan(plan, true);
-  send({ type: "commit", action: a });
+  send({ type: "commit", action: a, contacts: detail ? contacts(scene,a.site!) : undefined });
 }
 function fail() {
   if (failed) return;
@@ -293,7 +308,8 @@ function workerSim() {
       const tex = (depthTex = floatTexture(n, depthData));
       terrain = msg.terrain;
 
-      land = createLand(scene, n, CELL, terrain, mesh, outer, original, msg.outlets);
+      land = WEBGPU ? filmLand(scene,n,CELL,terrain,mesh,outer,original,msg.outlets,depth)
+        : createLand(scene, n, CELL, terrain, mesh, outer, original, msg.outlets);
       original = undefined;
       land.prepareGround();
       const water = createWater(
@@ -303,7 +319,7 @@ function workerSim() {
         (x, y) => textureLoad(depth, ivec2(x, y)).r,
         current.map,
         0,
-        msg.outlets,
+        msg.outlets, detail?.waves, detail?.churn,
       );
       const updateTiles = wetTiles(water.geometry, width);
       updateWater = (frame) => {
@@ -344,6 +360,7 @@ function workerSim() {
         }
         const frame = reachFrame(msg.buffer);
         updateWater(frame);
+        detail?.update(msg.detail,frame.river);
         river.river.set(frame.river);
         river.bed.set(frame.bed);
         depth.needsUpdate = bed.needsUpdate = true;
@@ -410,6 +427,7 @@ let frames = 0,
 const timing = { frameMs: 0, target: 0, lagMs: 0, drawAgeMs: 0, computeLag: 0, step: 0, samples: 0 }; // exposed for headless measurement
 (window as unknown as { watershed: object }).watershed = {
   timing,
+  get quality() { return scene.userData.quality; },
   get stats() {
     return stats;
   },
@@ -476,7 +494,7 @@ renderer.setAnimationLoop(() => {
   let overflow = false;
   if (game)
     dams.forEach((dam, i) => {
-      const overtopped = dam.update(level.sites[i].id === plan.site, game!.mode === "planning", timing.step, dt);
+      const overtopped = dam.update(level.sites[i].id === plan.site, game!.mode === "planning", timing.step, dt, !!detail);
       overflow ||= overtopped;
     });
   if (game && interactive) {
@@ -504,6 +522,7 @@ renderer.setAnimationLoop(() => {
     setRain(0, dt);
   }
   if (game) markers?.update(game, dt, rescued, plan.raised);
+  if (game) detail?.sync(plan.raised[0]);
   if (game && render() && !interactive) {
     gradeFarms();
     interactive = true;

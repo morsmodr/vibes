@@ -2,7 +2,7 @@
 // WebGPU evaluates the visible sun and sky analytically, without EEVEE ray tracing.
 import {uniform,vec4,positionWorld} from "three/tsl";
 import {Matrix4,Vector3,Mesh} from "three/webgpu";
-export const active=typeof location!=="undefined"&&location.pathname.endsWith('/high-water-valley.html')&&new URLSearchParams(location.search).has("raking");
+export { raking as active } from "../quality.ts";
 export const look={
   "gamma": 0.92,
   "scatter": 0.125,
@@ -53,6 +53,11 @@ export function captureShape(mesh:Mesh){
    centre.value.addVectors(lo,hi).multiplyScalar(.5);
    half.value.subVectors(hi,lo).multiplyScalar(.5);
  });
+}
+export function clearContact() {
+  weight.value=0;
+  for(const pane of panes)pane.power.value=0;
+  count=0;
 }
 export function syncFoot(mesh:Mesh){
  weight.value=mesh.visible?look.contact:0;

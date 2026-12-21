@@ -10,7 +10,7 @@ export function holdBrushResolution(now: number) {
 // Respond to sustained frame pressure, not a single shader compile,
 // resize, GC pause, or tab switch. The canvas size is independent of
 // the HUD, ray casting, simulation resolution and the shadow cache.
-export function frameBudget(renderer: WebGPURenderer) {
+export function frameBudget(renderer: WebGPURenderer, limit = 1_024_000) {
   const scales = [1, 0.92, 0.86, 0.78, 0.71];
   let level = 0,
     base = 1,
@@ -22,7 +22,7 @@ export function frameBudget(renderer: WebGPURenderer) {
     frames = good = start = 0;
   }
   function resize() {
-    base = Math.min(devicePixelRatio, Math.sqrt(1_024_000 / (innerWidth * innerHeight)));
+    base = Math.min(devicePixelRatio, Math.sqrt(limit / (innerWidth * innerHeight)));
     // Start with headroom for the moving camera and initial shadow pass.
     level = base * base * innerWidth * innerHeight > 850_000 ? 2 : 0;
     apply();
