@@ -137,7 +137,7 @@ Three streams can work concurrently. Check live reservations before editing. Eac
 ### How the streams stay out of each other's way
 
 - **Edit only your own files.** If you need a change in another stream's file, ask in that stream's issue.
-- **`src/contract.ts` is where rules and interface meet.** It holds the shared types. Stream 3 owns it. To change it, ask in the stream 3 issue, and the change lands as its own small commit.
+- **`src/contract.ts` is where rules and interface meet.** It holds the shared types. Stream 3 owns it. To change it, ask in the current Stream 3 task, and the change lands as its own small commit.
 - **`src/view/stage.ts` is where view and interface meet.** Stream 2 owns it. The exports `src/main.ts` uses keep their names and arguments.
 - **Add, do not change, an export another stream uses.** The stream that uses it removes the old one.
 - **Every commit builds.** Run `npm run build` before you commit.
@@ -145,7 +145,7 @@ Three streams can work concurrently. Check live reservations before editing. Eac
 - **One worktree per agent.** Commit small, and run `git pull --rebase` before every push.
 - **Use your own dev-server port:** 5191 for stream 1, 5192 for stream 2, 5193 for stream 3 (`npm run dev -- --port 5192 --strictPort`). Never stop a server you did not start.
 - **Timing numbers count only from a quiet machine.** Other GPU work changes them (`DESIGN.md`).
-- **Claim your stream through `AGENTS.md`.** Each stream has one issue: 15 for rules, 16 for view, 17 for interface. Set its `Busy files` to the paths in the table.
+- **Follow [AGENTS.md](AGENTS.md) for claims.** Issues #15 (rules), #16 (view) and #17 (interface) record the earlier milestone. For new work, check live reservations and use the current task for the relevant stream. Reserve only the paths you need in `Busy files`.
 
 ## Milestone 1: today's year
 
