@@ -2,6 +2,9 @@
 // buffer in flight, so a slow renderer never queues frames), sends back only the terrain cells
 // an edit changed, and reports timing.
 //
+import { surveyRim, type RimSignals } from "./view/basinRim.ts";
+import { rangeNoise } from "./view/horizon.ts";
+import { landscapeOf } from "./view/landscape.ts";
 import { surface, interval, type Detail } from "./view/flowDetail.ts";
 import { width } from "./reach/domain.ts";
 import type { Body } from "./view/high-water/wake.ts";
@@ -41,6 +44,7 @@ export type FromWorker =
   | { type: "ground"; heights: Float32Array }
   | {
       type: "terrain";
+      rim?: RimSignals;
       n: number;
       terrain: Float32Array;
       phases: Phase[];
@@ -263,12 +267,15 @@ async function receive(e: MessageEvent<ToWorker>) {
     accelerated = !!kernel;
     coupled = sim;
     const outer = coupled.reach.sim.terrain.slice();
-    worldMs = performance.now() - t0;
     const { n, terrain } = world.sim;
+    const key = m.level.seed;
+    const rim = landscapeOf(key) === "basin" ? surveyRim(terrain, n, 1, rangeNoise(key)) : undefined;
+    worldMs = performance.now() - t0;
     spare = reachFrame();
     post(
       {
         type: "terrain",
+        rim,
         n,
         terrain: terrain.slice(),
         phases: world.phases,

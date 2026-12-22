@@ -3,7 +3,7 @@ import { tiles } from "./tiles.ts";
 import { simulation } from "./startup.ts";
 import { basin, key, study, landmarks } from "./place.ts";
 import { bearing, pitch, wind, balance, warmth, elevation } from "./light.ts";
-import { eyeAt, type Course } from "./approach.ts";
+import { eyeAt, rimByBed, type Course } from "./approach.ts";
 import { clouds, opening } from "./cloudbank.ts";
 
 const reduce = matchMedia("(prefers-reduced-motion: reduce)");
@@ -122,18 +122,22 @@ export function firstPaint() {
       }).catch(() => {});
       if (!study) simulation().onSurface((heights, depth, homes) => {
         if (!depth) snapshot = heights;
-        if (!dismissed && !revealing) worker.postMessage({ heights, depth, homes, landmarks: landmarks(heights), frame: frame() });
+        if (!dismissed && !revealing) worker.postMessage({ heights, depth, homes, rim: rimByBed.get(heights), landmarks: landmarks(heights), frame: frame() });
       });
     } catch { stop(); fallback(); }
     return;
   }
   fallback();
+  let source: Float32Array | undefined;
   if (!study) simulation().onSurface((heights, depth, homes) => {
+    if (!depth && basin) source = heights;
     if (dismissed || revealing || !depth) return;
-    const surface = { heights, depth, homes, landmarks: landmarks(heights) };
+    const surface = { heights, depth, homes, rim: rimByBed.get(heights), landmarks: landmarks(heights) };
     void Promise.all([import("./preview.ts"), import("../terrain.ts")]).then(([{ approach, survey }, { valleyFocus }]) => {
       if (preview?.ground !== ground || revealing) return;
-      const flight = approach(ground, frame(), valley, surface);
+      // Match the worker's pre-settlement headwater phase in the fallback.
+      const flight = approach(ground, frame(), valley, source ? { ...surface, heights: source } : surface);
+      source = undefined;
       if (!flight) return;
       const focus = valleyFocus(heights, Math.sqrt(heights.length));
       const fit = () => survey({ ...surface, frame: frame() }, depth, focus);

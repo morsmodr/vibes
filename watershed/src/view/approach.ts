@@ -1,3 +1,5 @@
+import type { Rim } from "./basinRim.ts";
+
 export type Valley = { key: number; basin: boolean; bearing: number; pitch: number; balance: number; warmth: number; elevation?: number };
 export type Frame = { width: number; height: number; inset: number; cssWidth: number; cssHeight: number; start: number };
 
@@ -36,4 +38,7 @@ export function eyeAt(ms: number, route: Course) {
   const back = Math.cos(tilt) * range;
   return { x: Math.sin(yaw) * back, y: cy + Math.sin(tilt) * range, z: Math.cos(yaw) * back, cx, cy, cz };
 }
-export type Surface = { landmarks?: { x:number; y:number; z:number }[]; heights: Float32Array; depth?: Float32Array; homes?: { x: number; y: number }[] };
+// The preview and the renderer receive the same settled grid. Key its
+// survey by identity so closing a valley also releases the profiles.
+export const rimByBed = new WeakMap<Float32Array, Rim>();
+export type Surface = { rim?: Rim; landmarks?: { x:number; y:number; z:number }[]; heights: Float32Array; depth?: Float32Array; homes?: { x: number; y: number }[] };

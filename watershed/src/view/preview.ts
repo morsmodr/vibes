@@ -1,3 +1,4 @@
+import { basinRim } from "./basinRim.ts";
 import { Vector3 } from "three/src/math/Vector3.js";
 import { riverCell } from "./framing.ts";
 import { fitHomes } from "./landing.ts";
@@ -375,15 +376,21 @@ export function approach(canvas: Canvas, frame: Frame, valley: Valley, { heights
     pixels[4 * i + 2] = 48 + light * 201;
     pixels[4 * i + 3] = random() * 255;
   }
-  const { ridgeHeight } = horizon(valley, heights, n);
+  const { ridgeHeight, noise } = horizon(valley, heights, n);
   const size = 160;
   const ridges = new Uint8ClampedArray(size * size);
-  for (let i = 0; i < ridges.length; i++) {
-    const x = (i % size + .5 - size / 2) * 1024 / size;
-    const z = (Math.floor(i / size) + .5 - size / 2) * 1024 / size;
-    const d = Math.max(Math.abs(x), Math.abs(z)) - 127.5;
-    if (d > 0) ridges[i] = ridgeHeight(x, z, d) * 255 / 170;
+  function fillRidges(rim?: ReturnType<typeof basinRim>) {
+    for (let i = 0; i < ridges.length; i++) {
+      const x = (i % size + .5 - size / 2) * 1024 / size;
+      const z = (Math.floor(i / size) + .5 - size / 2) * 1024 / size;
+      const d = Math.max(Math.abs(x), Math.abs(z)) - 127.5;
+      if (d <= 0) continue;
+      const h = ridgeHeight(x, z, d);
+      ridges[i] = (rim ? rim(x, z, h, 0) : h) * 255 / 170;
+    }
   }
+  // No visible draw until wet(). Basin needs the settled survey first.
+  if (!basin) fillRidges();
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     console.warn("Opening shader failed", gl.getProgramInfoLog(program));
     return;
@@ -511,9 +518,14 @@ export function approach(canvas: Canvas, frame: Frame, valley: Valley, { heights
   }
   // The river changes two channels only. Keep the grid, ridge shadows,
   // seed and projection from the early pass, even on a delayed download.
-  function wet({ heights, depth, homes, frame }: Surface & { frame: Frame }, course: Course) {
+  function wet({ heights, depth, homes, frame, rim }: Surface & { frame: Frame }, course: Course) {
     route = course;
     if (!depth) return;
+    if (basin) {
+      fillRidges(rim && basinRim(127.5, noise, bearing, rim));
+      gl.activeTexture(gl.TEXTURE1);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, size, size, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(ridges.buffer));
+    }
     wetAt = performance.timeOrigin + performance.now() - start;
     const { cover, vertices } = silhouettes(valley, { heights, depth, homes });
     gl.activeTexture(gl.TEXTURE2);

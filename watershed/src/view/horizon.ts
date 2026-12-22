@@ -2,24 +2,27 @@ import * as math from "three/src/math/MathUtils.js";
 import { seededRandom } from "../random.ts";
 import type { Valley } from "./approach.ts";
 
+export function rangeNoise(key: number) {
+  const lattice = Float32Array.from({ length: 256 * 256 }, seededRandom(key ^ 0x427ac));
+  return function noise(x: number, z: number) {
+    const a = Math.floor(x), b = Math.floor(z);
+    const l = a & 255, r = (a + 1) & 255, t = (b & 255) * 256, d = ((b + 1) & 255) * 256;
+    const { smoothstep, lerp } = math;
+    const u = smoothstep(x - a, 0, 1), v = smoothstep(z - b, 0, 1);
+    return 2 * lerp(lerp(lattice[t + l], lattice[t + r], u), lerp(lattice[d + l], lattice[d + r], u), v) - 1;
+  };
+}
+
 // Both resolutions sample the same folds, without loading the renderer in the worker.
 export function horizon({ key, basin, bearing, balance, warmth }: Omit<Valley, "pitch">, heights: Float32Array, n: number) {
   const saddle = bearing * 585;
-  const lattice = Float32Array.from({ length: 256 * 256 }, seededRandom(key ^ 0x427ac));
+  const noise = rangeNoise(key);
   // The relief under the headwaters gives each catchment its own skyline.
   // Read once at generation so moving soil never shifts the mountains.
   const height = (x: number) => heights[Math.floor(n * 0.23) * n + Math.floor(n * x)];
   const phase = height(0.24) * 1.73 + height(0.72);
   const shift = Math.sin(phase);
   const left = saddle - 162 + 44 * shift, right = saddle + 176 + 33 * Math.cos(phase);
-
-  function noise(x: number, z: number) {
-    const a = Math.floor(x), b = Math.floor(z);
-    const l = a & 255, r = (a + 1) & 255, t = (b & 255) * 256, d = ((b + 1) & 255) * 256;
-    const { smoothstep, lerp } = math;
-    const u = smoothstep(x - a, 0, 1), v = smoothstep(z - b, 0, 1);
-    return 2 * lerp(lerp(lattice[t + l], lattice[t + r], u), lerp(lattice[d + l], lattice[d + r], u), v) - 1;
-  }
 
   // Broken ridgelines rise in successive folds, well behind the playable foothills.
   function ridgeHeight(x: number, z: number, distance: number) {

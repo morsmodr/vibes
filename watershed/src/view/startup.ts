@@ -1,3 +1,4 @@
+import { rimByBed } from "./approach.ts";
 import type { FromWorker, ToWorker } from "../sim.worker.ts";
 import { basin, request, practice } from "./place.ts";
 
@@ -34,7 +35,10 @@ function start() {
       warming = false;
       performance.mark("watershed-water");
     }
-    if (surface && data.type === "terrain") heights = data.terrain;
+    if (data.type === "terrain") {
+      if (data.rim) rimByBed.set(data.terrain, { signals: data.rim, outlets: data.outlets });
+      if (surface) heights = data.terrain;
+    }
     if (surface && heights && data.type === "water") {
       // The UI returns this buffer immediately. Retain one depth grid
       // until the next message supplies the sites that set our bearing.

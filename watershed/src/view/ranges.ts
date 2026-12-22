@@ -1,3 +1,6 @@
+import { rimByBed } from "./approach.ts";
+import { basinRim } from "./basinRim.ts";
+import { secureRim } from "./rimSafety.ts";
 import { filmSheet, surfaces } from "./scene.ts";
 import type { Outlet } from "../reach/outfalls.ts";
 import { at, pad } from "../reach/domain.ts";
@@ -49,7 +52,14 @@ export function createRanges(
   }
   // Keep a fixed ceiling on extra detail. Each interior edge split adds
   // one vertex and two faces. Never discard the seam on larger grids.
-  const capacity = Math.max(count, 96000);
+  const { noise, ridgeHeight } = horizon({ key, basin, bearing, balance, warmth }, original ?? heights, n);
+  const rim = basin && outerBed ? rimByBed.get(heights) : undefined;
+  const model = rim ? basinRim(half, noise, bearing, rim) : undefined;
+  // Leave the reference triangulation untouched. Only the second pass
+  // can spend the extra vertices on steep resistant beds.
+  const budget = Math.max(count, 96000);
+  const capacity = model ? budget + 32000 : budget;
+  const proposal = model ? new Float32Array(capacity) : undefined;
   const banks = new Uint8Array(capacity);
   // Reuse the waterline buffer for the channel mask after smoothing.
   const riverbed = new Float32Array(capacity).fill(-Infinity);
@@ -62,7 +72,6 @@ export function createRanges(
   const color = new THREE.Color();
   const grass = new THREE.Color(basin ? "#b6703e" : "#738d61"), rock = new THREE.Color(basin ? "#a95f45" : "#586e6c");
 
-  const { noise, ridgeHeight } = horizon({ key, basin, bearing, balance, warmth }, original ?? heights, n);
   const ice = new THREE.Color(basin ? "#fdba64" : "#fff8ed"), slate = new THREE.Color(basin ? "#b96332" : "#465d67");
 
   // Subcell sampling avoids steps where the widening rings no longer
@@ -130,6 +139,7 @@ export function createRanges(
     }
     if (outlets && d > pad) h = valleyFloor(outlets, x, z, h, banks, index, riverbed);
     pos.setXYZ(index, x, h, z);
+    if (model && proposal) proposal[index] = model(x, z, pos.getY(index), banks[index]) - pos.getY(index);
     color.copy(grass).lerp(rock, THREE.MathUtils.smoothstep(d, 0, 220));
     const high = THREE.MathUtils.smoothstep(h, 48, 92);
     color.lerp(slate, high);
@@ -170,9 +180,86 @@ export function createRanges(
     }
     yield;
     at = yield* refine(at);
-    geometry.setIndex(new THREE.BufferAttribute(indices.subarray(0, at), 1));
+    if (!model) geometry.setIndex(new THREE.BufferAttribute(indices.subarray(0, at), 1));
     yield;
     smooth(at);
+    if (model && proposal) {
+      yield;
+      const source = pos.array.slice() as Float32Array;
+      const parents = count;
+      for (let i = 0; i < count; i++) {
+        const x = pos.getX(i),
+          z = pos.getZ(i),
+          h = pos.getY(i);
+        const d = Math.max(Math.abs(x), Math.abs(z)) - half;
+        if (d <= 64 || d >= 735 || h <= 5 || banks[i]) continue;
+        const planned = h + proposal[i];
+        if (planned === h) continue;
+        // Retain the original smoothing in the blend zone.
+        pos.setY(i, planned);
+      }
+      yield;
+      // Refine on the proposed shape. Interpolate the reference surface
+      // on every new edge, preserving its piecewise linear triangles.
+      const cache = new Map<number, number>();
+      for (let pass = 0; pass < 2 && count < capacity; pass++) {
+        cache.clear();
+        function request(a: number, b: number) {
+          const x = (pos.getX(a) + pos.getX(b)) * 0.5,
+            z = (pos.getZ(a) + pos.getZ(b)) * 0.5;
+          const d = Math.max(Math.abs(x), Math.abs(z)) - half;
+          if (d < 195 || d > 425 || banks[a] || banks[b]) return;
+          const id = Math.min(a, b) * capacity + Math.max(a, b);
+          if (cache.has(id)) return;
+          const dx = pos.getX(a) - pos.getX(b),
+            dz = pos.getZ(a) - pos.getZ(b);
+          const dy = pos.getY(a) - pos.getY(b);
+          const span = 3.4 + 0.006 * d;
+          const delta = proposal![a] - proposal![b];
+          const error = (0.16 * (dx * dx + dz * dz) + 0.48 * dy * dy + 0.32 * delta * delta) / (span * span);
+          if (error > 1) cache.set(id, Math.floor(error * 1024));
+        }
+        for (let i = 0; i < at; i += 3) {
+          if (i && i % 24576 === 0) yield;
+          request(indices[i], indices[i + 1]);
+          request(indices[i + 1], indices[i + 2]);
+          request(indices[i + 2], indices[i]);
+        }
+        const available = Math.min(capacity, parents + 32000) - count;
+        if (!cache.size || available <= 0) break;
+        yield;
+        const edges = Array.from(cache.keys())
+          .sort((a, b) => cache.get(b)! - cache.get(a)! || a - b)
+          .slice(0, available);
+        cache.clear();
+        for (const id of edges) cache.set(id, -1);
+        at = yield* subdivide(indices, at, (a, b) => {
+          const id = Math.min(a, b) * capacity + Math.max(a, b);
+          const prior = cache.get(id);
+          if (prior === undefined) return -1;
+          if (prior >= 0) return prior;
+          const x = (pos.getX(a) + pos.getX(b)) * 0.5,
+            z = (pos.getZ(a) + pos.getZ(b)) * 0.5;
+          const i = count++,
+            h = 0.5 * (source[3 * a + 1] + source[3 * b + 1]);
+          cache.set(id, i);
+          pos.setXYZ(i, x, model(x, z, h, 0), z);
+          proposal[i] = pos.getY(i) - h;
+          source[3 * i] = pos.getX(i);
+          source[3 * i + 1] = h;
+          source[3 * i + 2] = pos.getZ(i);
+          for (const attr of [colors, geometry.getAttribute("exposure")]) {
+            for (let c = 0; c < attr.itemSize; c++)
+              attr.array[i * attr.itemSize + c] =
+                (attr.array[a * attr.itemSize + c] + attr.array[b * attr.itemSize + c]) * 0.5;
+          }
+          return i;
+        });
+      }
+      const triangles = indices.subarray(0, at);
+      geometry.setIndex(new THREE.BufferAttribute(triangles, 1));
+      yield* secureRim(source, pos.array as Float32Array, triangles);
+    }
     yield;
     geometry.computeVertexNormals();
     patch();
@@ -198,16 +285,16 @@ export function createRanges(
       const span = 1.58 + d * 0.0075 + (basin ? 1.72 : 3.5) * flank;
       const importance = THREE.MathUtils.smoothstep(h, 47, 93);
       if (river ? dx * dx + dz * dz < 7 : (dx * dx + dz * dz) * importance + dy * dy * 0.43 < span * span) return -1;
-      const id = Math.min(a, b) * capacity + Math.max(a, b);
+      const id = Math.min(a, b) * budget + Math.max(a, b);
       const existing = midpoints.get(id);
       if (existing !== undefined) return existing;
-      if (count >= capacity) return -1;
+      if (count >= budget) return -1;
       midpoints.set(id, count);
       sample(count, x, z, d);
       return count++;
     }
 
-    for (let pass = 0; pass < 4 && count < capacity; pass++) {
+    for (let pass = 0; pass < 4 && count < budget; pass++) {
       midpoints.clear();
       at = yield* subdivide(indices, at, split);
     }
