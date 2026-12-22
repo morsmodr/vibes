@@ -9,7 +9,8 @@ const drawings = new Map(); // section -> { start, stop }
 const links = new Map(); // section -> its link in the list
 
 let current = panels[0];
-let moving = !matchMedia("(prefers-reduced-motion: reduce)").matches && sessionStorage.getItem("motion") !== "off";
+// Nothing moves or downloads for a visitor who has asked for less motion or less data, until they press Play.
+let moving = !matchMedia("(prefers-reduced-motion: reduce)").matches && !navigator.connection?.saveData && sessionStorage.getItem("motion") !== "off";
 
 for (const panel of panels) {
   panel.tabIndex = -1; // so a jump from the list moves keyboard focus here too
@@ -20,6 +21,9 @@ for (const panel of panels) {
   links.set(panel, link);
 
   panel.querySelector("video")?.addEventListener("playing", () => panel.classList.add("live"), { once: true });
+  // Films wait for the picture on screen: on a slow connection they share the line, and the picture is the page.
+  const still = panel.querySelector("img");
+  if (still && !still.complete) for (const type of ["load", "error"]) still.addEventListener(type, () => show(), { once: true });
   const canvas = panel.querySelector("canvas[data-draw]");
   if (canvas) import(new URL(canvas.dataset.draw, document.baseURI).href).then((drawing) => {
     drawings.set(panel, drawing.default(canvas));
@@ -32,13 +36,14 @@ function show() {
   button.setAttribute("aria-label", moving ? "Pause motion" : "Play motion");
   root.style.setProperty("--accent", current.style.getPropertyValue("--accent"));
   root.dataset.app = current.id; // the frame takes this app's ink and shade (style.css)
+  const pictured = current.querySelector("img")?.complete !== false;
   for (const panel of panels) {
     const on = moving && panel === current;
     const video = panel.querySelector("video");
-    if (video) on ? video.play().catch(() => {}) : video.pause();
+    if (video) on && pictured ? video.play().catch(() => {}) : video.pause();
     on ? drawings.get(panel)?.start() : drawings.get(panel)?.stop();
     // Start loading the apps either side, so moving to one does not wait on the network.
-    if (video && moving && Math.abs(panels.indexOf(panel) - panels.indexOf(current)) === 1) video.preload = "auto";
+    if (video && moving && pictured && Math.abs(panels.indexOf(panel) - panels.indexOf(current)) === 1) video.preload = "auto";
     links.get(panel).toggleAttribute("aria-current", panel === current);
   }
 }

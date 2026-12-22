@@ -3,10 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>vibes</title>
-  <meta name="description" content="A collection of small apps.">
+  <title>vibes: small apps, starting with Watershed and Milky Way</title>
+  <meta name="description" content="Small apps that run in your browser. Shape a valley in Watershed, a daily water game, or follow the planets around the Sun in Milky Way.">
+  <link rel="canonical" href="https://morsmodr.github.io/vibes/">
+  <!-- What a pasted link shows. The picture needs its full address. -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="vibes">
+  <meta property="og:title" content="vibes">
+  <meta property="og:description" content="Small apps that run in your browser. Shape a valley, or follow the planets around the Sun.">
+  <meta property="og:url" content="https://morsmodr.github.io/vibes/">
+  <meta property="og:image" content="https://morsmodr.github.io/vibes/media/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="A river valley from the air, from the game Watershed">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#080c12">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23080c12'/%3E%3Cpath d='M4 5l4 7 4-7' fill='none' stroke='%23f4f2ec' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="preload" href="fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/newsreader-italic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/national-park.woff2" as="font" type="font/woff2" crossorigin>
@@ -38,7 +51,7 @@
       <picture>
         <source media="(max-aspect-ratio: 3/4)" srcset="media/watershed-tall.avif?v=hw3-v7" type="image/avif">
         <source media="(max-aspect-ratio: 3/4)" srcset="media/watershed-tall.jpg?v=hw3-v7">
-        <source srcset="media/watershed.avif?v=hw3-v7" type="image/avif">
+        <source srcset="media/watershed-1600.avif?v=hw3-v7 1600w, media/watershed-1920.avif?v=hw3-v7 1920w, media/watershed.avif?v=hw3-v7 2560w" sizes="max(100vw, 177vh)" type="image/avif">
         <img src="media/watershed.jpg?v=hw3-v7" alt="" width="2560" height="1440" fetchpriority="high">
       </picture>
       <video muted loop playsinline preload="none" width="2560" height="1440">

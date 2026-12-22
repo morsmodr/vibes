@@ -18,7 +18,7 @@
 @font-face {
   font-family: "National Park";
   src: url("fonts/national-park.woff2") format("woff2");
-  font-weight: 400 700;
+  font-weight: 400 650;
   font-display: swap;
 }
 
@@ -39,7 +39,7 @@ body {
   margin: 0;
   color: var(--ink);
   font-family: var(--frame);
-  font-size-adjust: from-font;
+  font-size-adjust: 0.5173; /* Bricolage Grotesque's x-height, for every face. As a number, not from-font: that waited for the file, and all text grew 10% when it came */
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }

@@ -12,20 +12,23 @@ Plain HTML, CSS and one small script. No build step, no dependencies.
    sits on, and how its name comes in. An app's own typefaces go in `fonts/` with their licences. Without a block
    the app is set in the page's typeface.
 3. Give it a moving picture, one of:
-   - **A recording.** About 15 seconds, no sound, ending where it began. Files in `media/`, named after the app:
-     - wide, 2560 × 1440: `name.av1.mp4` (AV1, near 3.5 MB), `name.hevc.mp4` (HEVC, for Safari on Apple devices
-       without AV1, near 5 MB);
+   - **A recording.** No sound, ending where it began, and at most 17 MB a file. Files in `media/`, named after the app:
+     - wide, 2560 × 1440: `name.av1.mp4` (AV1), `name.hevc.mp4` (HEVC, for Safari on Apple devices without AV1).
+       Watershed's 36 seconds are 16.3 and 14.6 MB;
      - `name.mp4`, H.264 at 1600 × 900, for any browser that plays neither;
      - tall, 1080 × 1920 for AV1 and HEVC when available, then `name-tall.mp4` (H.264 at 720 × 1280);
      - stills of each video's first frame, shown until it plays: `name.avif` and `name.jpg` (wide),
-       `name-tall.avif` and `name-tall.jpg` (tall). AVIF 4:4:4 at crf 30 is near 90 KB wide.
+       `name-tall.avif` and `name-tall.jpg` (tall), and the wide one again at 1920 and 1600 for screens that need
+       no more: `name-1920.avif` and `name-1600.avif`. Remake those two whenever the still changes:
+       `ffmpeg -i name.jpg -vf scale=1600:-2:flags=lanczos -c:v libaom-av1 -cpu-used 5 -crf 26 -still-picture 1 -pix_fmt yuv444p name-1600.avif`
 
      List the sources tall first, then AV1, HEVC and H.264, and the stills AVIF before JPEG, as in the Watershed section.
    - **A drawing.** `<canvas data-draw="media/name.js">`. The file exports one function that takes the canvas,
      draws a still frame, and returns `{ start, stop }`. See `media/milky-way.js`.
 4. Only the first section's picture has `fetchpriority="high"`. Every later one has `loading="lazy"`.
+5. Add the app's address to `sitemap.xml`, and its name to the page's title and description.
 
-The list of apps, the marks on a phone and the keyboard and wheel handling all come from the sections. Nothing else to edit.
+The list of apps, the marks on a phone and the keyboard and wheel handling all come from the sections.
 
 ## See it
 
@@ -45,7 +48,8 @@ Open http://localhost:8000/. App links only work once the apps sit beside the pa
 1. turns on GitHub Pages with **GitHub Actions** as the source (Settings, Pages), and
 2. sets the repository variable `PAGES` to `on` (Settings, Secrets and variables, Actions, Variables).
 
-After that every push to `main` publishes. A Pages site is public even when the repository is private.
+After that every push to `main` publishes, unless the page has outgrown its size budget (`budget.sh`: 16 KB of
+compressed code, 180 KB of fonts, 300 KB an AVIF still, 17 MB a film). Check with `sh budget.sh`. A Pages site is public even when the repository is private.
 
 ## What it holds to
 
@@ -58,8 +62,8 @@ After that every push to `main` publishes. A Pages site is public even when the 
 - An app arrives as a picture. Once it fills the window its words come in: the name in the app's own manner
   (Watershed's runs in from the left, Milky Way's comes into focus), then the sentence, then the link.
 - Text passes contrast against a pure white picture: 3:1 for the large names and the marks, 4.5:1 for the rest.
-- Only the app on screen plays. Pause stops everything and is remembered for the visit. With reduced motion set,
-  nothing plays or downloads until Play is pressed.
+- Only the app on screen plays. Pause stops everything and is remembered for the visit. With reduced motion
+  or data saving set, no film plays or downloads until Play is pressed.
 - Without JavaScript every picture, name, sentence and link is still there.
 - Moving between apps, the next app rises over the one on screen behind a rough edge (`front.svg`, a ramp to the
   page colour broken up by noise and grain), while the one on screen sinks back at a quarter of the page's speed.
@@ -124,7 +128,16 @@ After that every push to `main` publishes. A Pages site is public even when the 
   made a scroll back up stop 120 to 160 pixels short.
 - **The front's noise is filtered in sRGB.** In the default linear colour space the page's near-black came out
   lighter than the gradient below it, leaving a visible line.
-- **The font is not trimmed.** It already holds only Latin letters. Trimming it to the characters the page could use
+- **A film waits for the picture on screen.** On a slow connection they shared the line. With that, the smaller
+  stills and the trimmed fonts, on an emulated slow 4G connection the picture arrives in 2.62 s instead of 4.07 on a
+  Retina desktop, 2.08 instead of 4.06 on a plain one, and 1.64 instead of 2.29 on a phone, and the film starts 0.15 to 0.7 s sooner.
+- **Watershed's two fonts are trimmed**, from 102 KB to 40: English letters and punctuation, Newsreader at the sizes the
+  name is drawn at (34 to 52 pixels), National Park at weights 400 to 650. Widths match the full files to
+  0.07 pixels. An accented letter, another size or another weight needs a new cut, made with fonttools from the
+  full files in `watershed/src/hud/fonts/`: `pyftsubset` for the letters, then `fonttools varLib.instancer`.
+- **`font-size-adjust` is a number, not `from-font`.** Set on `body`, `from-font` was worked out from whichever font had
+  arrived, so Watershed's sentence grew from 378 to 417 pixels wide when Bricolage Grotesque came in.
+- **The page's own font is not trimmed.** It already holds only Latin letters. Trimming it to the characters the page could use
   saved 9 to 15 KB of 131 KB.
 - **No front on touch screens.** On a phone the edge and the sinking got in the way of a plain swipe between apps.
 - **On a touch screen the apps scroll inside `<main>`, not the page.** When the page scrolled, Chrome on an iPhone

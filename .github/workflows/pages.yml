@@ -30,10 +30,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Check the front page against its size budget
+        run: sh landing/budget.sh
       - name: Put the front page and every static app in one folder
         run: |
           mkdir _site
           cp -R landing/. _site/
+          rm _site/README.md _site/budget.sh
           for app in */; do
             app=${app%/}
             [ -f "$app/package.json" ] || continue
