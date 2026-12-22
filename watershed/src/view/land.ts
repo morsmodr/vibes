@@ -14,8 +14,10 @@ import { basin, study, key } from "./place.ts";
 import { nearestWater } from "../houses.ts";
 import { groves } from "./groves.ts";
 import { talus } from "./stone.ts";
-import { ground } from "./ground.ts";
+import { ground, groundRvtBake } from "./ground.ts";
 import { createRanges } from "./ranges.ts";
+import type { Allocation } from "./allocate.ts";
+import { createPlayableRvtMaterial, createTerrainRvtCache, makeRvtBakeMaterials, type TerrainRvtCache } from "../engine/rvt.ts";
 import { positionLocal, vec3, attribute, float, texture as sample, uv, vec2 } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { valleyFocus, type Rect } from "../terrain.ts";
@@ -129,6 +131,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     update(all);
     refreshLight(all);
     ranges.patch();
+    landRvt?.invalidate();
     texture.needsUpdate = true;
   }
   function* finish(waterDepth: Float32Array) {
@@ -152,18 +155,22 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     const rock = survey ? surveyedLand(geometry, survey, n) : yield* relief(geometry, n, waterDepth, cell, key, basin, detailed);
     slopeMesh = rock;
     mesh.geometry = rock.geometry;
-    if (survey) landDetail(scene, mesh, n);
+    if (bakeMesh) bakeMesh.geometry = rock.geometry;
+    if (survey) landDetail(scene, mesh, n, landRvtMat);
     scene.add(stones.mesh, trees.mesh, trees.brush);
     const debris = stones.mesh;
     footprints.update(stand.mesh, stand.brush, debris);
+    landRvt?.invalidate();
     // Homes and fields enter as groups after the first depth upload.
     // Clear their immediate surroundings once, after placement.
     let seen = 0, initialSites = true;
     scene.userData.clearSites = () => {
       if (seen === scene.children.length) return;
+      let cleared = false;
       while (seen < scene.children.length) {
         const site = scene.children[seen++];
         if (!(site instanceof THREE.Group)) continue;
+        cleared = true;
         const rect = { x0: index(site.position.x) - 5, y0: index(site.position.z) - 5, w: 10, h: 10 };
         stand.patch(rect);
         // Resolve the same small patches as the brush during initial site
@@ -172,7 +179,9 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
             rect.x0 + rect.w <= n && rect.y0 + rect.h <= n) refreshPatch(rect, true);
         scene.userData.invalidateShadows?.();
       }
+      if (!cleared) return;
       footprints.update(stand.mesh, stand.brush, debris);
+      landRvt?.invalidate();
       initialSites = false;
     };
     const focus = initial ?? surveyed.get(heights) ?? valleyFocus(heights, n);
@@ -290,6 +299,33 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   Object.assign(material, {
     receivedShadowNode: (shadow: THREE.Node<"float">) => shadow.mul(penumbra.x.oneMinus()).add(penumbra.y),
   });
+  const allocation = scene.userData.allocation as Allocation | undefined;
+  let landRvt: TerrainRvtCache | undefined;
+  let landRvtMat: THREE.MeshStandardNodeMaterial | undefined;
+  let bakeMesh: THREE.Mesh | undefined;
+  let landFiller: { mesh: THREE.Mesh; albedoMat: THREE.NodeMaterial; normalMat: THREE.NodeMaterial } | undefined;
+  if (allocation && survey) {
+    landRvt = createTerrainRvtCache([{ halfExtent: ((n - 1) * cell) * 0.5, resolution: 2048 }]);
+    landRvtMat = createPlayableRvtMaterial(landRvt, wetness.r);
+    const { albedoMat, normalMat } = makeRvtBakeMaterials(() => groundRvtBake(float(0), wetness.g, undefined, contact));
+    if (material.positionNode) {
+      albedoMat.positionNode = material.positionNode;
+      normalMat.positionNode = material.positionNode;
+    }
+    bakeMesh = new THREE.Mesh(geometry, material);
+    landFiller = { mesh: bakeMesh, albedoMat, normalMat };
+    scene.userData.invalidateRvt = (worldRect?: { minX: number; maxX: number; minZ: number; maxZ: number }) =>
+      landRvt?.invalidate(worldRect);
+    allocation.onBake((renderer) => {
+      if (!landRvt || !bakeMesh) return false;
+      return landRvt.bakePending(renderer, bakeMesh, albedoMat, normalMat) > 0;
+    });
+    allocation.onDispose(() => {
+      landRvt?.dispose();
+      albedoMat.dispose();
+      normalMat.dispose();
+    });
+  }
   const mesh = new THREE.Mesh(geometry, material);
   const neighbors = [-n, n, -1, 1, -n - 1, -n + 1, n - 1, n + 1];
   // Soil dries over seconds. Let the river animate at full rate and
@@ -303,6 +339,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     if (!waterDepth || !depthTexture || (!drying && depthTexture.version === soakedVersion)) return;
     elapsed += dt;
     if (elapsed < 1 / 24 && soakedVersion !== -1) return;
+    const firstSoak = soakedVersion === -1;
     soakedVersion = depthTexture.version;
     drying = false;
     // Keep the decay in floats. Rounding a byte every frame makes the
@@ -316,10 +353,16 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       moisture[2 * i] = saturation[i] * 255;
     }
     bankLine(0, 0, n, n);
+    // Only invalidate once after initial river warmup so permanent channel gravel
+    // bars bake into the RVT; live flood wetness darkening runs per-pixel at zero bake cost.
+    if (firstSoak) {
+      landRvt?.invalidate();
+      ranges.invalidateRvt();
+    }
   };
   mesh.receiveShadow = true;
   mesh.castShadow = true;
-  const ranges = createRanges(n, cell, heights, colors, normal, wet, outerBed, original, outlets);
+  const ranges = createRanges(n, cell, heights, colors, normal, wet, outerBed, original, outlets, undefined, allocation, landFiller);
   const texture = gridTexture(n, heights); // shares the array, so edits reach the water shader
   scene.add(mesh, ranges.mesh);
 
@@ -329,6 +372,12 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       Math.min(n, rect.x0 + rect.w + 1), Math.min(n, rect.y0 + rect.h + 1));
     refreshLight(rect);
     slopeMesh?.patch(rect, preserve);
+    landRvt?.invalidate({
+      minX: (rect.x0 - 6 - half) * cell,
+      maxX: (rect.x0 + rect.w + 6 - half) * cell,
+      minZ: (rect.y0 - 6 - half) * cell,
+      maxZ: (rect.y0 + rect.h + 6 - half) * cell,
+    });
   }
 
   return {
@@ -340,7 +389,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       refreshPatch(rect);
       stones?.patch(rect);
       trees?.patch(rect);
-      if (trees && stones) footprints.update(trees.mesh, trees.brush, stones.mesh);
+      if (trees && stones) footprints.patch(rect, trees.mesh, trees.brush, stones.mesh);
       scene.userData.invalidateShadows?.();
       texture.needsUpdate = true;
       if (rect.x0 <= 3 || rect.y0 <= 3 || rect.x0 + rect.w >= n - 3 || rect.y0 + rect.h >= n - 3) {

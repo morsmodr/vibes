@@ -69,13 +69,17 @@ export function createLand(...args: Parameters<typeof original>) {
     if (detailed) patches = yield* populate(scene, n, cell, heights, waterDepth, grid.geometry, site, land.sampleHeight);
     stones.push(...patches.filter((b) => b.mesh.castShadow).map((b) => b.mesh));
     site?.contacts();
+    scene.userData.invalidateRvt?.();
     const clear = scene.userData.clearSites;
     let seen = 0;
     scene.userData.clearSites = () => {
       clear();
+      if (seen === scene.children.length) return;
+      let cleared = false;
       for (; seen < scene.children.length; seen++) {
         const m = scene.children[seen];
-        if (m instanceof THREE.Group)
+        if (m instanceof THREE.Group) {
+          cleared = true;
           for (const batch of patches) {
             batch.patch({
               x0: Math.round(m.position.x + 127.5) - 3,
@@ -84,8 +88,11 @@ export function createLand(...args: Parameters<typeof original>) {
               h: 7,
             });
           }
+        }
       }
+      if (!cleared) return;
       site?.contacts();
+      scene.userData.invalidateRvt?.();
     };
     scene.userData.detailMS = performance.now() - start;
     scene.userData.invalidateShadows();
@@ -97,6 +104,13 @@ export function createLand(...args: Parameters<typeof original>) {
       for (const patch of patches) patch.patch(rect);
       site?.horizon(rect);
       site?.contacts();
+      const half = (n - 1) / 2;
+      scene.userData.invalidateRvt?.({
+        minX: (rect.x0 - 13 - half) * cell,
+        maxX: (rect.x0 + rect.w + 13 - half) * cell,
+        minZ: (rect.y0 - 13 - half) * cell,
+        maxZ: (rect.y0 + rect.h + 13 - half) * cell,
+      });
     },
   };
 }

@@ -1,0 +1,400 @@
+// Runtime Virtual Texturing (RVT) / Clipmap Terrain Surface Cache for WebGPU gameplay.
+//
+// Evaluates Watershed's heavy 38-tap PBR procedural/triplanar ground() + strata() + topsoil()
+// shader ONCE into mipmapped RGBA8 world-space caches:
+//   - albedoTarget: RGB = sqrt(pigment * 0.25) [0..4.0 HDR-safe], A = roughness
+//   - normalTarget: RGB = normalDelta * 0.5 + 0.5 (worldNormal - wallNormal), A = ao (pores)
+//
+// Incrementally re-bakes dirty rects (terrain edits, moving flood margin) via per-target
+// hardware scissor clipping. At runtime, rolling slopes and distant mountain ranges shade in
+// just 2 RVT taps + live groundLight cloud shadows + live wallNormal faceted ridges + live shadows.
+
+import * as THREE from "three/webgpu";
+import { dFdx, dFdy, dot, float, Fn, If, mix, normalWorldGeometry, positionWorld, smoothstep, texture, transformNormalToView, uv, vec2, vec3, vec4, normalize } from "three/tsl";
+import { groundLight, storm } from "../view/atmosphere.ts";
+import { computeWallNormal } from "../view/ground.ts";
+import { active as raking, look as R } from "../view/high-water/preview.ts";
+import { basin, integrated } from "../view/place.ts";
+import { photographic } from "../view/quality.ts";
+import { occlusion } from "../view/studyMode.ts";
+import { surfaceRecipe } from "../view/sunbreak.ts";
+import { habitat } from "../view/topsoil.ts";
+
+/** Applies film/scene/trial.js surfaceRecipe dynamic indirect skylight & shaded bounce lift (0 extra textures). */
+function applySurfaceLighting(incident: THREE.Node<"vec3">) {
+  if (!photographic) return incident;
+  const p = positionWorld, n = normalWorldGeometry;
+  const steep = smoothstep(0.08, 0.57, n.y.oneMinus()).mul(smoothstep(4, 17, p.y));
+  const indirect = vec3(0.72, 0.81, 0.98).mul(surfaceRecipe.fill).mul(steep.mul(0.6).add(0.4));
+  const dusk = smoothstep(0.04, 0.8, dot(incident, vec3(0.2126, 0.7152, 0.0722))).oneMinus();
+  const bounceLight = vec3(0.95, 0.83, 0.78).mul(surfaceRecipe.bounce).mul(dusk);
+  return incident.add(indirect).add(bounceLight);
+}
+
+export interface RvtLayer {
+  readonly halfExtent: number;
+  readonly resolution: number;
+  readonly albedoTarget: THREE.RenderTarget;
+  readonly normalTarget: THREE.RenderTarget;
+  dirtyFull: boolean;
+  dirtyRect: { minX: number; maxX: number; minZ: number; maxZ: number } | null;
+}
+
+export interface TerrainRvtCache {
+  readonly layers: readonly RvtLayer[];
+  invalidate(worldRect?: { minX: number; maxX: number; minZ: number; maxZ: number }): void;
+  bakePending(
+    renderer: THREE.WebGPURenderer,
+    mesh: THREE.Mesh,
+    albedoBakeMat: THREE.NodeMaterial,
+    normalBakeMat: THREE.NodeMaterial,
+    prepareFullMesh?: () => void,
+    fillerMesh?: { mesh: THREE.Mesh; albedoMat: THREE.NodeMaterial; normalMat: THREE.NodeMaterial; prepare?: () => void },
+  ): number;
+  dispose(): void;
+}
+
+function makeRvtTarget(resolution: number): THREE.RenderTarget {
+  const rt = new THREE.RenderTarget(resolution, resolution, {
+    format: THREE.RGBAFormat,
+    type: THREE.UnsignedByteType,
+    minFilter: THREE.LinearMipmapLinearFilter,
+    magFilter: THREE.LinearFilter,
+    generateMipmaps: true,
+    depthBuffer: true,
+    stencilBuffer: false,
+    samples: 0,
+  });
+  rt.texture.anisotropy = 4;
+  rt.texture.wrapS = rt.texture.wrapT = THREE.ClampToEdgeWrapping;
+  return rt;
+}
+
+export function createTerrainRvtCache(
+  specs: ReadonlyArray<{ halfExtent: number; resolution: number }>,
+): TerrainRvtCache {
+  const layers: RvtLayer[] = specs.map(({ halfExtent, resolution }) => ({
+    halfExtent,
+    resolution,
+    albedoTarget: makeRvtTarget(resolution),
+    normalTarget: makeRvtTarget(resolution),
+    dirtyFull: true,
+    dirtyRect: null,
+  }));
+
+  const bakeScene = new THREE.Scene();
+  const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 2000);
+  orthoCam.position.set(0, 600, 0);
+  orthoCam.up.set(0, 0, -1);
+  orthoCam.lookAt(0, 0, 0);
+  orthoCam.updateMatrixWorld();
+
+  const clearAlbedo = new THREE.Color(0.25, 0.25, 0.25);
+  const clearNormal = new THREE.Color(0.5, 0.5, 0.5);
+  const savedClear = new THREE.Color();
+
+  // Persistent proxy meshes reused across bakes to avoid WebGPU RenderObject/BindGroup churn.
+  const placeholderGeo = new THREE.BufferGeometry();
+  const placeholderMat = new THREE.NodeMaterial();
+  const proxy = new THREE.Mesh(placeholderGeo, placeholderMat);
+  proxy.frustumCulled = false;
+  proxy.matrixAutoUpdate = false;
+  const fillerProxy = new THREE.Mesh(placeholderGeo, placeholderMat);
+  fillerProxy.frustumCulled = false;
+  fillerProxy.matrixAutoUpdate = false;
+  fillerProxy.visible = false;
+  bakeScene.add(proxy, fillerProxy);
+
+  function invalidate(worldRect?: { minX: number; maxX: number; minZ: number; maxZ: number }) {
+    for (const layer of layers) {
+      if (!worldRect) {
+        layer.dirtyFull = true;
+        layer.dirtyRect = null;
+        continue;
+      }
+      if (layer.dirtyFull) continue;
+      if (
+        worldRect.maxX < -layer.halfExtent ||
+        worldRect.minX > layer.halfExtent ||
+        worldRect.maxZ < -layer.halfExtent ||
+        worldRect.minZ > layer.halfExtent
+      ) {
+        continue;
+      }
+      if (!layer.dirtyRect) {
+        layer.dirtyRect = { ...worldRect };
+      } else {
+        layer.dirtyRect.minX = Math.min(layer.dirtyRect.minX, worldRect.minX);
+        layer.dirtyRect.maxX = Math.max(layer.dirtyRect.maxX, worldRect.maxX);
+        layer.dirtyRect.minZ = Math.min(layer.dirtyRect.minZ, worldRect.minZ);
+        layer.dirtyRect.maxZ = Math.max(layer.dirtyRect.maxZ, worldRect.maxZ);
+      }
+    }
+  }
+
+  function bakePending(
+    renderer: THREE.WebGPURenderer,
+    mesh: THREE.Mesh,
+    albedoBakeMat: THREE.NodeMaterial,
+    normalBakeMat: THREE.NodeMaterial,
+    prepareFullMesh?: () => void,
+    fillerMesh?: { mesh: THREE.Mesh; albedoMat: THREE.NodeMaterial; normalMat: THREE.NodeMaterial; prepare?: () => void },
+  ): number {
+    const anyDirty = layers.some((l) => l.dirtyFull || l.dirtyRect !== null);
+    if (!anyDirty) return 0;
+
+    prepareFullMesh?.();
+    fillerMesh?.prepare?.();
+
+    const prevTarget = renderer.getRenderTarget();
+    const prevAutoClear = renderer.autoClear;
+    const prevShadow = renderer.shadowMap.enabled;
+    const prevClearAlpha = renderer.getClearAlpha();
+    renderer.getClearColor(savedClear);
+
+    proxy.geometry = mesh.geometry;
+    proxy.matrix.copy(mesh.matrixWorld);
+    proxy.matrixWorld.copy(mesh.matrixWorld);
+
+    if (fillerMesh) {
+      fillerProxy.visible = true;
+      fillerProxy.geometry = fillerMesh.mesh.geometry;
+      fillerProxy.matrix.copy(fillerMesh.mesh.matrixWorld);
+      fillerProxy.matrixWorld.copy(fillerMesh.mesh.matrixWorld);
+    } else {
+      fillerProxy.visible = false;
+    }
+
+    renderer.autoClear = false;
+    renderer.shadowMap.enabled = false;
+
+    let bakedCount = 0;
+    try {
+      for (const layer of layers) {
+        if (!layer.dirtyFull && !layer.dirtyRect) continue;
+        const h = layer.halfExtent;
+        const res = layer.resolution;
+        orthoCam.left = -h;
+        orthoCam.right = h;
+        orthoCam.top = h;
+        orthoCam.bottom = -h;
+        orthoCam.updateProjectionMatrix();
+
+        // WebGPURenderer reads scissor/scissorTest from the active RenderTarget itself.
+        const useScissor = !layer.dirtyFull && layer.dirtyRect !== null;
+        if (useScissor && layer.dirtyRect) {
+          const pad = 12;
+          const span = 2 * h;
+          const x0 = Math.max(0, Math.floor(((layer.dirtyRect.minX + h) / span) * res) - pad);
+          const x1 = Math.min(res, Math.ceil(((layer.dirtyRect.maxX + h) / span) * res) + pad);
+          const y0 = Math.max(0, Math.floor(((layer.dirtyRect.minZ + h) / span) * res) - pad);
+          const y1 = Math.min(res, Math.ceil(((layer.dirtyRect.maxZ + h) / span) * res) + pad);
+          const sw = Math.max(1, x1 - x0);
+          const sh = Math.max(1, y1 - y0);
+          layer.albedoTarget.scissorTest = true;
+          layer.albedoTarget.scissor.set(x0, y0, sw, sh);
+          layer.normalTarget.scissorTest = true;
+          layer.normalTarget.scissor.set(x0, y0, sw, sh);
+        } else {
+          layer.albedoTarget.scissorTest = false;
+          layer.normalTarget.scissorTest = false;
+        }
+
+        // Pass 1: RGB = sqrt(pigment * 0.25), A = roughness
+        proxy.material = albedoBakeMat;
+        if (fillerMesh) fillerProxy.material = fillerMesh.albedoMat;
+        renderer.setRenderTarget(layer.albedoTarget);
+        renderer.setClearColor(clearAlbedo, 0.8);
+        renderer.clear(!useScissor, true, false);
+        renderer.render(bakeScene, orthoCam);
+
+        // Pass 2: RGB = normalDelta * 0.5 + 0.5, A = pores (ao)
+        proxy.material = normalBakeMat;
+        if (fillerMesh) fillerProxy.material = fillerMesh.normalMat;
+        renderer.setRenderTarget(layer.normalTarget);
+        renderer.setClearColor(clearNormal, 1.0);
+        renderer.clear(!useScissor, true, false);
+        renderer.render(bakeScene, orthoCam);
+
+        layer.albedoTarget.scissorTest = false;
+        layer.normalTarget.scissorTest = false;
+        layer.dirtyFull = false;
+        layer.dirtyRect = null;
+        bakedCount++;
+      }
+    } finally {
+      for (const layer of layers) {
+        layer.albedoTarget.scissorTest = false;
+        layer.normalTarget.scissorTest = false;
+      }
+      renderer.shadowMap.enabled = prevShadow;
+      renderer.setClearColor(savedClear, prevClearAlpha);
+      renderer.autoClear = prevAutoClear;
+      renderer.setRenderTarget(prevTarget);
+    }
+
+    return bakedCount;
+  }
+
+  function dispose() {
+    for (const layer of layers) {
+      layer.albedoTarget.dispose();
+      layer.normalTarget.dispose();
+    }
+    placeholderGeo.dispose();
+    placeholderMat.dispose();
+  }
+
+  return { layers, invalidate, bakePending, dispose };
+}
+
+/**
+ * Runtime PBR RVT material for rolling slopes of the playable valley.
+ * Replaces 38 texture fetches with 2 mipmapped RVT lookups + live wetness + live groundLight + live bounce.
+ */
+export function createPlayableRvtMaterial(
+  cache: TerrainRvtCache,
+  liveWet: THREE.Node<"float">,
+): THREE.MeshStandardNodeMaterial {
+  const layer = cache.layers[0];
+  const half = layer.halfExtent;
+  const invSpan = 1 / (2 * half);
+
+  const p = positionWorld;
+  const rvtUV = vec2(p.x.add(half).mul(invSpan), p.z.add(half).mul(invSpan));
+  const albedoSample = texture(layer.albedoTarget.texture, rvtUV);
+  const normalSample = texture(layer.normalTarget.texture, rvtUV);
+
+  const rockMask = smoothstep(0.08, 0.35, normalWorldGeometry.y.oneMinus());
+  const stormMul = mix(float(1), storm.mul(-0.32).add(1), rockMask);
+  const pigment = albedoSample.rgb.mul(albedoSample.rgb).mul(4.0).mul(liveWet.mul(-0.47).add(1)).mul(stormMul);
+  const roughness = mix(albedoSample.a.max(0.32), float(0.42), liveWet.max(rockMask.mul(storm)).mul(0.81)).max(0.32);
+  const pores = normalSample.a.max(0.35);
+
+  const wallNormal = computeWallNormal();
+  const normalDelta = normalSample.rgb.mul(2.0).sub(1.0);
+  const finalNormal = normalize(wallNormal.add(normalDelta));
+
+  const incident = applySurfaceLighting(basin ? groundLight.mul(vec3(0.81, 0.96, 1.13)) : groundLight);
+  const baseApprox = pigment.div(pores.mul(0.52).add(0.48));
+  let bounce: THREE.Node<"vec3"> = vec3(0);
+  if (occlusion) {
+    const border = uv().sub(0.5).abs();
+    const edge = integrated ? smoothstep(0.445, 0.5, border.x.max(border.y)).oneMinus() : float(1);
+    const siteR = texture(habitat, p.xz.div(256).add(0.5)).r;
+    bounce = baseApprox
+      .mul(basin ? vec3(0.16, 0.075, 0.043) : vec3(0.046, 0.063, 0.080))
+      .mul(siteR)
+      .mul(edge)
+      .mul(storm.mul(-0.82).add(1));
+  }
+  if (raking) {
+    const warmth = basin ? vec3(1, 0.62, 0.44) : vec3(0.86, 1, 0.96);
+    const floor = float(30).sub(p.y).div(25).clamp().mul(R.bounceFloor);
+    bounce = bounce.add(baseApprox.mul(warmth).mul(floor).mul(storm.mul(-0.6).add(1)));
+  }
+
+  const material = new THREE.MeshStandardNodeMaterial();
+  material.normalNode = transformNormalToView(finalNormal);
+  material.colorNode = pigment.mul(incident);
+  material.roughnessNode = roughness;
+  material.aoNode = pores;
+  material.emissiveNode = bounce;
+  return material;
+}
+
+/**
+ * Runtime Nested-Clipmap PBR RVT material for the distant mountain ranges.
+ * Replaces ~22 texture fetches per mountain pixel with 2 mipmapped RVT lookups + live wetness + live lighting.
+ */
+export function createRangesRvtMaterial(
+  cache: TerrainRvtCache,
+  liveWet: THREE.Node<"float">,
+): THREE.MeshStandardNodeMaterial {
+  const inner = cache.layers[0];
+  const outer = cache.layers[1];
+  const h0 = inner.halfExtent, inv0 = 1 / (2 * h0);
+  const h1 = outer.halfExtent, inv1 = 1 / (2 * h1);
+
+  const p = positionWorld;
+  const uv0 = vec2(p.x.add(h0).mul(inv0), p.z.add(h0).mul(inv0));
+  const uv1 = vec2(p.x.add(h1).mul(inv1), p.z.add(h1).mul(inv1));
+  const dx0 = dFdx(uv0), dy0 = dFdy(uv0);
+  const dx1 = dFdx(uv1), dy1 = dFdy(uv1);
+
+  const inInner = p.x.abs().max(p.z.abs()).lessThan(h0 - 8);
+  const albedoSample = Fn(() => {
+    const out = vec4(0).toVar();
+    If(inInner, () => {
+      out.assign(texture(inner.albedoTarget.texture, uv0).grad(dx0, dy0));
+    }).Else(() => {
+      out.assign(texture(outer.albedoTarget.texture, uv1).grad(dx1, dy1));
+    });
+    return out;
+  })();
+
+  const normalSample = Fn(() => {
+    const out = vec4(0.5, 0.5, 0.5, 1.0).toVar();
+    If(inInner, () => {
+      out.assign(texture(inner.normalTarget.texture, uv0).grad(dx0, dy0));
+    }).Else(() => {
+      out.assign(texture(outer.normalTarget.texture, uv1).grad(dx1, dy1));
+    });
+    return out;
+  })();
+
+  const rockMask = smoothstep(0.08, 0.35, normalWorldGeometry.y.oneMinus());
+  const stormMul = mix(float(1), storm.mul(-0.32).add(1), rockMask);
+  const pigment = albedoSample.rgb.mul(albedoSample.rgb).mul(4.0).mul(liveWet.mul(-0.47).add(1)).mul(stormMul);
+  const roughness = albedoSample.a.max(0.32);
+  const pores = normalSample.a.max(0.35);
+
+  const wallNormal = computeWallNormal();
+  const normalDelta = normalSample.rgb.mul(2.0).sub(1.0);
+  const finalNormal = normalize(wallNormal.add(normalDelta));
+
+  const incident = applySurfaceLighting(basin ? groundLight.mul(vec3(0.81, 0.96, 1.13)) : groundLight);
+  let bounce: THREE.Node<"vec3"> = vec3(0);
+  if (raking) {
+    const warmth = basin ? vec3(1, 0.62, 0.44) : vec3(0.86, 1, 0.96);
+    const floor = float(30).sub(p.y).div(25).clamp().mul(R.bounceFloor);
+    bounce = pigment.mul(warmth).mul(floor).mul(storm.mul(-0.6).add(1));
+  }
+
+  const material = new THREE.MeshStandardNodeMaterial();
+  material.normalNode = transformNormalToView(finalNormal);
+  material.colorNode = pigment.mul(incident);
+  material.roughnessNode = roughness;
+  material.aoNode = pores;
+  material.emissiveNode = bounce;
+  return material;
+}
+
+/**
+ * Constructs paired albedo+roughness and normalDelta+ao bake NodeMaterials from ground.ts's
+ * exact procedural node graph.
+ */
+export function makeRvtBakeMaterials(evalSurface: () => {
+  pigment: THREE.Node<"vec3">;
+  normalDelta: THREE.Node<"vec3">;
+  roughness: THREE.Node<"float">;
+  pores: THREE.Node<"float">;
+}) {
+  const sA = evalSurface();
+  const albedoMat = new THREE.NodeMaterial();
+  albedoMat.fog = false;
+  albedoMat.fragmentNode = vec4(
+    sA.pigment.mul(0.25).clamp(0, 1).sqrt(),
+    sA.roughness.clamp(0, 1),
+  );
+
+  const sN = evalSurface();
+  const normalMat = new THREE.NodeMaterial();
+  normalMat.fog = false;
+  normalMat.fragmentNode = vec4(
+    sN.normalDelta.mul(0.5).add(0.5).clamp(0, 1),
+    sN.pores.clamp(0, 1),
+  );
+
+  return { albedoMat, normalMat };
+}

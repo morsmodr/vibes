@@ -1,4 +1,4 @@
-import { surfaces } from "./scene.ts";
+import { filmSheet, surfaces } from "./scene.ts";
 import type { Outlet } from "../reach/outfalls.ts";
 import { at, pad } from "../reach/domain.ts";
 import { valleyFloor } from "./downstream.ts";
@@ -6,13 +6,29 @@ import { subdivide } from "./subdivide.ts";
 import { balance, bearing, warmth } from "./light.ts";
 import { horizon } from "./horizon.ts";
 import { basin, key } from "./place.ts";
-import { positionWorld, smoothstep, texture } from "three/tsl";
-import { ground } from "./ground.ts";
+import { float, positionWorld, smoothstep, texture } from "three/tsl";
+import { ground, groundRvtBake, sampleSubmerged } from "./ground.ts";
+import type { Allocation } from "./allocate.ts";
+import { CompactedMeshIndex, FastFrustum } from "../engine/cull.ts";
+import { createRangesRvtMaterial, createTerrainRvtCache, makeRvtBakeMaterials, type TerrainRvtCache } from "../engine/rvt.ts";
 import * as THREE from "three/webgpu";
 
 // Square rings share the exact vertex spacing of the outermost playable row.
 // Each successive ring takes a longer step. Only the inner seam needs updates.
-export function createRanges(n: number, cell: number, heights: Float32Array, inner: Float32Array, normals: THREE.BufferAttribute, soil: THREE.DataTexture, outerBed?: Float32Array, original?: Float32Array, outlets?: Outlet[], sheet?: THREE.DataTexture) {
+export function createRanges(
+  n: number,
+  cell: number,
+  heights: Float32Array,
+  inner: Float32Array,
+  normals: THREE.BufferAttribute,
+  soil: THREE.DataTexture,
+  outerBed?: Float32Array,
+  original?: Float32Array,
+  outlets?: Outlet[],
+  sheet?: THREE.DataTexture,
+  allocation?: Allocation,
+  landFiller?: { mesh: THREE.Mesh; albedoMat: THREE.NodeMaterial; normalMat: THREE.NodeMaterial },
+) {
   const half = (n - 1) * cell / 2;
   const edge: number[] = [];
   for (let i = 0; i < n - 1; i++) edge.push(i);
@@ -157,6 +173,7 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
     yield;
     geometry.computeVertexNormals();
     patch();
+    initCullingAndRvt();
   }
 
   function* refine(at: number) {
@@ -239,6 +256,8 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
       attr.addUpdateRange(0, width * 3);
       attr.needsUpdate = true;
     }
+    rangesCulleBoundsDirty = true;
+    rangesRvt?.invalidate();
   }
   // Carry the same wet soil a short distance past the simulated edge.
   // The clamped sampler repeats the final row under the outlet.
@@ -249,5 +268,107 @@ export function createRanges(n: number, cell: number, heights: Float32Array, inn
   const surface = surfaces.get(mesh.material);
   if (surface?.kind === "ranges") surface.moisture = soil.image.data as Uint8Array;
   mesh.receiveShadow = !!outerBed;
-  return { mesh, patch, build };
+
+  let rangesRvt: TerrainRvtCache | undefined;
+  let rangeBakeA: THREE.NodeMaterial | undefined;
+  let rangeBakeN: THREE.NodeMaterial | undefined;
+  let rangesRvtMat: THREE.MeshStandardNodeMaterial | undefined;
+  let rangesCulleBoundsDirty = false;
+  if (allocation) {
+    const outerHalf = Math.ceil(half + rings.at(-1)!.d) + 8;
+    rangesRvt = createTerrainRvtCache([
+      { halfExtent: 512, resolution: 2048 },
+      { halfExtent: outerHalf, resolution: 1024 },
+    ]);
+    const activeSheet = sheet ?? filmSheet;
+    const liveWet = activeSheet ? damp.r.max(sampleSubmerged(activeSheet).mul(0.82)) : damp.r;
+    rangesRvtMat = createRangesRvtMaterial(rangesRvt, liveWet);
+    const mats = makeRvtBakeMaterials(() => groundRvtBake(float(0), damp.g, beyond, undefined, sheet));
+    rangeBakeA = mats.albedoMat;
+    rangeBakeN = mats.normalMat;
+    allocation.onDispose(() => {
+      rangesRvt?.dispose();
+      rangeBakeA?.dispose();
+      rangeBakeN?.dispose();
+    });
+  }
+
+  function initCullingAndRvt() {
+    if (!allocation || !rangesRvt || !rangeBakeA || !rangeBakeN || !rangesRvtMat) return;
+    const RADIAL = 32;
+    const SECTORS = 12;
+    const culler = new CompactedMeshIndex(
+      geometry,
+      RADIAL * SECTORS,
+      (a, b, c, posAttr) => {
+        const cx = (posAttr.getX(a) + posAttr.getX(b) + posAttr.getX(c)) / 3;
+        const cz = (posAttr.getZ(a) + posAttr.getZ(b) + posAttr.getZ(c)) / 3;
+        const d = Math.max(Math.abs(cx), Math.abs(cz)) - half;
+        const rb = Math.min(RADIAL - 1, Math.max(0, Math.floor((Math.sqrt(Math.max(0, d)) / Math.sqrt(1260)) * RADIAL)));
+        const angle = Math.atan2(cz, cx) + Math.PI;
+        const sb = Math.min(SECTORS - 1, Math.floor((angle / (Math.PI * 2)) * SECTORS));
+        return rb * SECTORS + sb;
+      },
+      true,
+    );
+    const rvtLive = new Uint32Array(culler.totalIndices);
+    const rvtIndexAttr = new THREE.BufferAttribute(rvtLive, 1);
+    const rvtGeo = new THREE.BufferGeometry();
+    for (const [name, attr] of Object.entries(geometry.attributes)) rvtGeo.setAttribute(name, attr);
+    rvtGeo.setIndex(rvtIndexAttr);
+    rvtGeo.setDrawRange(0, 0);
+    const rvtMesh = new THREE.Mesh(rvtGeo, rangesRvtMat);
+    rvtMesh.name = "Ranges RVT";
+    rvtMesh.receiveShadow = !!outerBed;
+    rvtMesh.frustumCulled = false;
+    mesh.frustumCulled = false;
+    mesh.add(rvtMesh);
+
+    const frustum = new FastFrustum();
+    const camPos = new THREE.Vector3();
+    allocation.onBake((renderer) => {
+      if (rangesCulleBoundsDirty) {
+        culler.refreshBounds(geometry);
+        rangesCulleBoundsDirty = false;
+      }
+      return rangesRvt!.bakePending(
+        renderer,
+        mesh,
+        rangeBakeA!,
+        rangeBakeN!,
+        () => culler.showAll(geometry),
+        landFiller,
+      ) > 0;
+    });
+    allocation.onCull((camera, full, lossless) => {
+      if (full) {
+        culler.showAll(geometry);
+        rvtGeo.setDrawRange(0, 0);
+        return;
+      }
+      frustum.update(camera);
+      camPos.setFromMatrixPosition(camera.matrixWorld);
+      const nearSq = lossless ? 220 * 220 : 195 * 195;
+      const cliffCut = lossless ? 0.52 : 0.42;
+      culler.cullAndSplit(
+        geometry,
+        rvtGeo,
+        rvtLive,
+        rvtIndexAttr,
+        frustum,
+        camPos.x,
+        camPos.y,
+        camPos.z,
+        (bk, d2) => d2 < nearSq || bk.minNormalY < cliffCut,
+        6,
+      );
+    });
+  }
+
+  return {
+    mesh,
+    patch,
+    build,
+    invalidateRvt: () => rangesRvt?.invalidate(),
+  };
 }

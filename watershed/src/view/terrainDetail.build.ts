@@ -18,14 +18,41 @@ export interface Tiles {
   versions: number;
   /** Indices of every version of every tile, back to back. */
   indices: Uint32Array;
-  /** Start and length of tile t, version v at [t * versions + v]. */
+/** Start, total length, and steep-cliff prefix length of tile t, version v at [t * versions + v]. */
   starts: Uint32Array;
   lengths: Uint32Array;
+  steepLengths: Uint32Array;
   /** Surface error of tile t, version v in world units. Zero for the full version. */
   errors: Float32Array;
   /** Lowest and highest vertex of each tile. */
   floor: Float32Array;
   ceiling: Float32Array;
+}
+
+const CLIFF_NORMAL_Y = 0.72;
+
+/** Partition triangles into [steep cliff triangles..., rolling-slope triangles...]. */
+function partitionSteep(part: Uint32Array, normal: Float32Array): { indices: Uint32Array; steepCount: number } {
+  const n = part.length;
+  let steepCount = 0;
+  for (let i = 0; i < n; i += 3) {
+    const ya = normal[part[i] * 3 + 1];
+    const yb = normal[part[i + 1] * 3 + 1];
+    const yc = normal[part[i + 2] * 3 + 1];
+    if (ya < CLIFF_NORMAL_Y || yb < CLIFF_NORMAL_Y || yc < CLIFF_NORMAL_Y) steepCount += 3;
+  }
+  if (steepCount === 0 || steepCount === n) return { indices: part, steepCount };
+  const out = new Uint32Array(n);
+  let s = 0, f = steepCount;
+  for (let i = 0; i < n; i += 3) {
+    const a = part[i], b = part[i + 1], c = part[i + 2];
+    if (normal[a * 3 + 1] < CLIFF_NORMAL_Y || normal[b * 3 + 1] < CLIFF_NORMAL_Y || normal[c * 3 + 1] < CLIFF_NORMAL_Y) {
+      out[s++] = a; out[s++] = b; out[s++] = c;
+    } else {
+      out[f++] = a; out[f++] = b; out[f++] = c;
+    }
+  }
+  return { indices: out, steepCount };
 }
 
 /** Build the tiles whose row is part modulo parts, so a pool of workers can share the map. */
@@ -48,16 +75,19 @@ export async function buildTiles(position: Float32Array, normal: Float32Array, f
 
   const pieces: Uint32Array[] = [];
   const starts = new Uint32Array(side * side * VERSIONS), lengths = new Uint32Array(side * side * VERSIONS);
+  const steepLengths = new Uint32Array(side * side * VERSIONS);
   const errors = new Float32Array(side * side * VERSIONS);
   const floor = new Float32Array(side * side).fill(Infinity), ceiling = new Float32Array(side * side).fill(-Infinity);
   const local = new Int32Array(position.length / 3).fill(-1);
   let total = 0;
   function push(t: number, v: number, part: Uint32Array, error: number) {
+    const { indices: partitioned, steepCount } = partitionSteep(part, normal);
     starts[t * VERSIONS + v] = total;
-    lengths[t * VERSIONS + v] = part.length;
+    lengths[t * VERSIONS + v] = partitioned.length;
+    steepLengths[t * VERSIONS + v] = steepCount;
     errors[t * VERSIONS + v] = error;
-    pieces.push(part);
-    total += part.length;
+    pieces.push(partitioned);
+    total += partitioned.length;
   }
   for (let t = 0; t < side * side; t++) {
     if (!mine(t)) continue;
@@ -88,7 +118,7 @@ export async function buildTiles(position: Float32Array, normal: Float32Array, f
         : [compact, 0];
       // A version that saves little is not worth a switch.
       if (coarse.length > previous * 0.85) {
-        for (const table of [starts, lengths, errors]) table[t * VERSIONS + v] = table[t * VERSIONS + v - 1];
+        for (const table of [starts, lengths, steepLengths, errors]) table[t * VERSIONS + v] = table[t * VERSIONS + v - 1];
         continue;
       }
       previous = coarse.length;
@@ -103,7 +133,7 @@ export async function buildTiles(position: Float32Array, normal: Float32Array, f
     indices.set(part, at);
     at += part.length;
   }
-  return { side, versions: VERSIONS, indices, starts, lengths, errors, floor, ceiling };
+  return { side, versions: VERSIONS, indices, starts, lengths, steepLengths, errors, floor, ceiling };
 }
 
 /** Join the parts built by a pool into one set, in tile order. */
@@ -113,6 +143,7 @@ export function joinTiles(parts: Tiles[]): Tiles {
     side, versions,
     indices: new Uint32Array(parts.reduce((sum, p) => sum + p.indices.length, 0)),
     starts: new Uint32Array(tiles * versions), lengths: new Uint32Array(tiles * versions),
+    steepLengths: new Uint32Array(tiles * versions),
     errors: new Float32Array(tiles * versions), floor: new Float32Array(tiles), ceiling: new Float32Array(tiles),
   };
   let at = 0;
@@ -123,6 +154,7 @@ export function joinTiles(parts: Tiles[]): Tiles {
     // Versions alias earlier ones, so copy each distinct range once.
     for (let v = 0; v < versions; v++) {
       joined.lengths[k + v] = p.lengths[k + v];
+      joined.steepLengths[k + v] = p.steepLengths[k + v];
       joined.errors[k + v] = p.errors[k + v];
       if (v && p.starts[k + v] === p.starts[k + v - 1]) {
         joined.starts[k + v] = joined.starts[k + v - 1];

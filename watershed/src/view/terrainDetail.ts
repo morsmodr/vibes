@@ -8,7 +8,7 @@ import { Fn, If, Loop, Return, float, instanceIndex, max, select, storage, uint,
 import { TILE, joinTiles, type Tiles } from "./terrainDetail.build.ts";
 import { SHADOW_LAYER, type Allocation } from "./allocate.ts";
 
-export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
+export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number, rvtMaterial?: THREE.MeshStandardNodeMaterial) {
   const allocation = scene.userData.allocation as Allocation | undefined;
   if (!allocation) return;
   const full = mesh.geometry;
@@ -39,7 +39,7 @@ export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
   }
 
   function start(tiles: Tiles, { view, add, counts, land }: Allocation) {
-    const { side, versions, indices, starts, lengths, errors, floor, ceiling } = tiles;
+    const { side, versions, indices, starts, lengths, steepLengths, errors, floor, ceiling } = tiles;
     const count = full.index!.count, tileCount = side * side;
     // Start from the whole land so nothing is missing before the first pick.
     const drawn = new THREE.StorageBufferAttribute(new Uint32Array(full.index!.array), 1);
@@ -56,28 +56,56 @@ export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
     mesh.geometry = geometry;
     scene.add(caster);
 
+    // Optional sibling RVT draw sharing the exact same vertex attributes (0 extra vertex VRAM).
+    let drawnRvt: THREE.StorageBufferAttribute | undefined;
+    let argsRvt: THREE.IndirectStorageBufferAttribute | undefined;
+    if (rvtMaterial) {
+      const baseMat = mesh.material as THREE.MeshStandardNodeMaterial & {
+        positionNode?: THREE.Node;
+        receivedShadowNode?: unknown;
+      };
+      if (baseMat.positionNode) rvtMaterial.positionNode = baseMat.positionNode;
+      if (baseMat.receivedShadowNode) {
+        Object.assign(rvtMaterial, { receivedShadowNode: baseMat.receivedShadowNode });
+      }
+      drawnRvt = new THREE.StorageBufferAttribute(new Uint32Array(count), 1);
+      argsRvt = new THREE.IndirectStorageBufferAttribute(new Uint32Array([0, 1, 0, 0, 0]), 5);
+      const rvtGeometry = new THREE.BufferGeometry().setIndex(drawnRvt).setIndirect(argsRvt);
+      for (const [name, attribute] of Object.entries(full.attributes)) rvtGeometry.setAttribute(name, attribute);
+      const rvtMesh = new THREE.Mesh(rvtGeometry, rvtMaterial);
+      rvtMesh.name = "Land RVT";
+      rvtMesh.receiveShadow = true;
+      rvtMesh.castShadow = false;
+      rvtMesh.frustumCulled = false;
+      mesh.add(rvtMesh);
+    }
+
     const table = (array: Uint32Array | Float32Array) => new THREE.StorageBufferAttribute(array, 1);
     const source = storage(table(indices), "uint", indices.length).toReadOnly();
-    // WebGPU allows 8 storage buffers per pass by default, so pairs share one.
-    const ranges = new Uint32Array(starts.length * 2);
-    starts.forEach((s, k) => ranges.set([s, lengths[k]], k * 2));
+    // WebGPU allows 8 storage buffers per pass by default, so pack tables tightly.
+    // range: [start, totalLen, steepLen] per (tile, version).
+    const ranges = new Uint32Array(starts.length * 3);
+    starts.forEach((s, k) => ranges.set([s, lengths[k], steepLengths[k]], k * 3));
     const range = storage(table(ranges), "uint", ranges.length).toReadOnly();
     const error = storage(table(errors), "float", errors.length).toReadOnly();
     const heights = new Float32Array(tileCount * 2);
     heights.set(floor);
     heights.set(ceiling, tileCount);
     const height = storage(table(heights), "float", heights.length).toReadOnly();
-    const offset = storage(table(new Uint32Array(tileCount)), "uint", tileCount);
-    const first = storage(table(new Uint32Array(tileCount)), "uint", tileCount);
+    // meta: [procOffset, procFirst, rvtOffset, rvtFirst] per tile (keeps pick at 7 storage buffers <= 8).
+    const metaAttr = table(new Uint32Array(tileCount * 4));
+    const meta = storage(metaAttr, "uint", tileCount * 4);
     const target = storage(drawn, "uint", count);
     // The version each tile drew this frame, versions when hidden, for the allocation view.
     const shown = new THREE.StorageBufferAttribute(new Uint32Array(tileCount).fill(versions), 1);
     const version = storage(shown, "uint", tileCount);
     const total = storage(args, "uint", 5);
+    const totalRvt = argsRvt && storage(argsRvt, "uint", 5);
     const half = (n - 1) / 2;
 
     const pick = Fn(() => {
-      const sum = uint(0).toVar();
+      const sumProc = uint(0).toVar();
+      const sumRvt = uint(0).toVar();
       Loop(tileCount, ({ i }) => {
         const t = uint(i);
         const x = float(t.mod(side).mul(TILE)).sub(half), z = float(t.div(side).mul(TILE)).sub(half);
@@ -86,8 +114,8 @@ export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
         let inside: THREE.Node<"bool"> | undefined;
         for (let k = 0; k < 6; k++) {
           const plane = view.plane(k);
-          const pick = (a: "x" | "y" | "z") => select(plane[a].greaterThanEqual(0), hi[a], lo[a]);
-          const corner = vec3(pick("x"), pick("y"), pick("z"));
+          const pickCorner = (a: "x" | "y" | "z") => select(plane[a].greaterThanEqual(0), hi[a], lo[a]);
+          const corner = vec3(pickCorner("x"), pickCorner("y"), pickCorner("z"));
           const test = plane.xyz.dot(corner).add(plane.w).greaterThanEqual(0);
           inside = inside ? inside.and(test) : test;
         }
@@ -100,41 +128,71 @@ export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
             v.assign(k);
           });
         const k = t.mul(versions).add(v);
-        offset.element(t).assign(sum);
-        first.element(t).assign(range.element(k.mul(2)));
+        const srcStart = range.element(k.mul(3));
+        const totalLen = range.element(k.mul(3).add(1));
+        const steepLen = range.element(k.mul(3).add(2));
+        const baseMeta = t.mul(4);
+        meta.element(baseMeta).assign(sumProc);
+        meta.element(baseMeta.add(1)).assign(srcStart);
+        meta.element(baseMeta.add(2)).assign(sumRvt);
+        meta.element(baseMeta.add(3)).assign(srcStart.add(steepLen));
         version.element(t).assign(uint(versions));
         If(view.full.equal(uint(1)).or(inside!), () => {
-          sum.addAssign(range.element(k.mul(2).add(1)));
+          if (totalRvt) {
+            const useAllProc = view.full.equal(uint(1)).or(nearest.lessThan(view.rvtNearDist));
+            const procLen = select(useAllProc, totalLen, steepLen);
+            const rvtLen = totalLen.sub(procLen);
+            sumProc.addAssign(procLen);
+            sumRvt.addAssign(rvtLen);
+          } else {
+            sumProc.addAssign(totalLen);
+          }
           version.element(t).assign(v);
         });
       });
-      total.element(0).assign(sum);
+      total.element(0).assign(sumProc);
+      if (totalRvt) totalRvt.element(0).assign(sumRvt);
     })().compute(1);
 
     // Copy one triangle (3 indices) per thread: 3x fewer threads and binary searches.
     const steps = Math.ceil(Math.log2(tileCount)) + 1;
-    const copy = Fn(() => {
+    const makeCopy = (
+      dstTarget: typeof target,
+      dstTotal: typeof total,
+      offsetField: number,
+      firstField: number,
+    ) => Fn(() => {
       const base = instanceIndex.mul(3).toVar();
-      If(base.greaterThanEqual(total.element(0)), () => {
+      If(base.greaterThanEqual(dstTotal.element(0)), () => {
         Return();
       });
       const lo = uint(0).toVar(), hi = uint(tileCount - 1).toVar();
       Loop(steps, () => {
-        // offset[0] is 0, so a range above base never starts at the first tile.
         const mid = lo.add(hi).add(1).div(2);
-        If(offset.element(mid).lessThanEqual(base), () => {
+        If(meta.element(mid.mul(4).add(offsetField)).lessThanEqual(base), () => {
           lo.assign(mid);
         }).Else(() => {
           hi.assign(mid.sub(1));
         });
       });
-      const src = first.element(lo).add(base.sub(offset.element(lo))).toVar();
-      target.element(base).assign(source.element(src));
-      target.element(base.add(1)).assign(source.element(src.add(1)));
-      target.element(base.add(2)).assign(source.element(src.add(2)));
+      const loBase = lo.mul(4);
+      const src = meta.element(loBase.add(firstField)).add(base.sub(meta.element(loBase.add(offsetField)))).toVar();
+      dstTarget.element(base).assign(source.element(src));
+      dstTarget.element(base.add(1)).assign(source.element(src.add(1)));
+      dstTarget.element(base.add(2)).assign(source.element(src.add(2)));
     })().compute(count / 3);
-    add(pick, copy);
-    counts.push({ name: "Land", args, slot: 0, per: 1 / 3, most: count / 3 });
+
+    const copyProc = makeCopy(target, total, 0, 1);
+    if (drawnRvt && totalRvt && argsRvt) {
+      const targetRvt = storage(drawnRvt, "uint", count);
+      const copyRvt = makeCopy(targetRvt, totalRvt, 2, 3);
+      add(pick, copyProc, copyRvt);
+      counts.push({ name: "Land", args, slot: 0, per: 1 / 3, most: count / 3 });
+      counts.push({ name: "Land", args: argsRvt, slot: 0, per: 1 / 3, most: 0 });
+    } else {
+      add(pick, copyProc);
+      counts.push({ name: "Land", args, slot: 0, per: 1 / 3, most: count / 3 });
+    }
     const measured = performance.getEntriesByName("land tiles").at(-1) as PerformanceMeasure | undefined;
     Object.assign(land, { side, versions, lengths, shown, ms: measured?.duration ?? 0, workers: parts });
   }

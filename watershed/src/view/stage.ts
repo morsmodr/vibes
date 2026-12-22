@@ -278,6 +278,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         try { renderer.render(scene, camera); }
         finally { renderer.setRenderObjectFunction(previous); }
       } else {
+        scene.userData.updateSky?.(renderer, camera, quality.full);
         renderer.render(scene, camera);
         // Promote scanned culling passes after the hidden warmup draw creates
         // indirect buffers, so the first visible frame draws all visible instances.

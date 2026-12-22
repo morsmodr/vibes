@@ -12,8 +12,13 @@ export const SHADOW_LAYER = 2;
 /** Largest terrain surface error allowed on screen, in canvas pixels. */
 export const PIXELS = 1;
 export const CINEMATIC_PIXELS = 0.45;
+/** Near-camera distance within which playable land stays full procedural (outside uses RVT on rolling slopes). */
+export const RVT_NEAR_PERF = 55;
+export const RVT_NEAR_CINEMATIC = 105;
 /** Instances whose radius covers fewer canvas pixels are not drawn. */
 const SMALLEST = 0.5;
+/** Projected sphere radius (px) below which Performance mode switches Standing trees to LOD1. */
+const TREE_LOD1_PX = 14;
 /** Instanced meshes worth culling: many static triangles, no per-instance data beyond matrix and colour. */
 const CULLED = new Set(["Standing trees", "Scrub", "Loose stone", "Interior detail"]);
 
@@ -32,6 +37,8 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
     lossless: uniform(lossless ? 1 : 0, "uint"),
     /** Maximum terrain surface error in canvas pixels (0.45 Cinematic, 1.0 Performance). */
     pixelLimit: uniform(lossless ? CINEMATIC_PIXELS : PIXELS),
+    /** Distance inside which playable land tiles stay full procedural (55 Performance, 105 Cinematic). */
+    rvtNearDist: uniform(lossless ? RVT_NEAR_CINEMATIC : RVT_NEAR_PERF),
     /** Third row of the view matrix: depth along the view is -(dot(row.xyz, p) + row.w). */
     depth: uniform(new THREE.Vector4()),
     plane: (k: number) => view.planes.element(k) as unknown as THREE.Node<"vec4">,
@@ -43,6 +50,12 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
   /** What each indirect draw holds: triangles drawn are args[slot] * per, out of most. */
   const counts: { name: string; args: THREE.IndirectStorageBufferAttribute; slot: number; per: number; most: number }[] = [];
   const updates: (() => boolean)[] = [];
+  /** Pass A hooks: cache updates (sky LUT, RVT terrain bakes) run BEFORE any culling pass. Return true if a bake ran. */
+  const bakeHooks: ((renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, full: boolean) => boolean | void)[] = [];
+  /** Pass B hooks: CPU spatial frustum culling (e.g. distant ranges) run AFTER cache bakes. */
+  const cullHooks: ((camera: THREE.PerspectiveCamera, full: boolean, lossless: boolean) => void)[] = [];
+  /** Cleanup callbacks for offscreen engine resources (RVT RenderTargets, bake materials, LOD geometries). */
+  const disposeHooks: (() => void)[] = [];
   const culled = new WeakSet<THREE.Object3D>();
   let dirty = true;
   scene.traverse((light) => {
@@ -96,6 +109,27 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
     mesh.add(twin);
     culled.add(twin);
 
+    const lodSource = !blades ? (mesh.userData.lodGeometry as THREE.BufferGeometry | undefined) : undefined;
+    let argsLod1: THREE.IndirectStorageBufferAttribute | undefined;
+    let twinLod1: THREE.InstancedMesh | undefined;
+    let firstLod1 = 0;
+    if (lodSource) {
+      const geo1 = new THREE.BufferGeometry();
+      if (lodSource.index) geo1.setIndex(lodSource.index);
+      for (const [name, attribute] of Object.entries(lodSource.attributes)) geo1.setAttribute(name, attribute);
+      firstLod1 = lodSource.index ? lodSource.index.count : lodSource.attributes.position.count;
+      argsLod1 = new THREE.IndirectStorageBufferAttribute(new Uint32Array([firstLod1, 0, 0, 0, 0]), 5);
+      geo1.setIndirect(argsLod1);
+      twinLod1 = new THREE.InstancedMesh(geo1, mesh.material, capacity);
+      twinLod1.name = mesh.name + " lod1";
+      twinLod1.instanceMatrix = new THREE.StorageInstancedBufferAttribute(capacity, 16);
+      twinLod1.instanceColor = colors && new THREE.StorageInstancedBufferAttribute(capacity, 3);
+      twinLod1.frustumCulled = false;
+      twinLod1.receiveShadow = mesh.receiveShadow;
+      mesh.add(twinLod1);
+      culled.add(twinLod1);
+    }
+
     if (!source.boundingSphere) source.computeBoundingSphere();
     const sphere = source.boundingSphere!;
     // Pad frustum spheres on wind-swayed foliage so storm gusts do not pop at viewport edges.
@@ -104,8 +138,12 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
     const from = storage(matrices, "mat4", capacity).toReadOnly(), to = storage(twin.instanceMatrix, "mat4", capacity);
     const tint = colors && storage(colors, "float", capacity * 3).toReadOnly(), tinted = colors && storage(twin.instanceColor!, "vec3", capacity);
     const counter = storage(args, "uint", 5).toAtomic();
+    const to1 = twinLod1 && storage(twinLod1.instanceMatrix, "mat4", capacity);
+    const tinted1 = twinLod1 && colors && storage(twinLod1.instanceColor!, "vec3", capacity);
+    const counter1 = argsLod1 && storage(argsLod1, "uint", 5).toAtomic();
     const reset = Fn(() => {
       atomicStore(counter.element(1), uint(0));
+      if (counter1) atomicStore(counter1.element(1), uint(0));
     })().compute(1);
     const size = blades && storage(blades, "float", capacity).toReadOnly();
     const pass = Fn(() => {
@@ -133,11 +171,33 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
         shown = inView(c, r);
       }
       If(shown, () => {
-        const slot = atomicAdd(counter.element(1), uint(1)).toVar();
-        to.element(slot).assign(drawn);
-        if (tint && tinted) {
-          const at = instanceIndex.mul(3);
-          tinted.element(slot).assign(vec3(tint.element(at), tint.element(at.add(1)), tint.element(at.add(2))));
+        if (to1 && counter1) {
+          const dist = max(c.sub(view.eye).length(), float(1));
+          const useLod0 = view.full.equal(uint(1))
+            .or(view.lossless.equal(uint(1)))
+            .or(r.mul(view.pixels).greaterThanEqual(dist.mul(TREE_LOD1_PX)));
+          If(useLod0, () => {
+            const slot = atomicAdd(counter.element(1), uint(1)).toVar();
+            to.element(slot).assign(drawn);
+            if (tint && tinted) {
+              const at = instanceIndex.mul(3);
+              tinted.element(slot).assign(vec3(tint.element(at), tint.element(at.add(1)), tint.element(at.add(2))));
+            }
+          }).Else(() => {
+            const slot = atomicAdd(counter1.element(1), uint(1)).toVar();
+            to1.element(slot).assign(drawn);
+            if (tint && tinted1) {
+              const at = instanceIndex.mul(3);
+              tinted1.element(slot).assign(vec3(tint.element(at), tint.element(at.add(1)), tint.element(at.add(2))));
+            }
+          });
+        } else {
+          const slot = atomicAdd(counter.element(1), uint(1)).toVar();
+          to.element(slot).assign(drawn);
+          if (tint && tinted) {
+            const at = instanceIndex.mul(3);
+            tinted.element(slot).assign(vec3(tint.element(at), tint.element(at.add(1)), tint.element(at.add(2))));
+          }
         }
       });
     })().compute(capacity);
@@ -168,6 +228,7 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
     });
     waiting.push(reset, pass);
     counts.push({ name: mesh.name, args, slot: 1, per: first / 3, most: capacity * (first / 3) });
+    if (argsLod1) counts.push({ name: mesh.name, args: argsLod1, slot: 1, per: firstLod1 / 3, most: 0 });
   }
 
   const frustum = new THREE.Frustum(), matrix = new THREE.Matrix4(), lastMatrix = new THREE.Matrix4(), size = new THREE.Vector2();
@@ -183,6 +244,8 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
       if (view.lossless.value === next) return;
       view.lossless.value = next;
       view.pixelLimit.value = on ? CINEMATIC_PIXELS : PIXELS;
+      view.rvtNearDist.value = on ? RVT_NEAR_CINEMATIC : RVT_NEAR_PERF;
+      scene.userData.invalidateSky?.();
       dirty = true;
     },
     view,
@@ -191,6 +254,22 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
     /** Run a compute pass every frame from the next one. */
     add(...nodes: THREE.ComputeNode[]) {
       waiting.push(...nodes);
+    },
+    /** Register a Pass A cache bake hook (runs before culling). */
+    onBake(fn: (renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, full: boolean) => boolean | void) {
+      bakeHooks.push(fn);
+    },
+    /** Register a Pass B CPU culling hook (runs after cache bakes, only when camera/mode changed). */
+    onCull(fn: (camera: THREE.PerspectiveCamera, full: boolean, lossless: boolean) => void) {
+      cullHooks.push(fn);
+    },
+    /** Register an engine resource cleanup callback invoked on pagehide. */
+    onDispose(fn: () => void) {
+      disposeHooks.push(fn);
+    },
+    /** Release offscreen engine caches and auxiliary materials/geometries. */
+    dispose() {
+      for (const fn of disposeHooks.splice(0)) fn();
     },
     /** Take over newly added instanced meshes. Call before warm-up so their pipelines compile once. */
     scan() {
@@ -205,20 +284,30 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
     /** Decide this frame's work from the camera. Skip redundant compute when camera and scene are stationary. */
     frame(camera: THREE.PerspectiveCamera, full = false) {
       camera.updateMatrixWorld();
+      // Pass A: Update cached sky LUT and any pending dirty RVT terrain bakes first.
+      const isLossless = view.lossless.value === 1;
+      scene.userData.updateSky?.(renderer, camera, isLossless);
+      let baked = false;
+      for (const bake of bakeHooks) if (bake(renderer, camera, full)) baked = true;
+
       matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       const pixels = renderer.getDrawingBufferSize(size).y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
       const fullInt = full ? 1 : 0;
-      let changed = dirty || fullInt !== lastFull || pixels !== lastPixels || !matrix.equals(lastMatrix);
+      let changed = dirty || baked || fullInt !== lastFull || pixels !== lastPixels || !matrix.equals(lastMatrix);
       for (const update of updates) if (update()) changed = true;
-      if (changed && passes.length) {
-        frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem, camera.reversedDepth);
-        frustum.planes.forEach((p, k) => (view.planes.array[k] as THREE.Vector4).set(p.normal.x, p.normal.y, p.normal.z, p.constant));
-        view.eye.value.setFromMatrixPosition(camera.matrixWorld);
-        view.pixels.value = pixels;
-        view.full.value = fullInt;
-        const e = camera.matrixWorldInverse.elements;
-        view.depth.value.set(e[2], e[6], e[10], e[14]);
-        renderer.compute(passes);
+      if (changed) {
+        // Pass B: Spatial frustum culling + GPU compute culling.
+        for (const cullFn of cullHooks) cullFn(camera, full, isLossless);
+        if (passes.length) {
+          frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem, camera.reversedDepth);
+          frustum.planes.forEach((p, k) => (view.planes.array[k] as THREE.Vector4).set(p.normal.x, p.normal.y, p.normal.z, p.constant));
+          view.eye.value.setFromMatrixPosition(camera.matrixWorld);
+          view.pixels.value = pixels;
+          view.full.value = fullInt;
+          const e = camera.matrixWorldInverse.elements;
+          view.depth.value.set(e[2], e[6], e[10], e[14]);
+          renderer.compute(passes);
+        }
         lastMatrix.copy(matrix);
         lastPixels = pixels;
         lastFull = fullInt;

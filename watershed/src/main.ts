@@ -440,9 +440,12 @@ window.addEventListener("pagehide", (e) => {
   scene.traverse((o) => {
     if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
       o.geometry.dispose();
+      if (o.userData.lodGeometry instanceof THREE.BufferGeometry) o.userData.lodGeometry.dispose();
       for (const m of [o.material].flat()) m.dispose();
     }
   });
+  scene.userData.allocation?.dispose?.();
+  scene.userData.disposeSky?.();
   renderer.dispose();
 });
 let frames = 0,

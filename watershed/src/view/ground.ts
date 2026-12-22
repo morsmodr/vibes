@@ -12,14 +12,19 @@ import { plantBreeze } from "./wind.ts";
 import { clock, daylight, field, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { yardMap } from "./yard.ts";
 import { fractures } from "./stone.ts";
+import { photographic } from "./quality.ts";
+import { surfaceRecipe } from "./sunbreak.ts";
 
+let cachedSandstone: THREE.DataTexture | undefined;
 function sandstoneSection() {
+  if (cachedSandstone) return cachedSandstone;
   const pixels = sandstonePixels();
   const map = new THREE.DataTexture(pixels, pixels.length / 4, 1);
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
   map.generateMipmaps = true;
   map.needsUpdate = true;
+  cachedSandstone = map;
   return map;
 }
 
@@ -30,28 +35,56 @@ function reliefAttribute(name: "exposure" | "shoulder") {
   return Fn(builder => builder.geometry.hasAttribute(name) ? attribute(name, "float") : float(0))();
 }
 
-// Shading only. The surface used for picking and flow stays at the simulated height.
-export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">, sheet: THREE.DataTexture | undefined = filmSheet) {
+// Shared full-resolution geometric + faceted scarp normal helper,
+// used both by ground() and by the Delta-Normal RVT runtime material.
+export function computeWallNormal() {
   const p = positionWorld, n = normalWorldGeometry;
+  const scarp = smoothstep(6, 24, p.y).mul(smoothstep(0.05, 0.35, n.y.oneMinus()));
+  const lip = smoothstep(11, 37, p.y).mul(smoothstep(0.59, 0.94, n.y).sub(0.43));
+  const normal = basin ? normalize(n.add(vec3(0, lip.mul(0.53), 0))) : n;
+  const faceNormal = normalize(cross(dFdx(p), dFdy(p)));
+  return normalize(mix(normal, faceNormal.mul(dot(faceNormal, n).sign()), scarp.mul(0.49)));
+}
+
+/** Samples the coupled filmSheet water field in world units (vertex-stage varying). */
+export function sampleSubmerged(sheet: THREE.DataTexture) {
+  const p = positionWorld;
+  const last = sheet.image.width - 1;
+  const local = p.xz.add(last / 2);
+  const q = local.clamp(0, last - 0.001);
+  const f = q.fract();
+  const tap = (i: number, j: number) => textureLoad(sheet, ivec2(q.floor().add(vec2(i, j)))).r;
+  const d = mix(mix(tap(0, 0), tap(1, 0), f.x), mix(tap(0, 1), tap(1, 1), f.x), f.y);
+  const valid = smoothstep(last / 2, last / 2 + 3, p.x.abs().max(p.z.abs())).oneMinus();
+  // Evaluate in the vertex stage. The terrain fragment shader already
+  // uses the full portable budget of sixteen sampled textures.
+  return smoothstep(0.014, 0.19, varying(d)).mul(valid);
+}
+
+function evalGroundSurface(
+  wet: THREE.Node<"float">,
+  shore: THREE.Node<"float">,
+  beyond: THREE.Node<"float"> | undefined,
+  contact: THREE.Node<"float"> | undefined,
+  sheet: THREE.DataTexture | undefined,
+  forRvtBake: boolean,
+) {
+  const p = positionWorld, n = normalWorldGeometry;
+  // RVT bakes must be strictly clear-sky (storm = 0) so scissored patches during rain
+  // never double-darken or leave permanent storm scars after the weather clears.
+  const stormFactor = forRvtBake ? float(0) : storm;
   // The two bank meshes use different sources of soil and sub-cell detail.
   // Sample the same coupled water field in world units on both. Interpolate
   // manually because filterable R32F is optional on WebGPU.
   let submerged: THREE.Node<"float"> = float(0);
   if (sheet) {
-    const last = sheet.image.width - 1;
-    const local = p.xz.add(last / 2);
-    const q = local.clamp(0, last - 0.001);
-    const f = q.fract();
-    const tap = (i:number,j:number) => textureLoad(sheet, ivec2(q.floor().add(vec2(i,j)))).r;
-    const d = mix(mix(tap(0,0),tap(1,0),f.x),mix(tap(0,1),tap(1,1),f.x),f.y);
-    const valid = smoothstep(last/2, last/2+3,p.x.abs().max(p.z.abs())).oneMinus();
-    // Evaluate in the vertex stage. The terrain fragment shader already
-    // uses the full portable budget of sixteen sampled textures.
-    submerged = smoothstep(.014,.19,varying(d)).mul(valid);
-    wet = wet.max(submerged.mul(.82));
+    submerged = sampleSubmerged(sheet);
+    if (!forRvtBake) wet = wet.max(submerged.mul(0.82));
     shore = shore.max(submerged);
   }
-  const close = smoothstep(145, 520, length(p.sub(cameraPosition))).oneMinus();
+  const close = forRvtBake
+    ? (beyond ? smoothstep(145, 520, length(p.xz)).oneMinus() : float(0.85))
+    : smoothstep(145, 520, length(p.sub(cameraPosition))).oneMinus();
   const exposure = reliefAttribute("exposure");
   const turf = attribute("color", "vec3");
   // One broad displacement across the entire catchment. Rotate the
@@ -67,7 +100,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     texture(field, basinUV).level(float(1)).r.sub(0.5),
     texture(field, p.xz.mul(0.0031)).level(float(1)).r.sub(0.5),
     beyond ? float(0) : smoothstep(0.433, 0.5, border.x.max(border.y)).oneMinus(),
-    occlusion && !beyond ? plantBreeze(p.xz, clock, storm).length() : float(0),
+    !forRvtBake && occlusion && !beyond ? plantBreeze(p.xz, clock, storm).length() : float(0),
   ));
   const valley = broad.xy;
   const wash = valley.x, spur = valley.y;
@@ -112,7 +145,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     basin ? vec3(0.65, 0.228, 0.133) : vec3(0.409, 0.386, 0.31), mineral);
   const strata = mix(beds, basin ? vec3(0.72, 0.49, 0.35) : vec3(0.48, 0.45, 0.41), ledge.mul(0.81));
   const relief = slab.b.mul(1.06).add(chip.b.mul(0.84)).sub(0.293).max(0.09);
-  const stone = strata.mul(mix(float(1), relief, close)).mul(storm.mul(-0.36).add(1));
+  const stone = strata.mul(mix(float(1), relief, close)).mul(stormFactor.mul(-0.36).add(1));
 
   // Reuse the broken shingle for the wet margin and the dry benches.
   const deposit = smoothstep(-0.13, 0.18, wash.sub(spur.mul(0.63)).add(noise).add(grain.mul(0.63)));
@@ -238,7 +271,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
       const section = texture(sandstoneSection(), vec2(bed.div(sectionHeight), 0.5));
       const amount = strength.mul(smoothstep(0.026, 0.28, n.y.oneMinus())).mul(smoothstep(6, 13, p.y))
         .mul(cut.mul(-0.93).add(1));
-      const weather = relief.mul(exposure.mul(0.26).add(1)).mul(storm.mul(-0.36).add(1));
+      const weather = relief.mul(exposure.mul(0.26).add(1)).mul(stormFactor.mul(-0.36).add(1));
       const cap = smoothstep(31, 42, bed).mul(strength).mul(cut.oneMinus());
       land = mix(land, section.rgb.mul(weather), amount.mul(0.86))
         .mul(mix(vec3(1), vec3(1.21, 1.42, 1.61), cap));
@@ -287,7 +320,9 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   land = mix(land, barRock.mul(rugged), bankRock.mul(0.63));
   const striation = smoothstep(0.18, 0.62, n.y.oneMinus()).mul(smoothstep(5, 17, p.y));
   const joints = mix(float(1), rugged, striation.mul(0.91));
-  const soilDetail = bare.oneMinus().mul(smoothstep(47, 153, length(p.sub(cameraPosition))).oneMinus());
+  const soilDetail = forRvtBake
+    ? (beyond ? float(0) : bare.oneMinus().mul(0.55))
+    : bare.oneMinus().mul(smoothstep(47, 153, length(p.sub(cameraPosition))).oneMinus());
   land = land.mul(joints).mul(fineGrain.b.mul(1.43).add(1).clamp(0.46, 1.65).sub(1).mul(soilDetail).add(1));
   detail = detail.mul(0.54).add(mix(pebble, bedrock.slope, bare));
   detail = detail.add(vec3(fineGrain.r, 0, fineGrain.g).mul(soilDetail.mul(1.24)));
@@ -306,7 +341,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     const varnish = smoothstep(0.53, 0.89, runoff).mul(smoothstep(7, 20, p.y));
     const chip = smoothstep(0.085, 0.37, exposure.add(wash).sub(noise.mul(0.43)));
     const clear = mix(vec3(0.39, 0.144, 0.083), vec3(0.74, 0.414, 0.252), chip);
-    const warm = clear.mul(storm.mul(-0.36).add(1)).mul(bedrock.tone.mul(1.53).add(1).max(0.4));
+    const warm = clear.mul(stormFactor.mul(-0.36).add(1)).mul(bedrock.tone.mul(1.53).add(1).max(0.4));
     const fresh = mix(land, warm, chip.mul(0.19).add(0.18));
     const oxide = mix(vec3(1.16, 1.1, 1.04), vec3(0.43, 0.39, 0.47), varnish);
     land = mix(land, fresh.mul(oxide), wall);
@@ -328,7 +363,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
       .add(profile.mul(0.15));
     const shoal = smoothstep(0.006, 0.062, sheet.abs()).oneMinus();
     const sand = mix(vec3(0.39, 0.211, 0.109), vec3(0.78, 0.56, 0.38), shoal);
-    land = mix(land, sand.mul(variation).mul(storm.mul(-0.39).add(1)), flat.mul(0.46));
+    land = mix(land, sand.mul(variation).mul(stormFactor.mul(-0.39).add(1)), flat.mul(0.46));
     detail = detail.mul(flat.mul(-0.54).add(1));
   }
   if (contact) {
@@ -347,7 +382,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   const wallNormal = normalize(mix(normal, faceNormal.mul(dot(faceNormal, n).sign()), scarp.mul(0.49)));
   const tangent = detail.sub(wallNormal.mul(dot(wallNormal, detail)));
   const mapped = beyond ? null : surfaces(bedrock, sedimentMaps);
-  const saturation = wet.max(stain).max(rock.mul(storm));
+  const saturation = forRvtBake ? float(0) : wet.max(stain).max(rock.mul(stormFactor));
   const incident = basin ? groundLight.mul(vec3(0.81, 0.96, 1.13)) : groundLight;
   let pores: THREE.Node<"float"> = float(1);
   let roughness: THREE.Node<"float"> = float(0.8);
@@ -393,20 +428,57 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     land = mix(land,bed,submerged.mul(.73));
     roughness = mix(mix(roughness,float(.8),edge),float(.54),submerged);
   }
-  const base = land.mul(wet.max(stain).mul(-.47).add(1));
+  const base = forRvtBake ? land : land.mul(wet.max(stain).mul(-0.47).add(1));
   if(raking){
     const warmth=basin?vec3(1,.62,.44):vec3(.86,1,.96);
     const floor=float(30).sub(p.y).div(25).clamp().mul(R.bounceFloor);
     bounce=bounce.add(base.mul(warmth).mul(floor).mul(storm.mul(-.6).add(1)));
   }
-  const albedo = base.mul(incident);
   const normalWorld = normalize(wallNormal.add(tangent));
+  const normalDelta = normalWorld.sub(wallNormal);
+  const pigment = mapped ? base.mul(pores.mul(0.52).add(0.48)) : base;
+  return { base, pigment, incident, normalWorld, normalDelta, roughness, pores, bounce, saturation, mapped };
+}
+
+/** Evaluates ground()'s exact PBR pigment, roughness, AO, and Delta-Normal for top-down RVT baking. */
+export function groundRvtBake(
+  wet: THREE.Node<"float">,
+  shore: THREE.Node<"float">,
+  beyond?: THREE.Node<"float">,
+  contact?: THREE.Node<"float">,
+  sheet: THREE.DataTexture | undefined = filmSheet,
+) {
+  const { pigment: rawPigment, normalDelta, roughness, pores } = evalGroundSurface(wet, shore, beyond, contact, sheet, true);
+  let pigment = rawPigment;
+  if (photographic) {
+    // Match film/scene/trial.js surfaceRecipe static pigment transform (chroma, rock joints, alpine snow).
+    const p = positionWorld, n = normalWorldGeometry;
+    const steep = smoothstep(0.08, 0.57, n.y.oneMinus()).mul(smoothstep(4, 17, p.y));
+    const bed = p.y.add(p.x.mul(0.051)).sub(p.z.mul(0.024));
+    const axis = bed.mul(basin ? 0.067 : 0.032);
+    const sampleJoint = (x: THREE.Node<"float">) =>
+      texture(fractures, vec2(x.add(p.y.mul(basin ? 0.022 : 0.36)).mul(0.051), axis)).level(float(1));
+    const joints = mix(sampleJoint(p.x), sampleJoint(p.z), smoothstep(0.18, 0.84, n.x.abs()));
+    const relief = joints.b.sub(0.5).mul(1.8).add(joints.a.sub(0.5).mul(0.63));
+    const shade = steep.mul(surfaceRecipe.rock).mul(relief.clamp(-0.65, 0.8)).add(1);
+    const luminance = dot(pigment, vec3(0.2126, 0.7152, 0.0722));
+    const ice = smoothstep(50, 105, p.y).mul(steep).mul(smoothstep(0.24, 0.67, luminance));
+    pigment = mix(pigment, vec3(luminance), surfaceRecipe.chroma)
+      .mul(shade)
+      .mul(ice.mul(surfaceRecipe.snow).oneMinus());
+  }
+  return { pigment, normalDelta, roughness, pores };
+}
+
+// Shading only. The surface used for picking and flow stays at the simulated height.
+export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">, sheet: THREE.DataTexture | undefined = filmSheet) {
+  const { base, pigment, incident, normalWorld, roughness, pores, bounce, saturation, mapped } =
+    evalGroundSurface(wet, shore, beyond, contact, sheet, false);
   const viewNormal = transformNormalToView(normalWorld);
   const kind = beyond ? "ranges" : "terrain";
   if(mapped || (integrated && beyond)){
     const material = new THREE.MeshStandardNodeMaterial();
     material.normalNode = viewNormal;
-    const pigment = base.mul(pores.mul(.52).add(.48));
     material.colorNode = pigment.mul(incident);
     sceneSurfaces.set(material, { kind, base: pigment, normal: normalWorld, roughness });
     material.roughnessNode = roughness;
@@ -416,7 +488,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   }
   const material = new THREE.MeshPhongNodeMaterial({ shininess: 23 });
   material.normalNode = viewNormal;
-  material.colorNode = albedo;
+  material.colorNode = base.mul(incident);
   if(occlusion) material.emissiveNode = bounce;
   material.specularNode = saturation.mul(.063).add(.002);
   sceneSurfaces.set(material, { kind, base, normal: normalWorld, roughness: saturation.mul(-.55).add(.85) });

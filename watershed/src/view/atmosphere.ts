@@ -5,7 +5,8 @@ import { tiles } from "./tiles.ts";
 import { basin } from "./place.ts";
 import { bearing, elevation, pitch, warmth } from "./light.ts";
 import * as THREE from "three/webgpu";
-import { cameraPosition, cameraProjectionMatrix, modelViewMatrix, vec4, varying, float, fog, length, mix, normalize, positionLocal, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
+import { cameraPosition, cameraProjectionMatrix, modelViewMatrix, vec4, varying, float, Fn, If, fog, length, mix, normalize, positionLocal, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
+import { createSkyDomeCache } from "../engine/sky-cache.ts";
 
 function cloudMap(data: Uint8Array<ArrayBuffer>) {
   const size = 256;
@@ -85,13 +86,15 @@ function shell(ray: THREE.Node<"vec3">) {
   return gapCentre.add(ray.xz.mul(distance).sub(lowSun.xz.mul(uniform(fromSun))).mul(skyScale));
 }
 
-function clearSky(ray: THREE.Node<"vec3">, radius: THREE.Node<"float">) {
+function clearSky(ray: THREE.Node<"vec3">, radius: THREE.Node<"float">, includeDisc = true) {
   const blue = basin ? vec3(0.22, 0.31, 0.47) : vec3(0.078, 0.22, 0.43);
   const zenith = mix(blue, vec3(0.053, 0.087, 0.146), storm);
   const sky = mix(pale.rgb.mul(1.07), zenith, smoothstep(0.02, 0.42, ray.y));
   const glow = radius.mul(photographic ? -8.2 : -4.6).exp().mul(sunshine);
+  const aureole = radius.mul(-26).exp().mul(0.67);
+  if (!includeDisc) return mix(sky, amber, glow.min(1)).add(aureole.mul(sunshine));
   const disc = smoothstep(photographic ? 0.005 : 0.011, photographic ? 0.008 : 0.018, radius).oneMinus();
-  return mix(sky, amber, glow.min(1)).add(disc.add(radius.mul(-26).exp().mul(0.67)).mul(sunshine));
+  return mix(sky, amber, glow.min(1)).add(disc.add(aureole).mul(sunshine));
 }
 
 // One representative sample for the reflected sky and distant mist.
@@ -106,9 +109,9 @@ export function skyColor(ray: THREE.Node<"vec3">) {
 
 // Integrate back to front. The cloud core blocks the low sun, while
 // shallower edges let warm light through to the shaded base.
-function cloudBank(ray: THREE.Node<"vec3">) {
+function cloudBankLayers(ray: THREE.Node<"vec3">, includeDisc: boolean) {
   const radius = length(ray.sub(lowSun));
-  const sky = clearSky(ray, radius);
+  const sky = clearSky(ray, radius, includeDisc);
   const center = shell(ray).add(wind);
   const backlight = radius.mul(-3.2).exp();
   const gap = smoothstep(0.035, 0.221, radius).oneMinus().mul(sunshine);
@@ -121,6 +124,7 @@ function cloudBank(ray: THREE.Node<"vec3">) {
   const silver = mix(vec3(0.83, 0.845, 0.88), amber, backlight.mul(1.27).min(1));
   const light = mix(vec3(0.179, 0.225, 0.29), silver, sunshine.min(1));
   let colour = sky;
+  let trans: THREE.Node<"float"> = float(1);
   for (let i = 0; i < 4; i++) {
     const h = 0.91 - i * 0.604;
     const uv = center.add(ray.xz.mul(h * 0.034)).add(wind.mul(h * 0.14));
@@ -136,15 +140,23 @@ function cloudBank(ray: THREE.Node<"vec3">) {
     const shine = rim.mul(0.83).add(backlight.mul(0.34).mul(sunshine))
       .add(flakes.mul(0.25)).add(0.04).sub(depth.mul(0.28)).max(0);
     colour = mix(colour, shade.add(light.mul(shine)), alpha);
+    trans = trans.mul(alpha.oneMinus());
   }
-  const lit = mix(sky, colour, smoothstep(-0.03, 0.162, ray.y).mul(0.89).add(0.11));
-  // Preserve colour around the disc when a narrow display crops the sky.
-  const excess = lit.sub(0.73).max(0);
+  const coverBlend = smoothstep(-0.03, 0.162, ray.y).mul(0.89).add(0.11);
+  const lit = mix(sky, colour, coverBlend);
+  const discTrans = mix(float(1), trans, coverBlend);
   if (photographic) {
     // Keep the core bright and let the upper cloud bank go into shadow.
-    return lit.mul(mix(float(1), float(.52), smoothstep(.06, .32, radius)));
+    const atten = mix(float(1), float(.52), smoothstep(.06, .32, radius));
+    return vec4(lit.mul(atten), discTrans.mul(atten));
   }
-  return lit.sub(excess).add(excess.div(excess.mul(2.7).add(1)));
+  // Preserve colour around the disc when a narrow display crops the sky.
+  const excess = lit.sub(0.73).max(0);
+  return vec4(lit.sub(excess).add(excess.div(excess.mul(2.7).add(1))), discTrans);
+}
+
+function cloudBank(ray: THREE.Node<"vec3">) {
+  return cloudBankLayers(ray, true).rgb;
 }
 
 export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
@@ -158,7 +170,23 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   const view = modelViewMatrix.mul(vec4(positionLocal, 0));
   const clip = cameraProjectionMatrix.mul(vec4(view.xyz, 1));
   material.vertexNode = clip.setZ(clip.w);
-  material.colorNode = cloudBank(normalize(positionLocal));
+  const useSkyCache = !!scene.userData.quality?.cull;
+  if (useSkyCache) {
+    const skyCache = createSkyDomeCache((r) => cloudBankLayers(r, false));
+    const dir = normalize(positionLocal);
+    const lut = skyCache.sampleRay(dir);
+    // Reconstruct the sharp solar disc analytically at native screen resolution,
+    // modulated by the baked 4-layer cloud transmittance stored in lut.a.
+    const radius = length(dir.sub(lowSun));
+    const disc = smoothstep(photographic ? 0.005 : 0.011, photographic ? 0.008 : 0.018, radius).oneMinus();
+    material.colorNode = lut.rgb.add(disc.mul(lut.a).mul(sunshine));
+    scene.userData.updateSky = (renderer: THREE.WebGPURenderer, camera: THREE.Camera, cinematic = false) =>
+      skyCache.update(renderer, clock.value, storm.value, clearing.value, sky, camera.position, cinematic);
+    scene.userData.invalidateSky = () => skyCache.invalidate();
+    scene.userData.disposeSky = () => skyCache.dispose();
+  } else {
+    material.colorNode = cloudBank(normalize(positionLocal));
+  }
   const dome = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), material);
   dome.frustumCulled = false;
   dome.renderOrder = 1000;
@@ -185,12 +213,21 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   ));
   const passage = shafts.x;
   const scatter = shafts.y;
-  const slit = cloud(gapCentre.add(vec2(fan.mul(0.28), 0)));
-  const beams = smoothstep(0.325, 0.725, slit).oneMinus().mul(away.mul(-2.12).exp())
-    .mul(smoothstep(0.38, 0.61, passage).mul(-0.67).add(1))
-    .mul(smoothstep(0.01, 0.137, lowSun.y.sub(ray.y)))
-    .mul(smoothstep(0.35, 1.24, fan.add(0.28).abs()).oneMinus())
-    .mul(smoothstep(60, 200, distance)).mul(smoothstep(-0.3, 0.5, ray.z.negate()));
+  const beams = Fn(() => {
+    const out = float(0).toVar();
+    // Uniform-conditioned guard: zero SIMD divergence; skips fragment sun-beam tap in full storms.
+    If(sunshine.greaterThan(0.002), () => {
+      const slit = cloud(gapCentre.add(vec2(fan.mul(0.28), 0)));
+      out.assign(
+        smoothstep(0.325, 0.725, slit).oneMinus().mul(away.mul(-2.12).exp())
+          .mul(smoothstep(0.38, 0.61, passage).mul(-0.67).add(1))
+          .mul(smoothstep(0.01, 0.137, lowSun.y.sub(ray.y)))
+          .mul(smoothstep(0.35, 1.24, fan.add(0.28).abs()).oneMinus())
+          .mul(smoothstep(60, 200, distance)).mul(smoothstep(-0.3, 0.5, ray.z.negate())),
+      );
+    });
+    return out;
+  })();
   const vapour = smoothstep(0.51, 0.74, mist).mul(smoothstep(57, 173, distance))
     .mul(smoothstep(5, 49, air.y).oneMinus()).mul(0.13);
   // Cool vapour pools below the snow line. Keep summits clear of the
@@ -201,10 +238,16 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   const fogDistance = distance.mul(storm.mul(0.82).add(1)).mul(height.mul(-0.39).add(1))
     .mul(across.mul(0.45).add(0.55));
   const haze = smoothstep(optics.hazeNear, optics.hazeFar, fogDistance).pow(optics.hazePower);
-  // Advect a descending rain curtain through the back of the valley.
-  const shower = cloud(air.xz.div(290).add(wind.mul(1.5)).add(vec2(0, air.y.mul(0.001).add(clock.mul(0.025)))));
-  const curtain = smoothstep(0.61, 0.83, shower).mul(storm)
-    .mul(smoothstep(146, 362, distance)).mul(0.56);
+  // Advect a descending rain curtain through the back of the valley (skipped when dry).
+  const curtain = Fn(() => {
+    const out = float(0).toVar();
+    If(storm.greaterThan(0.002), () => {
+      const shower = cloud(air.xz.div(290).add(wind.mul(1.5)).add(vec2(0, air.y.mul(0.001).add(clock.mul(0.025)))));
+      out.assign(smoothstep(0.61, 0.83, shower).mul(storm)
+        .mul(smoothstep(146, 362, distance)).mul(0.56));
+    });
+    return out;
+  })();
   const lowMist = smoothstep(0.22, 0.68, mist).mul(smoothstep(176, 418, distance))
     .mul(smoothstep(15, 75, positionWorld.y).oneMinus()).mul(across.mul(0.31).add(0.055));
   // Break up the fan along the line of sight using the moving mist field.
