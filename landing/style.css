@@ -1,12 +1,12 @@
-/* Each app fills the screen with its own moving picture, and speaks in its own voice: its typefaces,
-   its ink and its accent. The page's frame is set in one typeface and takes the ink of the app on screen.
+/* Each app fills the screen with its own moving picture, and speaks in its own voice: its typefaces, its
+   colours and its way of moving. The list and the buttons take the voice of the app on screen. The page's own name
+   never changes: it belongs to all of them.
    Text over a picture sits on one vignette, which deepens only in the corners that hold words. */
 
-@font-face {
-  font-family: "Bricolage Grotesque";
-  src: url("fonts/bricolage-grotesque.woff2") format("woff2");
-  font-weight: 200 800;
-  font-stretch: 75% 100%;
+@font-face { /* the page's own name, and only that: Bricolage Grotesque, bold, cut to its five letters */
+  font-family: "Vibes";
+  src: url("fonts/vibes.woff2") format("woff2");
+  font-weight: 700;
   font-display: swap;
 }
 @font-face { /* Watershed's two faces, as in the game */
@@ -21,15 +21,21 @@
   font-weight: 400 650;
   font-display: swap;
 }
+@font-face { /* Milky Way's */
+  font-family: "Manrope";
+  src: url("fonts/manrope.woff2") format("woff2");
+  font-weight: 200 500;
+  font-display: swap;
+}
 
 :root {
   --ink: #f4f2ec;
   --night: #080c12;
   --shade: 8 12 18; /* --night, for the edges */
-  --accent: var(--ink);
-  --frame: "Bricolage Grotesque", "Avenir Next", "Segoe UI", sans-serif;
+  --plain: "Avenir Next", "Segoe UI", sans-serif;
   --pad: clamp(1.125rem, 0.5rem + 2.4vw, 2.75rem);
-  --quick: 200ms cubic-bezier(0.2, 0, 0, 1);
+  --size: clamp(0.9375rem, 0.9rem + 0.15vw, 1.0625rem); /* all small text */
+  --foot: calc(0.55 * var(--size)); /* from the last line's baseline to the margin at the bottom of the screen. The link's line fills it */
   color-scheme: dark;
 }
 
@@ -38,33 +44,44 @@ html { scroll-snap-type: y mandatory; background: var(--night); }
 body {
   margin: 0;
   color: var(--ink);
-  font-family: var(--frame);
+  font-family: var(--plain);
   font-size-adjust: 0.5173; /* Bricolage Grotesque's x-height, for every face. As a number, not from-font: that waited for the file, and all text grew 10% when it came */
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: 2px; }
 
-/* An app's voice. --name is how its name is set (a font shorthand, sized against the caption's name size), --text the face
-   of its sentence and link, --ink and --shade its text colour and the colour that text sits on, --arrive how
-   its name comes in once the app has landed. The root takes the voice of the app on screen, for the frame. */
-main > section {
-  --ink: #f4f2ec; --shade: 8 12 18;
-  --name: 700 1em/1 var(--frame); --name-space: -0.03em;
-  --text: var(--frame);
-  --arrive: appear 600ms cubic-bezier(0.2, 0, 0, 1);
+/* An app's voice. The root takes the voice of the app on screen, for the frame.
+   Type: --name is how its name is set (a font shorthand, sized against the caption's name size), --name-in the empty
+   space its first letter carries on the left, taken back so the ink itself starts on the margin, --text the face of
+   everything else, with its --weight, --strong weight and --space between letters.
+   Colour: --ink for words, --accent for marks, --shade for what words sit on.
+   Motion: --arrive is how its name comes in once the app has landed, --follow how the words after it do, --enter how
+   the frame changes to it, and --quick how it answers a hand. --mark-wide and --mark-high are the size of the mark beside its name in the list. */
+:root, main > section {
+  --ink: #f4f2ec; --accent: var(--ink); --shade: 8 12 18;
+  --name: 700 1em/1 var(--plain); --name-space: -0.03em; --name-in: 0em;
+  --text: var(--plain); --weight: 400; --strong: 650; --space: 0em;
+  --arrive: appear 600ms cubic-bezier(0.2, 0, 0, 1); --follow: appear 600ms cubic-bezier(0.2, 0, 0, 1); --enter: appear 600ms;
+  --quick: 200ms cubic-bezier(0.2, 0, 0, 1);
+  --mark-wide: 1.25rem; --mark-high: 0.14rem;
   color: var(--ink);
 }
-#watershed, [data-app="watershed"] { /* a map: water named in italic, things people made in sign lettering */
-  --ink: #f6f7ec; --shade: 14 24 22;
-  --name: italic 400 1.16em/1 "Newsreader", "Iowan Old Style", Georgia, serif; --name-space: -0.015em;
+#watershed, [data-app="watershed"] { /* the last hour of sun on a map: water named in italic, things people made in sign
+  lettering, all in cream and gold. It moves like water, from the left, never stopping short */
+  --ink: #fdf5df; --accent: #f3bd45; --shade: 20 22 12;
+  --name: italic 400 1.16em/1 "Newsreader", "Iowan Old Style", Georgia, serif; --name-space: -0.015em; --name-in: 0.12em;
   --text: "National Park", "Avenir Next", "Trebuchet MS", sans-serif;
-  --arrive: flow-in 1000ms cubic-bezier(0.3, 0, 0.1, 1);
+  --arrive: flow-in 1100ms cubic-bezier(0.3, 0, 0.1, 1); --follow: flow-in 1300ms cubic-bezier(0.3, 0, 0.1, 1); --enter: warm-in 700ms;
 }
-#milky-way, [data-app="milky-way"] { /* an instrument: thin, narrow, evenly spaced */
-  --ink: #eef1ff; --shade: 6 9 20;
-  --name: 300 condensed 1.06em/1 var(--frame); --name-space: 0.06em;
-  --arrive: focus-in 900ms cubic-bezier(0.2, 0, 0, 1);
+#milky-way, [data-app="milky-way"] { /* cold, thin and far apart: nothing here has weight. It comes out of the dark into
+  focus, slowly, and coasts */
+  --ink: #e3ecff; --accent: #86b6ff; --shade: 6 9 20;
+  --name: 200 1em/1 "Manrope", "Avenir Next", "Segoe UI", sans-serif; --name-space: 0.09em; --name-in: 0.058em;
+  --text: "Manrope", "Avenir Next", "Segoe UI", sans-serif; --weight: 300; --strong: 500; --space: 0.02em;
+  --arrive: focus-in 1800ms cubic-bezier(0.1, 0.4, 0.1, 1); --follow: focus-in 2200ms cubic-bezier(0.1, 0.4, 0.1, 1); --enter: cold-in 1400ms;
+  --quick: 700ms cubic-bezier(0.1, 0.4, 0.1, 1);
+  --mark-wide: 0.4rem; --mark-high: 0.4rem;
 }
 
 /* The shade text sits on over a picture: one vignette, coming in from the corners of the screen that hold
@@ -72,7 +89,8 @@ main > section {
    corner and eased out to nothing, so it has no edge and no shape of its own. --fall is that easing: still
    0.635 strong at 60% of the way out, where the words end, which keeps small text at 4.5:1 on a pure white
    picture. A faint darkening of the whole edge of each app (below) joins the corners into one. */
-:root, main > section {
+nav { --shade: 8 11 18; } /* no app's own: on the way between two it lies over both */
+:root, main > section, nav {
   --fall: rgb(var(--shade) / 0.74) 0%, rgb(var(--shade) / 0.714) 30%, rgb(var(--shade) / 0.635) 60%, rgb(var(--shade) / 0.572) 67%, rgb(var(--shade) / 0.45) 73%, rgb(var(--shade) / 0.3) 80%, rgb(var(--shade) / 0.154) 87%, rgb(var(--shade) / 0.044) 93%, rgb(var(--shade) / 0) 100%;
 }
 .about::before, nav::before { content: ""; position: absolute; z-index: -1; pointer-events: none; }
@@ -85,14 +103,18 @@ header {
   padding: calc(var(--pad) * 0.7 + env(safe-area-inset-top)) var(--pad) 0;
   pointer-events: none;
 }
-h1 { margin: 0; font-size: 1.5rem; font-weight: 750; letter-spacing: -0.02em; line-height: 1; }
-#motion {
+header button, nav { color: var(--ink); animation: var(--enter) both; } /* fades only, so the change costs the page nothing */
+h1 { margin: 0 auto 0 0; color: #f4f2ec; font: 700 1.75rem/1 "Vibes", var(--plain); letter-spacing: -0.03em; } /* the one thing that stays the same in every app */
+header button {
   pointer-events: auto;
-  display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; margin-inline-end: -0.75rem;
-  padding: 0; border: 0; background: none; color: inherit; cursor: pointer;
+  display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 0; background: none; cursor: pointer;
 }
-#motion svg { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-#motion .play { fill: currentColor; stroke-width: 1.6; }
+header button[hidden] { display: none; }
+header button:last-child { margin-inline-end: -1.1rem; } /* its bars, not its box, end on the margin */
+header button svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#motion .play, #sound .horn { fill: currentColor; }
+#sound[aria-pressed="true"], header button:hover { color: var(--accent); }
+#sound[aria-pressed="true"] .mute, #sound:not([aria-pressed="true"]) .waves { display: none; }
 [data-motion="on"] #motion .play, :root:not([data-motion="on"]) #motion .pause { display: none; }
 
 /* One app. */
@@ -133,20 +155,34 @@ main > section::after { /* the edge of the picture, faintly, and the two top cor
   margin: 0 var(--pad) var(--drop);
   color: inherit; text-decoration: none;
   font-size: clamp(1.875rem, 1.35rem + 1.5vw, 2.75rem); /* the name's size: --name is sized against it */
-  --text-size: clamp(0.9375rem, 0.9rem + 0.15vw, 1.0625rem);
 }
 .about::before { /* from the lower left corner of the screen: twice as wide and 1.6 times as tall as the caption */
   inset: calc(-0.6 * (100% + var(--drop))) calc(-1 * (100% + var(--pad))) calc(-1 * var(--drop)) calc(-1 * var(--pad));
   background: radial-gradient(ellipse 100% 100% at 0 100%, var(--fall));
 }
-.about h2 { /* the padding keeps an italic's overhang inside the box, so nothing that clips to the box cuts it */
-  margin: 0 -0.2em 0.28em 0; padding-inline-end: 0.2em;
-  font: var(--name); letter-spacing: var(--name-space); overflow-wrap: break-word;
+/* Its three lines of type stand two lines of small text apart, baseline to baseline, and at the same heights in every
+   app. Typefaces sit differently in their boxes, so the boxes are cut to the baseline (text-box). */
+.about h2 { /* the padding keeps overhanging letters inside the box, so nothing that clips to the box cuts them */
+  margin: -0.35em -0.2em calc(1.8 * var(--size) - 0.35em) calc(-1 * var(--name-in)); padding: 0.35em 0.2em 0.35em 0;
+  font: var(--name); letter-spacing: var(--name-space); text-box: trim-both cap alphabetic; overflow-wrap: break-word;
 }
-.about p { margin: 0; font-family: var(--text); font-size: var(--text-size); font-weight: 400; line-height: 1.42; text-wrap: pretty; }
-.about span { display: inline-block; margin-block-start: 0.7rem; font-family: var(--text); font-size: var(--text-size); font-weight: 500; }
-a.about span { font-weight: 650; padding-block-end: 0.16em; border-block-end: 0.125rem solid var(--accent); transition: border-color var(--quick); }
-a.about:hover span { border-color: currentColor; }
+.about p { margin: 0; font-family: var(--text); font-size: var(--size); font-weight: var(--weight); letter-spacing: var(--space); line-height: 1.42; text-wrap: balance; }
+.about span { position: relative; display: block; inline-size: fit-content; margin-block-start: 1.42em; padding-block-end: var(--foot); font-family: var(--text); font-size: var(--size); font-weight: var(--strong); letter-spacing: var(--space); line-height: 1.42; text-box: trim-end text alphabetic; }
+a.about span::after { content: ""; position: absolute; inset: auto 0 0; block-size: 0.125rem; background: var(--accent); }
+/* Under a hand: Watershed's line is a channel that fills with light from the left, and drains when the hand leaves.
+   Milky Way's is an orbit seen from the side, with a planet going round on it, which coasts to a stop and fades. The line is
+   drawn apart from the words: an animation on the words themselves would start their arrival again. */
+#watershed a span::after { background: linear-gradient(90deg, #fff3cf 45%, var(--accent) 55%) 100% 0 / 220% 100%; transition: background-position 900ms cubic-bezier(0.3, 0, 0.1, 1); }
+#watershed a:is(:hover, :focus-visible) span::after { background-position: 0 0; }
+#milky-way a span::after { block-size: 0.0625rem; }
+#milky-way a span::before { /* as wide as the line, with the planet at its left end */
+  content: ""; position: absolute; inset: auto 0.25rem -0.21875rem -0.25rem; block-size: 0.5rem;
+  background: radial-gradient(circle closest-side, #fff 30%, var(--accent) 60%, #0000) 0 0 / 0.5rem 100% no-repeat;
+  opacity: 0; transition: opacity var(--quick); animation: orbit 3200ms cubic-bezier(0.37, 0, 0.63, 1) infinite alternate paused;
+}
+#milky-way a:is(:hover, :focus-visible) span::before { opacity: 1; }
+[data-motion="on"] #milky-way a:is(:hover, :focus-visible) span::before { animation-play-state: running; }
+@keyframes orbit { to { translate: 100% 0; } }
 
 /* The list of apps: names at the lower right, in columns when there are many. */
 nav { position: fixed; z-index: 2; inset: auto var(--pad) calc(var(--pad) + env(safe-area-inset-bottom)) auto; }
@@ -159,13 +195,14 @@ nav ol {
   display: flex; flex-flow: column wrap; column-gap: 2rem;
   max-block-size: 28dvh; text-align: end;
 }
-nav a { display: block; padding: 0.22rem 0; color: inherit; text-decoration: none; font-size: 1rem; font-weight: 400; line-height: 1.3; white-space: nowrap; }
+nav a { display: block; padding-block: calc(0.5 * var(--size)) var(--foot); color: inherit; text-decoration: none; font: var(--weight) var(--size)/1.42 var(--text); text-box: trim-both cap alphabetic; letter-spacing: var(--space); white-space: nowrap; } /* its last baseline is level with the caption's */
+nav a:focus-visible { outline-offset: 2px; }
 nav a::before { /* marks the app on screen */
-  content: ""; display: inline-block; vertical-align: middle; block-size: 0.14em; inline-size: 0; margin-inline-end: 0;
-  background: var(--accent); transition: inline-size var(--quick), margin var(--quick);
+  content: ""; display: inline-block; vertical-align: middle; margin-inline-end: 0.6rem; border-radius: 1rem;
+  background: var(--accent);
 }
-nav a[aria-current] { font-weight: 700; }
-nav a[aria-current]::before { inline-size: 1.25rem; margin-inline-end: 0.6rem; }
+nav a[aria-current] { font-weight: var(--strong); }
+nav a[aria-current]::before { padding: calc(var(--mark-high) / 2) calc(var(--mark-wide) / 2); }
 nav a:hover { text-decoration: underline; text-underline-offset: 0.25em; }
 
 /* Narrow screens: the list becomes a row of marks under the text, one per app. */
@@ -178,9 +215,9 @@ nav a:hover { text-decoration: underline; text-underline-offset: 0.25em; }
   nav li:has([aria-current]) { inline-size: 3rem; }
   nav a { padding: 0.75rem 0; }
   nav a span { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* read aloud, not shown */
-  /* The marks are in the ink, the app on screen wider and at full strength. Not in its accent: one as deep as
-     Watershed's pink is no lighter than a half-shaded picture, and would not show against it. */
-  nav a::before, nav a[aria-current]::before { display: block; inline-size: 100%; block-size: 0.125rem; margin: 0; background: currentColor; opacity: 0.7; }
+  /* The marks are in the ink, the app on screen wider and at full strength. Not in its accent, which can be no lighter than a
+     half-shaded picture and would not show against it. */
+  nav a::before, nav a[aria-current]::before { display: block; inline-size: 100%; block-size: 0.125rem; margin: 0; padding: 0; background: currentColor; opacity: 0.7; }
   nav a[aria-current]::before { opacity: 1; }
 }
 
@@ -190,9 +227,11 @@ nav a:hover { text-decoration: underline; text-underline-offset: 0.25em; }
 [data-motion="on"] section:not(.landed) .about > *, [data-motion="on"] section:not(.landed) .about::before { opacity: 0; }
 [data-motion="on"] .landed .about::before { animation: appear 600ms cubic-bezier(0.2, 0, 0, 1) both; }
 [data-motion="on"] .landed .about h2 { animation: var(--arrive) both; }
-[data-motion="on"] .landed .about p { animation: appear 600ms 350ms cubic-bezier(0.2, 0, 0, 1) both; }
-[data-motion="on"] .landed .about span { animation: appear 600ms 500ms cubic-bezier(0.2, 0, 0, 1) both; }
+[data-motion="on"] .landed .about p { animation: var(--follow) both; animation-delay: 350ms; }
+[data-motion="on"] .landed .about span { animation: var(--follow) both; animation-delay: 600ms; }
 @keyframes appear { from { opacity: 0; } }
+@keyframes warm-in { from { opacity: 0; } }  /* the frame's change to each app: named apart, so moving between them plays it again */
+@keyframes cold-in { from { opacity: 0; } }
 @keyframes focus-in { from { opacity: 0; filter: blur(0.3em); } } /* nothing that sets the text again: see README.md */
 @keyframes flow-in { /* a soft edge crossing the name from the left */
   from { -webkit-mask: linear-gradient(90deg, #000 40%, #0000 60%) 100% 0 / 250% 100%; mask: linear-gradient(90deg, #000 40%, #0000 60%) 100% 0 / 250% 100%; }
@@ -231,7 +270,7 @@ nav { view-transition-name: apps; }
       inset: calc(-1 * var(--edge)) 0 auto; block-size: calc(var(--edge) + 14dvh);
       background:
         url("front.svg") 0 0 / calc(var(--edge) * 4) var(--edge) repeat-x,
-        linear-gradient(rgb(var(--shade)) calc(var(--edge) / 4), rgb(var(--shade) / 0)) 0 calc(var(--edge) * 0.75) / 100% calc(14dvh + var(--edge) / 4) no-repeat;
+        linear-gradient(var(--night) calc(var(--edge) / 4), transparent) 0 calc(var(--edge) * 0.75) / 100% calc(14dvh + var(--edge) / 4) no-repeat;
       transform-origin: 50% var(--edge); /* the join */
       animation: front linear both; animation-timeline: --app; animation-range: entry 0% entry 100%;
     }

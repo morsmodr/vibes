@@ -17,10 +17,11 @@
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="A river valley from the air, from the game Watershed">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="theme-color" content="#080c12">
+  <meta name="theme-color" content="#14160c">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="preload" href="fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+  <!-- The page's name and the first app's typefaces. The others' come when the browser gets to them. -->
+  <link rel="preload" href="fonts/vibes.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/newsreader-italic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/national-park.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -31,8 +32,11 @@
 <body>
   <header>
     <h1>vibes</h1>
-    <button id="motion" type="button" aria-label="Pause motion">
-      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path class="pause" d="M8 5v14M16 5v14"/><path class="play" d="M8 5l11 7-11 7Z"/></svg>
+    <button id="sound" type="button" aria-label="Sound" aria-pressed="false" hidden>
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path class="horn" d="M4 10v4h2.8l4.2 3.8V6.2L6.8 10Z"/><path class="waves" d="M15 9.2a4 4 0 0 1 0 5.6M17.7 6.5a7.8 7.8 0 0 1 0 11"/><path class="mute" d="M15.3 9.5l5 5M20.3 9.5l-5 5"/></svg>
+    </button>
+    <button id="motion" type="button" aria-label="Pause motion" hidden>
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path class="pause" d="M9.5 6.5v11M15.3 6.5v11"/><path class="play" d="M6.8 6.5l8.5 5.5-8.5 5.5Z"/></svg>
     </button>
   </header>
 
@@ -42,12 +46,13 @@
   <!--
     One section per app. To add an app, copy a section and change:
     - id, the name, the sentence, the link and what the link does
-    - accent: one colour from the app, and its voice in style.css
+    - its voice in style.css: typefaces, colours and how it moves
+    - its sound, data-sound (see README.md)
     - the picture and video, in a wide and a tall cut (see README.md), or a drawing
     Only the first section's picture has fetchpriority="high"; the rest have loading="lazy".
   -->
   <main>
-    <section id="watershed" style="--accent: #ff4f93">
+    <section id="watershed" data-sound="media/watershed.sound.js">
       <picture>
         <source media="(max-aspect-ratio: 3/4)" srcset="media/watershed-tall.avif?v=hw3-v7" type="image/avif">
         <source media="(max-aspect-ratio: 3/4)" srcset="media/watershed-tall.jpg?v=hw3-v7">
@@ -69,7 +74,7 @@
       </a>
     </section>
 
-    <section id="milky-way" style="--accent: #ffd28a">
+    <section id="milky-way" data-sound="media/milky-way.sound.js">
       <canvas data-draw="media/milky-way.js"></canvas>
       <a class="about" href="milky-way/">
         <h2>Milky Way</h2>

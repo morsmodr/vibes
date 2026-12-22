@@ -7,7 +7,8 @@ const STARS = 22000;
 const TILT = 1.12; // radians from face-on
 const ROLL = -0.42; // the disc crosses the screen on a slant
 const TURN = (2 * Math.PI) / 300; // one turn in five minutes
-const TONES = [[255, 215, 166], [243, 245, 255], [183, 204, 255], [255, 156, 194]]; // old stars, white, young blue, glowing gas
+const TONES = [[214, 222, 255], [240, 245, 255], [140, 180, 255], [120, 226, 255]]; // old stars, white, young blue, glowing gas: all on the cold side
+const COAST = 1.6; // seconds for the turn it arrives with to die down, and for it to follow the pointer: it has mass, and nothing to stop it
 const ALPHAS = [0.45, 0.7, 1];
 
 const f = (n) => n.toFixed(8);
@@ -21,7 +22,7 @@ uniform vec2 view, center; uniform float size;
 void main() {
   vec2 p = vec2(gl_FragCoord.x, view.y - gl_FragCoord.y) - center;
   float r = length(vec2(p.x * ${CR} + p.y * ${SR}, (p.y * ${CR} - p.x * ${SR}) / ${CT})) / size;
-  vec4 a = ${rgba(255, 226, 190, 0.5)}, b = ${rgba(255, 214, 176, 0.22)}, c = ${rgba(170, 186, 255, 0.09)}, d = ${rgba(150, 170, 255, 0)};
+  vec4 a = ${rgba(226, 236, 255, 0.5)}, b = ${rgba(150, 186, 255, 0.22)}, c = ${rgba(96, 140, 255, 0.11)}, d = ${rgba(70, 110, 255, 0)};
   vec4 haze = r < 0.07 ? mix(a, b, r / 0.07) : r < 0.3 ? mix(b, c, (r - 0.07) / 0.23) : mix(c, d, min(1.0, (r - 0.3) / 0.7));
   gl_FragColor = vec4(mix(vec3(6.0, 9.0, 20.0) / 255.0, haze.rgb, haze.a), 1.0);
 }`;
@@ -85,7 +86,8 @@ export default function milkyWay(canvas) {
     }
   }
 
-  let sky, shine, width = 0, height = 0, scale = 1, time = 0, last = 0, frame = 0;
+  let sky, shine, width = 0, height = 0, scale = 1, time = 0, last = 0, frame = 0, extra = 0;
+  const lean = [0, 0], toward = [0, 0]; // how far it has moved to the pointer, and how far it will
   function program(vertex, fragment, names) {
     const p = gl.createProgram();
     for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
@@ -116,8 +118,8 @@ export default function milkyWay(canvas) {
   function draw() {
     if (gl.isContextLost()) return;
     const wide = width > height;
-    const center = [width * (wide ? 0.6 : 0.5), height * (wide ? 0.4 : 0.36)];
     const size = Math.max(width, height) * (wide ? 0.7 : 0.62);
+    const center = [width * (wide ? 0.6 : 0.5) + lean[0] * size, height * (wide ? 0.4 : 0.36) + lean[1] * size];
     for (const { p, view, center: c, size: s } of [sky, shine]) {
       gl.useProgram(p);
       gl.uniform2f(view, width, height);
@@ -141,12 +143,20 @@ export default function milkyWay(canvas) {
   }
 
   function tick(now) {
-    time += Math.min(0.1, (now - last) / 1000);
+    const passed = Math.min(0.1, (now - last) / 1000), rest = Math.exp(-passed / COAST);
+    time += passed * (1 + extra);
+    extra *= rest;
+    for (const i of [0, 1]) lean[i] = toward[i] + (lean[i] - toward[i]) * rest;
     last = now;
     draw();
     frame = requestAnimationFrame(tick);
   }
 
+  addEventListener("pointermove", (event) => {
+    if (event.pointerType !== "mouse") return;
+    toward[0] = (event.clientX / innerWidth - 0.5) * 0.05;
+    toward[1] = (event.clientY / innerHeight - 0.5) * 0.05;
+  }, { passive: true });
   canvas.addEventListener("webglcontextlost", (event) => event.preventDefault());
   canvas.addEventListener("webglcontextrestored", () => { setup(); draw(); });
   new ResizeObserver(() => {
@@ -161,6 +171,7 @@ export default function milkyWay(canvas) {
     start() {
       if (frame) return;
       last = performance.now();
+      extra = 24; // it is still turning fast when you arrive
       frame = requestAnimationFrame(tick);
     },
     stop() {

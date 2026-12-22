@@ -1,4 +1,4 @@
-// Lists the apps, plays the one on screen and pauses the rest, and lets the visitor stop all motion.
+// Lists the apps, plays the one on screen and pauses the rest, and lets the visitor stop all motion and turn on sound.
 // Without this script the page still shows every app's picture, text and link.
 
 const root = document.documentElement;
@@ -34,8 +34,8 @@ for (const panel of panels) {
 function show() {
   root.dataset.motion = moving ? "on" : "off";
   button.setAttribute("aria-label", moving ? "Pause motion" : "Play motion");
-  root.style.setProperty("--accent", current.style.getPropertyValue("--accent"));
-  root.dataset.app = current.id; // the frame takes this app's ink and shade (style.css)
+  root.dataset.app = current.id; // the frame takes this app's voice (style.css), and a phone's bars its shade
+  document.querySelector("meta[name=theme-color]").content = `rgb(${getComputedStyle(current).getPropertyValue("--shade").trim().replace(/ /g, ", ")})`;
   const pictured = current.querySelector("img")?.complete !== false;
   for (const panel of panels) {
     const on = moving && panel === current;
@@ -107,10 +107,28 @@ if ("onscrollend" in window) {
   });
 }
 
+button.hidden = false; // without this script it would do nothing
 button.addEventListener("click", () => {
   moving = !moving;
   sessionStorage.setItem("motion", moving ? "on" : "off");
   show();
 });
+
+// Sound is off until asked for, every visit. Its code loads then too (sound.js).
+const speaker = document.getElementById("sound");
+let mixer, loud = false;
+function hear(on) {
+  loud = on;
+  speaker.setAttribute("aria-pressed", on);
+  if (!mixer) {
+    const context = new AudioContext(); // made in the press itself: Safari keeps one made any later silent
+    context.resume();
+    mixer = import("./sound.js").then((made) => made.default(context, panels, scrolled));
+  }
+  mixer.then((set) => set(loud && !document.hidden), () => { mixer = undefined; if (loud) hear(false); });
+}
+speaker.hidden = !window.AudioContext;
+speaker.addEventListener("click", () => hear(!loud));
+document.addEventListener("visibilitychange", () => { if (loud) hear(true); }); // quiet while another tab is in front
 
 show();
