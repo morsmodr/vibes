@@ -47,7 +47,8 @@ export function computeWallNormal() {
 }
 
 /** Samples the coupled filmSheet water field in world units (vertex-stage varying). */
-export function sampleSubmerged(sheet: THREE.DataTexture) {
+export function sampleSubmerged(sheet: THREE.DataTexture | undefined, riverbed?: THREE.Node<"float">) {
+  if (!sheet) return riverbed ?? float(0);
   const p = positionWorld;
   const last = sheet.image.width - 1;
   const local = p.xz.add(last / 2);
@@ -55,10 +56,13 @@ export function sampleSubmerged(sheet: THREE.DataTexture) {
   const f = q.fract();
   const tap = (i: number, j: number) => textureLoad(sheet, ivec2(q.floor().add(vec2(i, j)))).r;
   const d = mix(mix(tap(0, 0), tap(1, 0), f.x), mix(tap(0, 1), tap(1, 1), f.x), f.y);
-  const valid = smoothstep(last / 2, last / 2 + 3, p.x.abs().max(p.z.abs())).oneMinus();
   // Evaluate in the vertex stage. The terrain fragment shader already
   // uses the full portable budget of sixteen sampled textures.
-  return smoothstep(0.014, 0.19, varying(d)).mul(valid);
+  const live = smoothstep(0.014, 0.19, varying(d));
+  if (!riverbed) return live;
+  // The first two outer rows still sample individual edge cells. Blend
+  // into the continuing channel as the rows fan out to a shared control.
+  return mix(live, riverbed, smoothstep(last / 2, last / 2 + 6, p.x.abs().max(p.z.abs())));
 }
 
 function evalGroundSurface(
@@ -73,15 +77,6 @@ function evalGroundSurface(
   // RVT bakes must be strictly clear-sky (storm = 0) so scissored patches during rain
   // never double-darken or leave permanent storm scars after the weather clears.
   const stormFactor = forRvtBake ? float(0) : storm;
-  // The two bank meshes use different sources of soil and sub-cell detail.
-  // Sample the same coupled water field in world units on both. Interpolate
-  // manually because filterable R32F is optional on WebGPU.
-  let submerged: THREE.Node<"float"> = float(0);
-  if (sheet) {
-    submerged = sampleSubmerged(sheet);
-    if (!forRvtBake) wet = wet.max(submerged.mul(0.82));
-    shore = shore.max(submerged);
-  }
   const close = forRvtBake
     ? (beyond ? smoothstep(145, 520, length(p.xz)).oneMinus() : float(0.85))
     : smoothstep(145, 520, length(p.sub(cameraPosition))).oneMinus();
@@ -94,14 +89,19 @@ function evalGroundSurface(
   // Keep the outer rock and the edge shared with the range untouched.
   const border = uv().sub(0.5).abs();
   // Filter out cell-scale jitter before interpolating the warp. Pack the
-  // broad warp, outer dry mask, and plant breeze into one vertex varying to
+  // warp, dry interior or downstream bed, and breeze into one varying to
   // stay well inside WebGPU's inter-stage location budget.
   const broad = varying(vec4(
     texture(field, basinUV).level(float(1)).r.sub(0.5),
     texture(field, p.xz.mul(0.0031)).level(float(1)).r.sub(0.5),
-    beyond ? float(0) : smoothstep(0.433, 0.5, border.x.max(border.y)).oneMinus(),
+    beyond ? attribute("riverbed", "float") : smoothstep(0.433, 0.5, border.x.max(border.y)).oneMinus(),
     !forRvtBake && occlusion && !beyond ? plantBreeze(p.xz, clock, storm).length() : float(0),
   ));
+  const submerged = sampleSubmerged(sheet, beyond ? broad.z : undefined);
+  if (sheet || beyond) {
+    if (!forRvtBake) wet = wet.max(submerged.mul(0.82));
+    shore = shore.max(submerged);
+  }
   const valley = broad.xy;
   const wash = valley.x, spur = valley.y;
   const reach = p.xz.add(valley.mul(17));

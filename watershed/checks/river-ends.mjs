@@ -6,7 +6,7 @@ import { kernel } from "../src/reach/kernel.ts";
 import { outfalls } from "../src/reach/outfalls.ts";
 import { couple } from "../src/reach/year.ts";
 import { withSurveyKernel } from "../src/sim.ts";
-import { extendWater, valleyFloor } from "../src/view/downstream.ts";
+import { extendWater, riverbedMask, valleyFloor } from "../src/view/downstream.ts";
 import { gridGeometry } from "../src/view/grid.ts";
 import { landscapeSeed } from "../src/view/landscape.ts";
 import { wetTiles } from "../src/view/wetTiles.ts";
@@ -57,6 +57,30 @@ function check(id) {
     assert(reach.lips.some(l => l.index === o.control && l.side === o.side && l.crest < o.level));
     assert(fixed.includes(o.control));
     assert(fixed.includes(face(o.side, o.first, pad)));
+    // A full row switching to the same source at the same distance
+    // painted a straight depth break even in a single unbranched river.
+    const along = i => (o.side < 2 ? position.getX(i) : position.getZ(i)) * (o.side % 2 ? 1 : -1);
+    let first = width ** 2;
+    while (first < position.count && (sourceCell.getX(first) !== o.control || along(first) <= (width - 1) / 2 + 4)) first++;
+    assert(first < position.count, "missing downstream samples");
+    const row = Array.from({ length: o.last - o.first + 1 }, (_, i) => along(first + i));
+    assert(Math.max(...row) > Math.min(...row), id + " straight transition to shared depth");
+    // Each permanent mouth must carry its gravel through the six-unit
+    // fade of the simulated sheet, even with a dry divide or a tall hill.
+    for (const { center } of o.mouths) {
+      const bank = new Uint8Array(1);
+      const level = new Float32Array(1);
+      for (const distance of [0, 2, 3, 4, 6]) {
+        const axis = (o.side % 2 ? 1 : -1) * ((width - 1) / 2 + distance);
+        const cross = center - 127.5;
+        const [x, z] = o.side < 2 ? [axis, cross] : [cross, axis];
+        level[0] = -Infinity;
+        const floor = valleyFloor(outlets, x, z, 22, bank, 0, level);
+        assert.equal(floor, valleyFloor(outlets, x, z, 22, bank, 0), "material changed the bed");
+        assert.equal(riverbedMask(level[0], floor), distance ? 1 : 0, id + " discontinuous bed at " + distance);
+        assert.equal(riverbedMask(level[0], o.level + 1), 0, "wet hill above outlet");
+      }
+    }
   }
   // Trace each of the three wet throats across the surrounding terrain.
   // A distant lake alone must not hide a land bridge at its near shore.

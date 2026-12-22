@@ -1,12 +1,12 @@
 import { filmSheet, surfaces } from "./scene.ts";
 import type { Outlet } from "../reach/outfalls.ts";
 import { at, pad } from "../reach/domain.ts";
-import { valleyFloor } from "./downstream.ts";
+import { riverbedMask, valleyFloor } from "./downstream.ts";
 import { subdivide } from "./subdivide.ts";
 import { balance, bearing, warmth } from "./light.ts";
 import { horizon } from "./horizon.ts";
 import { basin, key } from "./place.ts";
-import { float, positionWorld, smoothstep, texture } from "three/tsl";
+import { attribute, float, positionWorld, smoothstep, texture } from "three/tsl";
 import { ground, groundRvtBake, sampleSubmerged } from "./ground.ts";
 import type { Allocation } from "./allocate.ts";
 import { CompactedMeshIndex, FastFrustum } from "../engine/cull.ts";
@@ -51,11 +51,14 @@ export function createRanges(
   // one vertex and two faces. Never discard the seam on larger grids.
   const capacity = Math.max(count, 96000);
   const banks = new Uint8Array(capacity);
+  // Reuse the waterline buffer for the channel mask after smoothing.
+  const riverbed = new Float32Array(capacity).fill(-Infinity);
   const pos = new THREE.BufferAttribute(new Float32Array(capacity * 3), 3);
   const colors = new THREE.BufferAttribute(new Float32Array(capacity * 3), 3);
   const IndexArray = capacity <= 65535 ? Uint16Array : Uint32Array;
   const indices = new IndexArray(3 * (2 * capacity - width - 4 * rings.at(-1)!.side));
   const geometry = new THREE.BufferGeometry();
+  geometry.userData.horizon = true;
   const color = new THREE.Color();
   const grass = new THREE.Color(basin ? "#b6703e" : "#738d61"), rock = new THREE.Color(basin ? "#a95f45" : "#586e6c");
 
@@ -125,7 +128,7 @@ export function createRanges(
         h = THREE.MathUtils.lerp(bank, h, t) + rise * (1.4 + 9 * spur) * (1 - swale);
       }
     }
-    if (outlets && d > pad) h = valleyFloor(outlets, x, z, h, banks, index);
+    if (outlets && d > pad) h = valleyFloor(outlets, x, z, h, banks, index, riverbed);
     pos.setXYZ(index, x, h, z);
     color.copy(grass).lerp(rock, THREE.MathUtils.smoothstep(d, 0, 220));
     const high = THREE.MathUtils.smoothstep(h, 48, 92);
@@ -238,6 +241,10 @@ export function createRanges(
         * THREE.MathUtils.smoothstep(d, 0, 20);
       pos.setY(i, pos.getY(i) + amount * sums[i] / weights[i]);
     }
+    // Classify the finished bed, including vertices added during refinement.
+    for (let i = 0; i < count; i++) riverbed[i] = riverbedMask(riverbed[i], pos.getY(i));
+    riverbed.fill(0, count);
+    geometry.setAttribute("riverbed", new THREE.BufferAttribute(riverbed, 1));
     geometry.setAttribute("exposure", new THREE.BufferAttribute(relief, 1));
   }
   geometry.setAttribute("position", pos);
@@ -280,8 +287,10 @@ export function createRanges(
       { halfExtent: 512, resolution: 2048 },
       { halfExtent: outerHalf, resolution: 1024 },
     ]);
-    const activeSheet = sheet ?? filmSheet;
-    const liveWet = activeSheet ? damp.r.max(sampleSubmerged(activeSheet).mul(0.82)) : damp.r;
+    // The cache holds gravel pigment. Apply the same live darkening on
+    // both sides of the culling split without rebaking during play.
+    const submerged = sampleSubmerged(sheet ?? filmSheet, attribute("riverbed", "float"));
+    const liveWet = damp.r.max(submerged.mul(0.82));
     rangesRvtMat = createRangesRvtMaterial(rangesRvt, liveWet);
     const mats = makeRvtBakeMaterials(() => groundRvtBake(float(0), damp.g, beyond, undefined, sheet));
     rangeBakeA = mats.albedoMat;
@@ -314,6 +323,7 @@ export function createRanges(
     const rvtLive = new Uint32Array(culler.totalIndices);
     const rvtIndexAttr = new THREE.BufferAttribute(rvtLive, 1);
     const rvtGeo = new THREE.BufferGeometry();
+    rvtGeo.userData.horizon = true;
     for (const [name, attr] of Object.entries(geometry.attributes)) rvtGeo.setAttribute(name, attr);
     rvtGeo.setIndex(rvtIndexAttr);
     rvtGeo.setDrawRange(0, 0);

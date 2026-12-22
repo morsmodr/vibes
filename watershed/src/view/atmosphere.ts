@@ -171,22 +171,29 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   const clip = cameraProjectionMatrix.mul(vec4(view.xyz, 1));
   material.vertexNode = clip.setZ(clip.w);
   const useSkyCache = !!scene.userData.quality?.cull;
+  // Choose once when building the graph. The dome and the last layer of
+  // haze must see the same sky, including cloud cover over the solar disc.
+  let skyAlong: (dir: THREE.Node<"vec3">) => THREE.Node<"vec3"> = cloudBank;
   if (useSkyCache) {
     const skyCache = createSkyDomeCache((r) => cloudBankLayers(r, false));
-    const dir = normalize(positionLocal);
-    const lut = skyCache.sampleRay(dir);
-    // Reconstruct the sharp solar disc analytically at native screen resolution,
-    // modulated by the baked 4-layer cloud transmittance stored in lut.a.
-    const radius = length(dir.sub(lowSun));
-    const disc = smoothstep(photographic ? 0.005 : 0.011, photographic ? 0.008 : 0.018, radius).oneMinus();
-    material.colorNode = lut.rgb.add(disc.mul(lut.a).mul(sunshine));
-    scene.userData.updateSky = (renderer: THREE.WebGPURenderer, camera: THREE.Camera, cinematic = false) =>
-      skyCache.update(renderer, clock.value, storm.value, clearing.value, sky, camera.position, cinematic);
+    skyAlong = (dir) => {
+      const lut = skyCache.sampleRay(dir);
+      const radius = length(dir.sub(lowSun));
+      const disc = smoothstep(photographic ? 0.005 : 0.011, photographic ? 0.008 : 0.018, radius).oneMinus();
+      return lut.rgb.add(disc.mul(lut.a).mul(sunshine));
+    };
+    const cachedSun = lowSun.value.clone();
+    scene.userData.updateSky = (renderer: THREE.WebGPURenderer, camera: THREE.Camera, cinematic = false) => {
+      if (!cachedSun.equals(lowSun.value)) {
+        cachedSun.copy(lowSun.value);
+        skyCache.invalidate();
+      }
+      return skyCache.update(renderer, clock.value, storm.value, clearing.value, sky, camera.position, cinematic);
+    };
     scene.userData.invalidateSky = () => skyCache.invalidate();
     scene.userData.disposeSky = () => skyCache.dispose();
-  } else {
-    material.colorNode = cloudBank(normalize(positionLocal));
   }
+  material.colorNode = skyAlong(normalize(positionLocal));
   const dome = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), material);
   dome.frustumCulled = false;
   dome.renderOrder = 1000;
@@ -261,8 +268,20 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   // Keep narrow shafts at pixel scale while interpolating the broader haze.
   // Carry the broad haze colour and opacity in one interpolated value.
   const bank = varying(vec4(cool, mix(haze, float(1), lowMist.add(curtain).add(vapour).min(1))));
-  const veil = mix(bank.rgb, amber, light.mul(1.85).min(1));
+  // Retain separation on lower slopes without darkening peaks, storms or
+  // raking sunlight. Finish the transition before the outer mesh ends.
+  const foothill = smoothstep(325, 645, distance).mul(height.oneMinus())
+    .mul(smoothstep(0.035, 0.23, away)).mul(storm.oneMinus());
+  const diffuse = bank.rgb.mul(foothill.mul(-0.32).add(1));
+  const tint = mix(diffuse, amber, light.mul(1.85).min(1));
   const opacity = mix(bank.a, float(1), light.min(1));
-  scene.fogNode = fog(veil, opacity);
-  sceneAir.set(scene, { veil: vec4(veil, opacity), dome });
+  // Only the outer ranges reach the sky. Select at shader construction
+  // so playable Basin terrain stays within its 16 fragment textures.
+  const veil = Fn((builder) => {
+    const local = vec4(tint, opacity);
+    if (!builder.geometry.userData.horizon) return local;
+    return mix(local, vec4(skyAlong(ray), 1), smoothstep(625, 1100, distance));
+  })();
+  scene.fogNode = fog(veil.rgb, veil.a);
+  sceneAir.set(scene, { veil, dome });
 }

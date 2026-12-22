@@ -1,7 +1,7 @@
 import "./style.css";
 import { liveDetail } from "./view/liveDetail.ts";
 import { contacts } from "./view/high-water/contact.ts";
-import { createLand as filmLand } from "./view/filmLand.ts";
+import { createLand } from "./view/filmLand.ts";
 import { returnLight, surfaceRecipe } from "./view/sunbreak.ts";
 import { action, change, valid, type Start, type Plan } from "./reach/plan.ts";
 import type { State } from "./reach/season.ts";
@@ -25,7 +25,7 @@ import { rainAt, SEASON_SECONDS, type Phase } from "./weather.ts";
 import { MAX_RAIN } from "./hud/year.ts";
 import { type Quality } from "./view/quality.ts";
 import { createStage, SIZE } from "./view/stage.ts";
-import { createLand, floatTexture, type Land } from "./view/studyLand.ts";
+import { floatTexture, type Land } from "./view/studyLand.ts";
 import { createWater, currentTexture } from "./view/water.ts";
 import { createBirds } from "./view/birds.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";
@@ -333,8 +333,9 @@ function workerSim() {
       const tex = (depthTex = floatTexture(n, depthData));
       terrain = msg.terrain;
 
-      land = WEBGPU ? filmLand(scene,n,CELL,terrain,mesh,outer,original,msg.outlets,depth)
-        : createLand(scene, n, CELL, terrain, mesh, outer, original, msg.outlets);
+      // Both backends need the coupled depth at the bank and on the
+      // outer apron. The smaller marker grid stops before the outlets.
+      land = createLand(scene, n, CELL, terrain, mesh, outer, original, msg.outlets, depth);
       original = undefined;
       land.prepareGround();
       const water = createWater(

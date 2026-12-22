@@ -28,7 +28,7 @@ function profile(o: Outlet, d: number) {
 }
 
 // Mark the banks for local edge splits while sampling the range mesh.
-export function valleyFloor(outlets: Outlet[], x: number, z: number, height: number, banks: Uint8Array, index: number) {
+export function valleyFloor(outlets: Outlet[], x: number, z: number, height: number, banks: Uint8Array, index: number, bedLevel?: Float32Array) {
   const outside = Math.max(Math.abs(x), Math.abs(z)) - edge;
   if (outside <= 0 || outside >= 160) return height;
   let cutBed = height, bankTop = height, open = 0;
@@ -43,6 +43,10 @@ export function valleyFloor(outlets: Outlet[], x: number, z: number, height: num
     const shore = Math.sin(d * 0.31 + along * 0.17) + 0.6 * Math.sin(along * 0.35 - d * 0.21);
     const bank = across - span * (lerp(0.94, 0.72, smoothstep(d, 6, 26)) + 0.065 * shore);
     if (bank >= 54 || d >= end + 35) continue;
+    // Record the resting waterline only within the rendered strip. The
+    // smoothed floor will decide which shelves and islands sit above it.
+    if (bedLevel && across <= span && d <= end + 10)
+      bedLevel[index] = Math.max(bedLevel[index], o.level - fall);
     if (bank < 7 && bank > -12 && d < end + 8) banks[index] = 1;
     // Ease distant banks into the hills farther back than the throat.
     const approach = lerp(joined ? 16 : 6, 38 + 7 * shore, smoothstep(bank, 0, 15));
@@ -93,6 +97,12 @@ export function valleyFloor(outlets: Outlet[], x: number, z: number, height: num
   return cutBed + (bankTop - height) * (1 - open);
 }
 
+// A mineral bed can remain exposed at low flow. Only the water mesh
+// shows current inundation. Keep raised divides between mouths dry.
+export function riverbedMask(level: number, floor: number) {
+  return smoothstep(level - floor, -0.12, 0.15);
+}
+
 export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
   const p = grid.getAttribute("position");
   const strips: { start: number; end: number; control: number; controls: number[] }[] = [];
@@ -107,18 +117,18 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
       const length = outlet ? profile(outlet, 0).end + 10 : 22;
       for (let d = 2; d <= length; d += outlet && d < 36 ? 2 : 4) {
         const row = [];
-        // Keep the two local rows, then fan the first lake samples out
+        // Keep the two local rows, then fan the first shared samples out
         // past the shallows. Interpolating across a single uniform row
         // drew a straight colour break through every channel.
-        const lake = outlet && outlet.mouths.length > 1 && d > 4 && d < 32;
-        const common = outlet && !lake ? profile(outlet, d) : undefined;
+        const fan = outlet && d > 4 && d < 32;
+        const common = outlet && !fan ? profile(outlet, d) : undefined;
         for (let i = 0; i < previous.length; i++) {
           let distance = d;
-          if (lake) {
+          if (fan) {
             const wave = Math.sin((first + i) * 0.143 + side);
             distance += (6 + 3.5 * wave) * (32 - d) / 26;
           }
-          const section = lake ? profile(outlet, distance) : common;
+          const section = fan ? profile(outlet, distance) : common;
           const axis = (edge + distance) * (side % 2 ? 1 : -1);
           const cross = section ? section.center + section.span * (2 * i / (last - first) - 1) : first + i - half;
           const dy = section ? -section.fall : -0.024 * d;

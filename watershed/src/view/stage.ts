@@ -189,12 +189,18 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   };
   scene.userData.invalidateShadows = () => { sun.shadow.needsUpdate = true; };
 
-  function resize() {
+  let ratioPending = false;
+  function updateRatio() {
+    ratioPending = false;
     const w = innerWidth, h = innerHeight;
     if (useAdaptive) budget?.resize();
     else if (quality.gameplay) renderer.setPixelRatio(nativeRatio(w,h,devicePixelRatio,quality.limit,
       (renderer.backend as {device?:GPUDevice}).device?.limits.maxTextureDimension2D ?? 8192));
     else renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  }
+  function resize() {
+    updateRatio();
+    const w = innerWidth, h = innerHeight;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -208,7 +214,10 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       if (!budget) budget = frameBudget(renderer, quality.limit, false);
       else budget.reset();
     }
-    resize();
+    // A mode change keeps the viewport and projection. Three already
+    // resizes when the pixel ratio changes. Calling setSize again also
+    // clears unchanged canvases between the input event and the next draw.
+    ratioPending = true;
     if (sun.shadow.mapSize.x !== quality.shadows || sun.shadow.mapSize.y !== quality.shadows) {
       sun.shadow.mapSize.set(quality.shadows, quality.shadows);
       sun.shadow.needsUpdate = true;
@@ -350,6 +359,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       fly?.();
       // The overlap is temporary. Sampling it as gameplay pressure
       // resizes the backing store right as the title passes overhead.
+      if (ratioPending) updateRatio();
       if (!fly && useAdaptive) budget?.sample(performance.now());
       allocated?.frame(camera, scene.userData.fullDetail);
       renderer.render(scene, camera);
