@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { nativeRatio, preset } from "../src/view/quality.ts";
+import { configure, nativeRatio, preset } from "../src/view/quality.ts";
+import { frameBudget } from "../src/view/resolution.ts";
 import { interval, mergeWake, surface } from "../src/view/flowDetail.ts";
 import { STEPS_PER_SECOND } from "../src/game.ts";
 import { RULE_STEPS } from "../src/tuning.ts";
@@ -53,4 +54,73 @@ test("Dropping render packets cannot change the worker surface or its inputs", (
   assert(history.at(-1)!.waves.length>0);
   assert(history.at(-1)!.wake.length>0);
   assert.deepEqual(f,original);
+});
+
+test("Live quality configuration switches cleanly between Performance and Cinematic on WebGPU", () => {
+  const perf = configure(true, "performance");
+  assert.equal(perf.mode, "performance");
+  assert.equal(perf.shadows, 2048);
+  assert.equal(perf.full, false);
+  assert.equal(perf.adaptive, true);
+  assert.equal(perf.waves, false);
+  assert.equal(perf.photographic, true);
+  assert.equal(perf.cull, true);
+
+  const cin = configure(true, "cinematic");
+  assert.equal(cin.mode, "cinematic");
+  assert.equal(cin.shadows, 4096);
+  assert.equal(cin.full, true);
+  assert.equal(cin.adaptive, false);
+  assert.equal(cin.waves, true);
+  assert.equal(cin.photographic, true);
+  assert.equal(cin.cull, true);
+
+  // WebGL2 always stays in performance compatibility mode.
+  const gl = configure(false, "cinematic");
+  assert.equal(gl.mode, "performance");
+  assert.equal(gl.full, false);
+  assert.equal(gl.cull, false);
+});
+
+test("Adaptive resolution starts native on WebGPU and keeps adapted scale across minor resizes", () => {
+  let ratio = 0;
+  const stub = { setPixelRatio(r: number) { ratio = r; } } as unknown as Parameters<typeof frameBudget>[0];
+  const g = globalThis as unknown as { innerWidth: number; innerHeight: number; devicePixelRatio: number };
+  const prev = { w: g.innerWidth, h: g.innerHeight, d: g.devicePixelRatio };
+  try {
+    g.innerWidth = 1600; g.innerHeight = 900; g.devicePixelRatio = 1;
+    const webgpu = frameBudget(stub, 1_440_000, false);
+    webgpu.resize();
+    assert.equal(webgpu.scale(), 1);
+    assert.equal(ratio, 1);
+    // Simulate sustained slow frames stepping down two levels (1 -> 0.86)
+    webgpu.sample(1000);
+    for (let i = 1; i <= 20; i++) webgpu.sample(1000 + i * 25);
+    const adapted = webgpu.scale();
+    assert(adapted < 1, "expected slow frames to step down");
+    // Minor resize (e.g. mobile address bar) must preserve adapted scale
+    g.innerHeight = 860;
+    webgpu.resize();
+    assert.equal(webgpu.scale(), adapted);
+    // Gradual multi-step window drag shrinking >25% cumulatively reclaims full sharpness
+    for (const [w, h] of [[1520, 820], [1440, 780], [1320, 740], [1200, 680]]) {
+      g.innerWidth = w; g.innerHeight = h;
+      webgpu.resize();
+    }
+    assert.equal(webgpu.scale(), 1);
+    // Explicit reset() restores native scale after stepping down
+    webgpu.sample(2000);
+    for (let i = 1; i <= 20; i++) webgpu.sample(2000 + i * 25);
+    assert(webgpu.scale() < 1);
+    webgpu.reset();
+    webgpu.resize();
+    assert.equal(webgpu.scale(), 1);
+    // WebGL2 conservative start still starts at 0.86 above 850k pixels
+    g.innerWidth = 1280; g.innerHeight = 800;
+    const webgl = frameBudget(stub, 1_024_000, true);
+    webgl.resize();
+    assert.equal(webgl.scale(), 0.86);
+  } finally {
+    g.innerWidth = prev.w; g.innerHeight = prev.h; g.devicePixelRatio = prev.d;
+  }
 });

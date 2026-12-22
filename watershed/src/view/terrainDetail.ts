@@ -8,10 +8,6 @@ import { Fn, If, Loop, Return, float, instanceIndex, max, select, storage, uint,
 import { TILE, joinTiles, type Tiles } from "./terrainDetail.build.ts";
 import { SHADOW_LAYER, type Allocation } from "./allocate.ts";
 
-/** Largest surface error allowed on screen, in canvas pixels. */
-const PIXELS = 1;
-const CINEMATIC_PIXELS = 0.45;
-
 export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
   const allocation = scene.userData.allocation as Allocation | undefined;
   if (!allocation) return;
@@ -42,10 +38,9 @@ export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
     worker.postMessage(job, [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports]);
   }
 
-  function start(tiles: Tiles, { lossless, view, add, counts, land }: Allocation) {
+  function start(tiles: Tiles, { view, add, counts, land }: Allocation) {
     const { side, versions, indices, starts, lengths, errors, floor, ceiling } = tiles;
     const count = full.index!.count, tileCount = side * side;
-    const pixelLimit = lossless ? CINEMATIC_PIXELS : PIXELS;
     // Start from the whole land so nothing is missing before the first pick.
     const drawn = new THREE.StorageBufferAttribute(new Uint32Array(full.index!.array), 1);
     const args = new THREE.IndirectStorageBufferAttribute(new Uint32Array([count, 1, 0, 0, 0]), 5);
@@ -97,7 +92,7 @@ export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number) {
           inside = inside ? inside.and(test) : test;
         }
         const nearest = max(lo.sub(view.eye), max(view.eye.sub(hi), vec3(0))).length();
-        const allowed = float(pixelLimit).mul(max(nearest, float(1))).div(view.pixels);
+        const allowed = view.pixelLimit.mul(max(nearest, float(1))).div(view.pixels);
         const v = uint(0).toVar();
         // Errors never fall as versions coarsen, so the last within the allowance is the coarsest.
         for (let k = 1; k < versions; k++)

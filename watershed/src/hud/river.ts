@@ -1,3 +1,4 @@
+import { preference, type Quality } from "../view/quality.ts";
 import { createValleyPicker } from "./valley.ts";
 import { icon } from "./icons.ts";
 import { yearPaths } from "./year.ts";
@@ -12,6 +13,7 @@ export function riverHud(
   retry: boolean,
   begin: () => void,
   inspect: (x: number, y: number) => void,
+  onSwitchGraphics?: (next: Quality, saved: boolean) => void,
 ) {
   const title = m.daily ? "Year " + m.daily.year + (retry ? " · Retry" : "") : "Practice · " + m.level.seed;
   root.innerHTML = `
@@ -50,6 +52,7 @@ export function riverHud(
       </section>
     </section>
     <div id="message" role="status" hidden></div>
+    <div id="quality-toast" popover="manual" aria-hidden="true" data-mode="performance"><i aria-hidden="true"></i><span></span></div>
     <div id="debug" hidden></div>`;
   const el = (id: string) => root.querySelector<HTMLElement>("#" + id)!;
   const button = (id: string) => el(id) as HTMLButtonElement;
@@ -58,18 +61,29 @@ export function riverHud(
   };
   const start = button("begin");
   start.onclick = begin;
-  button("again").onclick = () => location.reload();
+  button("again").onclick = () => {
+    const url = new URL(location.href);
+    try {
+      const saved = localStorage.getItem(preference);
+      if (saved && saved === url.searchParams.get("quality")) url.searchParams.delete("quality");
+    } catch { /* private browsing */ }
+    if (url.href !== location.href) location.assign(url);
+    else location.reload();
+  };
   let phases: Phase[] = [],
     active = false,
+    playing = false,
     other: Score | null | undefined;
   let timer = 0,
+    qualityTimer = 0,
     guide = "";
   const day = m.daily ? "Year " + m.daily.year : "UTC";
   createValleyPicker(
     root,
     day,
-    () => active,
+    () => active || playing,
     () => {},
+    { onSwitchGraphics },
   );
   function showGuide() {
     if (guide) return set("prompt", guide);
@@ -87,6 +101,33 @@ export function riverHud(
     set("message", text);
     timer = window.setTimeout(() => (el("message").hidden = true), 3200);
   }
+  let qualityHideTimer = 0;
+  function qualityNotice(mode: Quality, saved: boolean) {
+    const toast = el("quality-toast");
+    clearTimeout(qualityTimer);
+    clearTimeout(qualityHideTimer);
+    const bankH = el("bank").offsetHeight;
+    toast.style.setProperty("--toast-bottom", `${Math.max(18, bankH + 10)}px`);
+    toast.dataset.mode = mode;
+    toast.querySelector("span")!.textContent =
+      (mode === "cinematic" ? "Cinematic graphics" : "Performance graphics") +
+      (saved ? "" : " · This visit only");
+    try {
+      if (typeof toast.showPopover === "function" && !toast.matches(":popover-open")) toast.showPopover();
+    } catch { /* fallback to fixed z-index */ }
+    // Ensure a frame boundary before flipping data-show so fade-in animates cleanly after showPopover.
+    requestAnimationFrame(() => {
+      toast.dataset.show = "true";
+    });
+    qualityTimer = window.setTimeout(() => {
+      delete toast.dataset.show;
+      qualityHideTimer = window.setTimeout(() => {
+        try {
+          if (typeof toast.hidePopover === "function" && toast.matches(":popover-open")) toast.hidePopover();
+        } catch { /* ignore */ }
+      }, 220);
+    }, 2200);
+  }
   function plan(p: Plan, locked = false) {
     const left = m.level.allowance - p.raised.length;
     active = p.site !== null || left !== m.level.allowance;
@@ -98,6 +139,7 @@ export function riverHud(
     showGuide();
   }
   function finish(g: State, control?: Score | null) {
+    active = playing = false;
     const score = g.result!;
     other = control;
     set("versus", comparison(score, other));
@@ -139,6 +181,7 @@ export function riverHud(
     plan,
     finish,
     notice,
+    qualityNotice,
     setYear(p: Phase[]) {
       phases = p;
       const paths = yearPaths(p);
@@ -154,6 +197,7 @@ export function riverHud(
       root.classList.toggle("storm", !g.ended && weather === "storm");
       set("grain", String(Math.floor(g.harvest)));
       set("safe", String(g.homes.filter((h) => !h.loss).length));
+      playing = g.mode === "playing" && !g.ended;
       if (g.mode === "playing") {
         el("commands").hidden = true;
         const message =

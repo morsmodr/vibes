@@ -24,6 +24,7 @@ export type ToWorker =
   | { type: "init"; request: number; practice: boolean }
   | { type: "buffer"; buffer: ArrayBuffer }
   | { type: "commit"; action: Start; contacts?: Body[] }
+  | { type: "detail"; contacts: Body[] | null }
   | { type: "pause"; hidden: boolean };
 
 export interface Stats {
@@ -223,6 +224,23 @@ function prepareRelief(seed: number): Promise<Float32Array | undefined> {
   });
 }
 
+function configureDetail(contacts: Body[] | null) {
+  if (!contacts || !world?.site) {
+    sampleDetail = undefined;
+    detail = undefined;
+    return;
+  }
+  const view = reachFrame();
+  const sample = surface(width, world.record?.seed ?? world.match.level.seed, contacts, world.site);
+  sampleDetail = (run) => {
+    if (run.played % interval) return;
+    view.depth.set(run.sim.depth);
+    if (pack) pack(view.packed);
+    else packReach(coupled.reach.sim, view.depth.buffer);
+    detail = sample(view, run.played);
+  };
+}
+
 async function receive(e: MessageEvent<ToWorker>) {
   const msg = e.data;
   if (msg.type === "init") {
@@ -271,21 +289,13 @@ async function receive(e: MessageEvent<ToWorker>) {
       post({ type: "notice", text: "Choose a valid crossing and foundations." });
       return;
     }
-    if (msg.contacts) {
-      const view = reachFrame();
-      const sample = surface(width,msg.action.seed,msg.contacts,world.site!);
-      sampleDetail = run => {
-        if (run.played % interval) return;
-        view.depth.set(run.sim.depth);
-        if (pack) pack(view.packed);
-        else packReach(coupled.reach.sim,view.depth.buffer);
-        detail = sample(view,run.played);
-      };
-    }
+    configureDetail(msg.contacts ?? null);
     sendPatch(world, section(world.site!));
     publish(world.record);
     startTime = windowStart = performance.now();
     tick();
+  } else if (msg.type === "detail" && world?.game.mode === "playing") {
+    configureDetail(msg.contacts);
   } else if (msg.type === "pause" && world?.game.mode === "playing") {
     if (msg.hidden && !pausedAt) {
       generation++;

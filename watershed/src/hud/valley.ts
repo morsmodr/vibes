@@ -1,4 +1,4 @@
-import { preference, requested as graphics } from "../view/quality.ts";
+import { preference, requested as graphics, type Quality } from "../view/quality.ts";
 import { basin, request, practice, requested } from "../view/place.ts";
 import { landscapeSeed } from "../view/landscape.ts";
 import { icon } from "./icons.ts";
@@ -32,7 +32,17 @@ const basinArt = `<svg viewBox="0 0 140 56" aria-hidden="true">
   <path fill="#efc48e" d="M76 42q-25 3-7 5t-11 9H42q39-6 24-8t10-6"/>
 </svg>`;
 
-export function createValleyPicker(root: HTMLElement, day: string, hasProgress: () => boolean, onChoose: () => void) {
+export interface ValleyPickerOptions {
+  onSwitchGraphics?: (next: Quality, saved: boolean) => void;
+}
+
+export function createValleyPicker(
+  root: HTMLElement,
+  day: string,
+  hasProgress: () => boolean,
+  onChoose: () => void,
+  options: ValleyPickerOptions = {},
+) {
   const dialog = document.createElement("dialog");
   dialog.id = "valley-picker";
   dialog.setAttribute("aria-labelledby", "picker-title");
@@ -65,58 +75,88 @@ export function createValleyPicker(root: HTMLElement, day: string, hasProgress: 
         </div>
         <p id="seed-help">Seeds open a tested valley in this landscape. Some share the same terrain.</p>
       </fieldset>
-      <div class="graphics">
-        <label for="quality">Graphics</label>
-        <select id="quality" aria-describedby="quality-note">
-          <option value="performance">Performance</option>
-          <option value="cinematic">Cinematic</option>
-        </select>
+      <div class="graphics-group">
+        <p id="graphics-label" class="group-label">Graphics</p>
+        <div class="mode-switch" role="radiogroup" aria-labelledby="graphics-label" aria-describedby="quality-note" data-selected="performance">
+          <span class="mode-thumb" aria-hidden="true"></span>
+          <label>
+            <input type="radio" name="quality" value="performance">
+            <span>Performance</span>
+          </label>
+          <label>
+            <input type="radio" name="quality" value="cinematic">
+            <span>Cinematic</span>
+          </label>
+        </div>
+        <p id="quality-note" role="status"></p>
       </div>
-      <p id="quality-note" role="status"></p>
-      <button type="button" id="apply-quality" hidden>Reopen with these graphics</button>
       <p id="leave-warning" hidden>Switching valleys ends your current year.</p>
       <button class="go" id="open-valley" type="submit">Open valley</button>
     </form>`;
   root.append(dialog);
 
-  const quality = dialog.querySelector<HTMLSelectElement>("#quality")!;
+  const modeSwitch = dialog.querySelector<HTMLElement>(".mode-switch")!;
+  const qualityRadios = [...dialog.querySelectorAll<HTMLInputElement>('input[name="quality"]')];
   const note = dialog.querySelector<HTMLElement>("#quality-note")!;
-  const apply = dialog.querySelector<HTMLButtonElement>("#apply-quality")!;
-  let next = graphics;
-  function explain() {
-    const fallback = document.documentElement.dataset.backend === "webgl2";
-    quality.disabled = fallback;
-    quality.value = fallback ? "performance" : next;
-    apply.hidden = fallback || next===graphics || hasProgress();
-    note.textContent = fallback ? "WebGL2 uses Performance. Cinematic requires WebGPU."
-      : next!==graphics ? "Saved for the next valley." :
-      next==="cinematic" ? "Full detail and river wakes. Uses more power." : "Adjusts detail for smoother motion.";
-  }
-  quality.onchange = () => {
-    next = quality.value==="cinematic" ? "cinematic" : "performance";
-    explain();
-    try { localStorage.setItem(preference,next); }
-    catch { note.textContent = "This browser cannot save preferences. Applies on reopening here."; }
-  };
-  apply.onclick = () => {
-    if (hasProgress()) return;
-    const url = new URL(location.href);
-    url.searchParams.set("quality",next);
-    location.assign(url);
-  };
+  const leaveWarning = dialog.querySelector<HTMLElement>("#leave-warning")!;
+  let active: Quality = graphics;
+  let storageBlocked = false;
   const form = dialog.querySelector("form")!;
   const seed = dialog.querySelector<HTMLInputElement>("#seed")!;
   const open = dialog.querySelector<HTMLButtonElement>("#open-valley")!;
   const select = () => form.querySelector<HTMLInputElement>("input[name=landscape]:checked")!.value;
+
+  function explain() {
+    const fallback = document.documentElement.dataset.backend === "webgl2";
+    const forcedCpu = new URLSearchParams(location.search).has("cpu");
+    const activeChoice: Quality = fallback ? "performance" : active;
+    modeSwitch.dataset.selected = activeChoice;
+    modeSwitch.dataset.disabled = String(fallback);
+    modeSwitch.setAttribute("aria-disabled", String(fallback));
+    for (const radio of qualityRadios) {
+      radio.disabled = fallback;
+      radio.checked = radio.value === activeChoice;
+    }
+    note.textContent = fallback
+      ? (forcedCpu ? "Compatibility mode (?cpu). Cinematic needs WebGPU." : "Cinematic needs WebGPU, which is not available in this browser.")
+      : storageBlocked
+        ? "Active for this visit. This browser blocks saved preferences."
+        : activeChoice === "cinematic"
+          ? "Sharper shadows, live river wakes, and full native detail. Uses more power."
+          : "Smoother motion and lighter battery use. Adapts detail to keep 60 fps.";
+  }
+
   function validate() {
     const value = Number(seed.value);
-    // The first uint32 range is for ordinary seeds, the next for saved Basin keys.
     const valid = /^\d+$/.test(seed.value) && value < 2 ** 33;
-    seed.setCustomValidity(valid ? "" : "Enter a whole number from 0 to 8589934591.");
     const same = practice && valid && landscapeSeed(value, select()) === request;
+    seed.setCustomValidity(valid ? "" : "Enter a whole number from 0 to 8589934591.");
     open.disabled = same;
     open.textContent = same ? "Current valley" : "Open valley";
+    leaveWarning.hidden = !(hasProgress() && (!same || practice));
   }
+
+  for (const radio of qualityRadios) {
+    radio.onchange = () => {
+      if (!radio.checked) return;
+      const chosen: Quality = radio.value === "cinematic" ? "cinematic" : "performance";
+      if (chosen === active) return;
+      active = chosen;
+      storageBlocked = false;
+      try { localStorage.setItem(preference, active); }
+      catch { storageBlocked = true; }
+      explain();
+      options.onSwitchGraphics?.(active, !storageBlocked);
+    };
+  }
+
+  function applyUrlQuality(url: URL) {
+    let persisted = false;
+    try { persisted = localStorage.getItem(preference) === active; } catch { /* blocked */ }
+    if (persisted) url.searchParams.delete("quality");
+    else if (storageBlocked || url.searchParams.has("quality")) url.searchParams.set("quality", active);
+  }
+
   function navigate(daily: boolean) {
     const url = new URL(location.href);
     if (daily) {
@@ -126,11 +166,14 @@ export function createValleyPicker(root: HTMLElement, day: string, hasProgress: 
       url.searchParams.set("landscape", select());
       url.searchParams.set("seed", String(Number(seed.value)));
     }
-    if(url.searchParams.has("quality") || next!==graphics) url.searchParams.set("quality",next);
+    applyUrlQuality(url);
     location.assign(url);
   }
 
-  form.oninput = validate;
+  form.oninput = (event) => {
+    if ((event.target as HTMLElement | null)?.getAttribute("name") === "quality") return;
+    validate();
+  };
   form.onsubmit = event => {
     event.preventDefault();
     if (!open.disabled) navigate(false);
@@ -149,7 +192,6 @@ export function createValleyPicker(root: HTMLElement, day: string, hasProgress: 
       form.reset();
       explain();
       validate();
-      dialog.querySelector<HTMLElement>("#leave-warning")!.hidden = !hasProgress();
       dialog.showModal();
     };
   }

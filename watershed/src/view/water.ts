@@ -28,7 +28,8 @@ export function currentTexture(n: number) {
 const palette = lightPalette(basin);
 
 export function createWater(n: number, cell: number, terrainTex: THREE.DataTexture, depthAt: DepthAt,
-  current: THREE.DataTexture, apron = 12, outlets?: Outlet[], detail?: THREE.DataTexture, churn?: THREE.DataTexture) {
+  current: THREE.DataTexture, apron = 12, outlets?: Outlet[], detail?: THREE.DataTexture, churn?: THREE.DataTexture,
+  wavesOn?: THREE.Node<"float">) {
   const last = int(n - 1);
   const clampI = clamp as unknown as (v: IntNode, lo: IntNode, hi: IntNode) => IntNode; // the typings only allow floats
   const clampXY = (x: IntNode, y: IntNode) => [clampI(x, int(0), last), clampI(y, int(0), last)] as const;
@@ -61,8 +62,19 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   const bankLevel = select(weight.greaterThan(0.01), drop.min(-0.085), float(-2 * cell));
   // This signed correction moves only the drawn sheet. Keep physical depth
   // and the wet/dry test unchanged. Edge cells are silent by construction.
-  const corrected=detail ? d.add(textureLoad(detail,ivec2(x.mul(int(2)),y.mul(int(2)))).r
-      .mul(255).sub(128).mul(1/1024).mul(smoothstep(.12,.55,d))) : d;
+  const corrected = detail
+    ? (wavesOn
+        ? Fn(() => {
+            const h = d.toVar();
+            If(wavesOn.greaterThan(0), () => {
+              h.addAssign(textureLoad(detail, ivec2(x.mul(int(2)), y.mul(int(2)))).r
+                .mul(255).sub(128).mul(1/1024).mul(smoothstep(.12,.55,d)));
+            });
+            return h;
+          })()
+        : d.add(textureLoad(detail, ivec2(x.mul(int(2)), y.mul(int(2)))).r
+            .mul(255).sub(128).mul(1/1024).mul(smoothstep(.12,.55,d))))
+    : d;
   const offset = select(d.greaterThan(0.06), corrected, bankLevel);
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true });
   material.positionNode = vec3(positionLocal.x, ground.add(offset).add(positionLocal.y), positionLocal.z);
@@ -219,26 +231,30 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
       tilt.addAssign(ripple.mul(crestActivity.add(gust.mul(.23))).mul(resolved));
       tilt.addAssign(facets.gb.mul(.064).mul(storm).mul(open).mul(resolved));
     }
-    let froth:THREE.Node<"float">=float(0);
-    let entrained:THREE.Node<"float">=float(0);
+    const froth = float(0).toVar();
+    const entrained = float(0).toVar();
     if(detail){
-      const side=2*n-1;
-      const st=positionWorld.xz.mul(2/(cell*side)).add(.5);
-      const fetch=(a:number,b:number)=>texture(detail,st.add(vec2(a/side,b/side))).level(float(0));
-      const wet=smoothstep(.12,.55,vDepth).mul(smoothstep(0,1,reach).oneMinus());
-      const slope=vec2(fetch(-1,0).r.sub(fetch(1,0).r),fetch(0,-1).r.sub(fetch(0,1).r));
-      tilt.addAssign(slope.mul(255/(1024*cell)).mul(wet));
-      froth=fetch(0,0).g.mul(wet).mul(train.mul(.52).add(.48));
-      if(churn){
-        // The simulated parcels supply coverage. Two scales already moving
-        // with the local current tear its leading edge into strands.
-        const aeration=texture(churn,st).level(float(0)).g.mul(smoothstep(.09,.35,vDepth));
-        const lace=facets.r.mul(.46).add(wave.a.mul(.74)).add(stream.sub(.5).mul(.52));
-        const edge=smoothstep(.11,.72,aeration.add(lace.mul(aeration.sqrt())));
-        entrained=edge.mul(.95).max(aeration.mul(.18));
-        const breakSlope=facets.gb.mul(.40).add(flow.mul(wave.a.mul(.51)));
-        tilt.addAssign(breakSlope.mul(aeration).mul(resolved.mul(.65).add(.35)));
-      }
+      const applyDetail = () => {
+        const side=2*n-1;
+        const st=positionWorld.xz.mul(2/(cell*side)).add(.5);
+        const fetch=(a:number,b:number)=>texture(detail,st.add(vec2(a/side,b/side))).level(float(0));
+        const wet=smoothstep(.12,.55,vDepth).mul(smoothstep(0,1,reach).oneMinus());
+        const slope=vec2(fetch(-1,0).r.sub(fetch(1,0).r),fetch(0,-1).r.sub(fetch(0,1).r));
+        tilt.addAssign(slope.mul(255/(1024*cell)).mul(wet));
+        froth.assign(fetch(0,0).g.mul(wet).mul(train.mul(.52).add(.48)));
+        if(churn){
+          // The simulated parcels supply coverage. Two scales already moving
+          // with the local current tear its leading edge into strands.
+          const aeration=texture(churn,st).level(float(0)).g.mul(smoothstep(.09,.35,vDepth));
+          const lace=facets.r.mul(.46).add(wave.a.mul(.74)).add(stream.sub(.5).mul(.52));
+          const edge=smoothstep(.11,.72,aeration.add(lace.mul(aeration.sqrt())));
+          entrained.assign(edge.mul(.95).max(aeration.mul(.18)));
+          const breakSlope=facets.gb.mul(.40).add(flow.mul(wave.a.mul(.51)));
+          tilt.addAssign(breakSlope.mul(aeration).mul(resolved.mul(.65).add(.35)));
+        }
+      };
+      if (wavesOn) If(wavesOn.greaterThan(0), applyDetail);
+      else applyDetail();
     }
     const normal = normalize(vec3(tilt.x, 1, tilt.y));
     const reflection = reflect(view.negate(), normal);
@@ -338,7 +354,17 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
       const returnSky=storm.mul(.095).mul(rapid.oneMinus());
       const environment=mix(mix(cliffLight,skyReturn,returnSky),skyReturn,horizon);
       const mirror=mix(environment,foliage.mul(daylight.add(.38)),cover).mul(.82);
-      const pane=(detail ? windowReturn(reflection) : float(0)).mul(rapid.oneMinus()).mul(cover.oneMinus());
+      const paneReturn = float(0).toVar();
+      const contactShade = float(1).toVar();
+      if (detail) {
+        const applyNear = () => {
+          paneReturn.assign(windowReturn(reflection));
+          contactShade.assign(contact());
+        };
+        if (wavesOn) If(wavesOn.greaterThan(0), applyNear);
+        else applyNear();
+      }
+      const pane=paneReturn.mul(rapid.oneMinus()).mul(cover.oneMinus());
       const glass=vec3(2.5,1.25,.25).mul(pane).mul(reflectance).mul(film);
       const foamMix=sharedFoam.mul(R.white).clamp();
       const softened=mix(reflectance,reflectance.min(.66),storm.mul(.36).mul(rapid.oneMinus()));
@@ -348,7 +374,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
       // actual houses, trees and refracted bed, with its own contact shadows.
       if(output==="incident")return vec4(mirror.mul(softened).add(highlight),scatter.oneMinus());
       const surface=mix(body.pow(R.gamma).mul(R.depth+R.scatter),mirror,softened.div(opacity))
-        .add(highlight.div(opacity.max(.15))).mul(detail ? contact() : float(1)).add(glass);
+        .add(highlight.div(opacity.max(.15))).mul(contactShade).add(glass);
       return vec4(mix(surface,white,foamMix),mix(opacity,float(1),foamMix).mul(film));
     }
     return vec4(mix(water, white, foam), mix(opacity, float(1), foam).mul(film));

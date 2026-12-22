@@ -41,6 +41,15 @@ export function liveDetail(scene:T.Scene,n:number) {
       count=packet.wake.length+packet.waves.length;
       unpack(waves.data,churn.data,packet,d,n);
       waves.texture.needsUpdate=churn.texture.needsUpdate=true;
+    },
+    reset() {
+      tick=0;
+      count=0;
+      new Uint16Array(waves.data.buffer).fill(128);
+      new Uint16Array(churn.data.buffer).fill(128);
+      waves.texture.needsUpdate=churn.texture.needsUpdate=true;
+      plinth=house=undefined;
+      clearContact();
     }
   };
 }

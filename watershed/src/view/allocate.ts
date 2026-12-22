@@ -5,10 +5,13 @@
 // stay on SHADOW_LAYER for the cached shadow map, so shadows never depend
 // on where the camera was.
 import * as THREE from "three/webgpu";
-import { Fn, If, Return, atomicAdd, atomicStore, float, instanceIndex, mat4, max, min, storage, uint, uniform, uniformArray, vec3, vec4 } from "three/tsl";
+import { Fn, If, Return, atomicAdd, atomicStore, float, instanceIndex, mat4, max, min, select, storage, uint, uniform, uniformArray, vec3, vec4 } from "three/tsl";
 
 // Layer 1 is rain and smoke, which the main camera draws.
 export const SHADOW_LAYER = 2;
+/** Largest terrain surface error allowed on screen, in canvas pixels. */
+export const PIXELS = 1;
+export const CINEMATIC_PIXELS = 0.45;
 /** Instances whose radius covers fewer canvas pixels are not drawn. */
 const SMALLEST = 0.5;
 /** Instanced meshes worth culling: many static triangles, no per-instance data beyond matrix and colour. */
@@ -25,6 +28,10 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
     pixels: uniform(1),
     /** 1 draws everything, for comparisons. */
     full: uniform(0, "uint"),
+    /** 1 disables distance thinning (Cinematic lossless mode). */
+    lossless: uniform(lossless ? 1 : 0, "uint"),
+    /** Maximum terrain surface error in canvas pixels (0.45 Cinematic, 1.0 Performance). */
+    pixelLimit: uniform(lossless ? CINEMATIC_PIXELS : PIXELS),
     /** Third row of the view matrix: depth along the view is -(dot(row.xyz, p) + row.w). */
     depth: uniform(new THREE.Vector4()),
     plane: (k: number) => view.planes.element(k) as unknown as THREE.Node<"vec4">,
@@ -51,9 +58,8 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
       inside = inside ? inside.and(test) : test;
     }
     if (frustumOnly) return inside!;
-    if (lossless) return view.full.equal(uint(1)).or(inside!);
     const large = r.mul(view.pixels).greaterThanEqual(max(c.sub(view.eye).length(), float(1)).mul(SMALLEST));
-    return view.full.equal(uint(1)).or(inside!.and(large));
+    return view.full.equal(uint(1)).or(inside!.and(view.lossless.equal(uint(1)).or(large)));
   };
 
   /**
@@ -112,16 +118,15 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
       if (size) {
         c = column(3).xyz;
         r = float(0.85);
-        if (lossless) {
-          // Keep every non-cleared blade inside the frustum at full original size.
-          shown = size.element(instanceIndex).greaterThan(0).and(view.full.equal(uint(1)).or(inView(c, r, true)));
-        } else {
-          const depth = view.depth.xyz.dot(c).add(view.depth.w).negate();
-          const px = size.element(instanceIndex).mul(view.pixels).div(max(depth, float(0.1))).toVar();
-          const fade = min(px.sub(0.72).mul(1.67), float(1));
-          shown = px.greaterThan(0.72).and(inView(c, r, true));
-          drawn = mat4(column(0).mul(fade), column(1).mul(fade), column(2).mul(fade), column(3));
-        }
+        const isLossless = view.lossless.equal(uint(1));
+        const inFrustum = inView(c, r, true);
+        const depth = view.depth.xyz.dot(c).add(view.depth.w).negate();
+        const px = size.element(instanceIndex).mul(view.pixels).div(max(depth, float(0.1))).toVar();
+        const fade = select(isLossless, float(1), min(px.sub(0.72).mul(1.67), float(1)));
+        const shownFull = size.element(instanceIndex).greaterThan(0).and(view.full.equal(uint(1)).or(inFrustum));
+        const shownThin = px.greaterThan(0.72).and(inFrustum);
+        shown = isLossless.and(shownFull).or(isLossless.not().and(shownThin));
+        drawn = mat4(column(0).mul(fade), column(1).mul(fade), column(2).mul(fade), column(3));
       } else {
         c = m.mul(vec4(centre, 1)).xyz;
         r = radius.mul(max(column(0).xyz.length(), max(column(1).xyz.length(), column(2).xyz.length())));
@@ -170,7 +175,16 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
   /** Land tiles, once built: the version each drew this frame, and how long the build took. */
   const land: { side?: number; versions?: number; lengths?: Uint32Array; shown?: THREE.StorageBufferAttribute; ms?: number; workers?: number } = {};
   return {
-    lossless,
+    get lossless() {
+      return view.lossless.value === 1;
+    },
+    setLossless(on: boolean) {
+      const next = on ? 1 : 0;
+      if (view.lossless.value === next) return;
+      view.lossless.value = next;
+      view.pixelLimit.value = on ? CINEMATIC_PIXELS : PIXELS;
+      dirty = true;
+    },
     view,
     counts,
     land,

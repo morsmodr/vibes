@@ -1,4 +1,4 @@
-import { configure, nativeRatio } from "./quality.ts";
+import { configure, nativeRatio, type Quality } from "./quality.ts";
 import { daylight } from "./sunbreak.ts";
 import { compileShadows, compileOutput, pacePipelines, waitForDraw } from "./warmup.ts";
 import { bearing, pitch, warmth } from "./light.ts";
@@ -45,10 +45,11 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   await renderer.init();
   const fallback = !("isWebGPUBackend" in renderer.backend);
   if (!study && fallback) await yieldTask();
-  const quality = configure(!fallback);
+  let quality = configure(!fallback);
   const palette = quality.gameplay && quality.photographic;
-  const budget = integrated && !timed && quality.adaptive ? frameBudget(renderer, quality.limit, fallback) : undefined;
-  if (!budget) renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  let budget = integrated && !timed && quality.adaptive ? frameBudget(renderer, quality.limit, fallback) : undefined;
+  let useAdaptive = !!budget;
+  if (!useAdaptive) renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
@@ -190,12 +191,30 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
 
   function resize() {
     const w = innerWidth, h = innerHeight;
-    budget?.resize();
-    if (quality.full) renderer.setPixelRatio(nativeRatio(w,h,devicePixelRatio,quality.limit,
+    if (useAdaptive) budget?.resize();
+    else if (quality.gameplay) renderer.setPixelRatio(nativeRatio(w,h,devicePixelRatio,quality.limit,
       (renderer.backend as {device?:GPUDevice}).device?.limits.maxTextureDimension2D ?? 8192));
+    else renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+  }
+  function setQuality(next: Quality) {
+    if (fallback || quality.mode === next) return quality;
+    quality = configure(true, next);
+    scene.userData.quality = quality;
+    useAdaptive = integrated && !timed && quality.adaptive;
+    if (useAdaptive) {
+      if (!budget) budget = frameBudget(renderer, quality.limit, false);
+      else budget.reset();
+    }
+    resize();
+    if (sun.shadow.mapSize.x !== quality.shadows || sun.shadow.mapSize.y !== quality.shadows) {
+      sun.shadow.mapSize.set(quality.shadows, quality.shadows);
+      sun.shadow.needsUpdate = true;
+    }
+    allocated?.setLossless(quality.full);
+    return quality;
   }
   addEventListener("resize", resize);
   resize();
@@ -286,6 +305,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     scene,
     camera,
     controls,
+    setQuality,
+    resolutionScale: () => (useAdaptive ? budget?.scale() ?? 1 : 1),
     frameHomes(points: THREE.Vector3[]) { roofs = points; },
     /** Eases the sky and the sun toward the weather. rain is 0 when dry and 1 in a storm. */
     setRain(rain: number, dt: number) {
@@ -328,7 +349,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       fly?.();
       // The overlap is temporary. Sampling it as gameplay pressure
       // resizes the backing store right as the title passes overhead.
-      if (!fly) budget?.sample(performance.now());
+      if (!fly && useAdaptive) budget?.sample(performance.now());
       allocated?.frame(camera, scene.userData.fullDetail);
       renderer.render(scene, camera);
       if (timed || shown) void renderer.resolveTimestampsAsync("render");

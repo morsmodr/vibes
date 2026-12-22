@@ -15,7 +15,7 @@ import { landmarks, valleyMatch, request, integrated, key as SEED, practice as P
 import { STEPS_PER_SECOND } from "./game.ts";
 import { STEPS_PER_RUN_SECOND } from "./year.ts";
 import * as THREE from "three/webgpu";
-import { ivec2, textureLoad } from "three/tsl";
+import { ivec2, textureLoad, uniform } from "three/tsl";
 import { wetTiles } from "./view/wetTiles.ts";
 import { simulation } from "./view/startup.ts";
 import type { Stats, ToWorker } from "./sim.worker.ts";
@@ -23,6 +23,7 @@ import type { Comparison, UntouchedLoss } from "./comparison.worker.ts";
 import { type Rect } from "./terrain.ts";
 import { rainAt, SEASON_SECONDS, type Phase } from "./weather.ts";
 import { MAX_RAIN } from "./hud/year.ts";
+import { type Quality } from "./view/quality.ts";
 import { createStage, SIZE } from "./view/stage.ts";
 import { createLand, floatTexture, type Land } from "./view/studyLand.ts";
 import { createWater, currentTexture } from "./view/water.ts";
@@ -44,12 +45,13 @@ const CELL = SIZE / N; // world units per cell
 const valley = document.getElementById("valley")!;
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 
-const { scene, camera, controls, setRain, render, renderer, frameHomes } = await createStage(canvas, preferGPU);
+const { scene, camera, controls, setRain, render, renderer, frameHomes, resolutionScale, setQuality } = await createStage(canvas, preferGPU);
 // Three requests the adapter and falls back to WebGL2 if unavailable.
 const WEBGPU = "isWebGPUBackend" in renderer.backend;
 document.documentElement.dataset.backend = WEBGPU ? "webgpu" : "webgl2";
-const cinematic = scene.userData.quality.full;
-const detail = cinematic ? liveDetail(scene,width) : undefined;
+let cinematic = scene.userData.quality.full;
+const detail = WEBGPU ? liveDetail(scene, width) : undefined;
+const wavesOn = uniform(cinematic ? 1 : 0);
 const surface = WEBGPU ? (await import("../film/scene/trial.js")).prepare : undefined;
 
 // --- World state: a copy of the worker's ---
@@ -129,9 +131,32 @@ try {
 } catch {
   /* private browsing */
 }
+function switchGraphics(next: Quality, saved: boolean) {
+  if (!WEBGPU) return;
+  const applied = setQuality(next);
+  cinematic = applied.full;
+  wavesOn.value = cinematic ? 1 : 0;
+  const liveRun = game?.mode === "playing" || starting;
+  if (cinematic) {
+    if (game && plan.raised[0] !== undefined) detail?.sync(plan.raised[0]);
+    if (liveRun && plan.site !== null) {
+      send({ type: "detail", contacts: contacts(scene, plan.site) });
+    }
+  } else {
+    detail?.reset();
+    if (liveRun) send({ type: "detail", contacts: null });
+  }
+  try {
+    const url = new URL(location.href);
+    if (saved) url.searchParams.delete("quality");
+    else url.searchParams.set("quality", applied.mode);
+    if (url.href !== location.href) history.replaceState(history.state, "", url);
+  } catch { /* ignore restricted history contexts */ }
+  hud.qualityNotice(applied.mode, saved);
+}
 const hud = riverHud(root, match, retry, begin, (x, y) => {
   focus.aim(y * N + x, new THREE.Vector3(x - half, heightAt(x, y) + 1, y - half), "roof");
-});
+}, switchGraphics);
 const targets = createTargets(
   valley,
   camera,
@@ -201,7 +226,7 @@ function begin() {
   if (!interactive || starting || game?.mode !== "planning" || !valid(match, a)) return;
   starting = true;
   hud.plan(plan, true);
-  send({ type: "commit", action: a, contacts: detail ? contacts(scene,a.site!) : undefined });
+  send({ type: "commit", action: a, contacts: cinematic && detail ? contacts(scene, a.site!) : undefined });
 }
 function fail() {
   if (failed) return;
@@ -319,7 +344,7 @@ function workerSim() {
         (x, y) => textureLoad(depth, ivec2(x, y)).r,
         current.map,
         0,
-        msg.outlets, detail?.waves, detail?.churn,
+        msg.outlets, detail?.waves, detail?.churn, wavesOn,
       );
       const updateTiles = wetTiles(water.geometry, width);
       updateWater = (frame) => {
@@ -360,7 +385,7 @@ function workerSim() {
         }
         const frame = reachFrame(msg.buffer);
         updateWater(frame);
-        detail?.update(msg.detail,frame.river);
+        if (cinematic) detail?.update(msg.detail, frame.river);
         river.river.set(frame.river);
         river.bed.set(frame.bed);
         depth.needsUpdate = bed.needsUpdate = true;
@@ -494,7 +519,7 @@ renderer.setAnimationLoop(() => {
   let overflow = false;
   if (game)
     dams.forEach((dam, i) => {
-      const overtopped = dam.update(level.sites[i].id === plan.site, game!.mode === "planning", timing.step, dt, !!detail);
+      const overtopped = dam.update(level.sites[i].id === plan.site, game!.mode === "planning", timing.step, dt, cinematic);
       overflow ||= overtopped;
     });
   if (game && interactive) {
@@ -522,17 +547,21 @@ renderer.setAnimationLoop(() => {
     setRain(0, dt);
   }
   if (game) markers?.update(game, dt, rescued, plan.raised);
-  if (game) detail?.sync(plan.raised[0]);
+  if (game && cinematic) detail?.sync(plan.raised[0]);
   if (game && render() && !interactive) {
     gradeFarms();
     interactive = true;
     root.classList.add("arriving");
     root.inert = false;
+    if (game.mode === "planning") targets.project();
+    else markers?.projectSigns(targets.layer);
     targets.enable();
     performance.mark("watershed-input");
+  } else if (interactive && game?.mode === "planning") {
+    targets.project();
+  } else if (interactive) {
+    markers?.projectSigns(targets.layer);
   }
-  if (interactive && game?.mode === "planning") targets.project();
-  else if (interactive) markers?.projectSigns(targets.layer);
   timing.frameMs = performance.now() - t0;
   frames++;
   const now = performance.now();
@@ -540,11 +569,18 @@ renderer.setAnimationLoop(() => {
     fps = (frames * 1000) / (now - fpsStart);
     frames = 0;
     fpsStart = now;
-    if (params.has("debug"))
+    if (params.has("debug")) {
+      const modeLabel = cinematic ? "Cinematic" : "Performance";
+      const pct = Math.round(resolutionScale() * 100);
+      const resLabel = `${canvas.width}×${canvas.height}` + (cinematic ? "" : ` (${pct}%)`);
+      const simLabel = stats
+        ? `${stats.msPerStep.toFixed(2)} ms/step, ${Math.round(stats.stepsPerSecond)} steps/s, `
+        : "";
       hud.debug(
-        stats
-          ? `${N}×${N}, seed ${SEED}, ${stats.msPerStep.toFixed(2)} ms/step, ${Math.round(stats.stepsPerSecond)} steps/s, ${Math.round(fps)} fps, ${WEBGPU ? "WebGPU" : "WebGL2"}`
+        interactive || stats
+          ? `${N}×${N}, seed ${SEED}, ${simLabel}${Math.round(fps)} fps, ${WEBGPU ? "WebGPU" : "WebGL2"} · ${modeLabel} ${resLabel}`
           : `${N}×${N}, seed ${SEED}, generating terrain`,
       );
+    }
   }
 });

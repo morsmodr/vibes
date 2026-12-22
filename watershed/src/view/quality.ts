@@ -1,5 +1,5 @@
-// Compile a scene once. Switching quality takes effect at the next valley
-// boundary so a graphics preference can never interrupt a running year.
+// Configure graphics presets for WebGPU and WebGL2. On WebGPU, Performance
+// and Cinematic share the same compiled materials and can switch live in place.
 export type Quality = "performance" | "cinematic";
 export const preference = "watershed.quality.v1";
 const choice = (v: unknown): v is Quality => v === "performance" || v === "cinematic";
@@ -30,8 +30,8 @@ function selected(): Quality {
 export const requested = selected();
 export let photographic = reel || (study && params?.get("photographic") === "1");
 export let raking = reel && requested === "cinematic";
-export function configure(webgpu: boolean) {
-  const config = preset(requested, webgpu);
+export function configure(webgpu: boolean, override?: Quality) {
+  const config = preset(override ?? requested, webgpu);
   if (!film) {
     raking = config.photographic;
     photographic = config.photographic;
