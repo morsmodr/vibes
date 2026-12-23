@@ -481,7 +481,9 @@ Fields really lost, for each state on the map:
 
 **Second release.** Four new AI players tried the dam message. All four compared the dams and built the one with the higher harvest, keeping 4, 5, 5 and 4 homes against 2, 4, 3 and 1 with the valley left alone. The first two met the sandbags only mid-year and the last two tried to place them by hand, so the planning line now says "3 auto sandbags". No player has seen that line yet. A blind judge found the new screens more informative than the live ones in all 12 pairs, four of them narrowly, and the live ones calmer in 6, mostly at the opening, where they hide the danger.
 
-**The calendar.** From Year 6 the daily valley is the next of 111, new ones first, so none repeats before Year 94 apart from the pinned Year 15. The 87 new ones are 61 Alpine and 26 Basin. Six surveyed valleys were left out because following their forecast scored worse than ignoring it. One published valley, 20280130, has the same fault and was kept. Earlier days are fixed by seed, so past scores keep their valley. Adding valleys to the end is safe until Year 94.
+**The daily valley is a placeholder.** There is no committed calendar, and the order can change at any time. Once the rules and design are settled, the idea is to playtest a fixed set of valleys on frozen rules, perhaps a month at a time. How that works is still open.
+
+For now, from Year 6 the daily valley is the next of 111, new ones first, so none repeats before Year 94 apart from the pinned Year 15. The 87 new ones are 61 Alpine and 26 Basin. Six surveyed valleys were left out because following their forecast scored worse than ignoring it. One published valley, 20280130, has the same fault and was kept. Earlier days are fixed by seed, so past scores keep their valley.
 
 **Open: the choices are thin.** Eight of the ten would play again, mostly once. Several said the game told them the answer.
 
