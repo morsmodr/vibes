@@ -1,6 +1,6 @@
 import { rimByBed } from "./approach.ts";
 import type { FromWorker, ToWorker } from "../sim.worker.ts";
-import { basin, request, practice } from "./place.ts";
+import { basin, valleyMatch } from "./place.ts";
 
 // The entry point and the renderer must request precisely the same pair.
 export const surfaces = [
@@ -55,7 +55,8 @@ function start() {
     }
     deliver(data);
   };
-  worker.postMessage({ type: "init", request, practice } satisfies ToWorker);
+  // The page passes its valley on, so the workers need no copy of the whole calendar.
+  worker.postMessage({ type: "init", match: valleyMatch! } satisfies ToWorker);
   return {
     worker,
     onSurface(show: Preview) { surface = show; },

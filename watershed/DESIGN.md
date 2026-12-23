@@ -459,16 +459,48 @@ The wording was chosen on the 24 published valleys, then tested on 42 it had nev
 | Field, strong flood badge | 92 of 94 | 123 of 127 |
 | Field, other badge | 56 of 92 | 121 of 159 |
 
-A field without a badge therefore says "No trouble forecast", not that it will survive. Placing a dam says how many homes and fields are likely lost and at risk. Between the 28 pairs of dams in the published 24, the field count alone picked the better harvest 16 times and the worse once, and tied 11 times. The plain sum of the badges did better (21, 3 and 4), and stays there for the player to read from the map.
+A field without a badge therefore says "No trouble forecast", not that it will survive. Placing a dam says what it does to the fields compared with no dam, then how many homes and fields are likely lost.
+
+The first release counted only strong flooding as likely lost. That count is the same for every dam in all 28 pairs of dams in the published 24, so it could not help anyone choose. Strong drought now counts too. How often each count points to the dam with the better harvest (right, tied, wrong):
+
+| Count of fields | Published 24 (28 pairs) | Unseen 42 (52 pairs) | New dates 51 (59 pairs) |
+|---|---|---|---|
+| Strong flooding only (first release) | 0, 28, 0 | 4, 47, 1 | not run |
+| Strong flooding or strong drought (now) | 16, 11, 1 | 31, 21, 0 | 30, 25, 4 |
+| The same, ties broken by fields at risk | 22, 5, 1 | 40, 11, 1 | not run |
+
+Fields really lost, for each state on the map:
+
+| State | Published 24 | Unseen 42 | New dates 51 | Before any dam, all 117 |
+|---|---|---|---|---|
+| Likely lost | 118 of 132 | 183 of 189 | 235 of 255 | 280 of 305 |
+| At risk | 30 of 54 | 61 of 97 | 65 of 155 | 88 of 154 |
+| No trouble forecast | 4 of 64 | 36 of 159 | 15 of 120 | 23 of 126 |
 
 **Result.** Ten new AI players on seven valleys matched all 45 of their losses to the right place and cause. The wording changed between rounds, and only the last two saw the three states. Two blind judges preferred the new screens for clarity in all six pairs, before the three states were added.
+
+**Second release.** Four new AI players tried the dam message. All four compared the dams and built the one with the higher harvest, keeping 4, 5, 5 and 4 homes against 2, 4, 3 and 1 with the valley left alone. The first two met the sandbags only mid-year and the last two tried to place them by hand, so the planning line now says "3 auto sandbags". No player has seen that line yet. A blind judge found the new screens more informative than the live ones in all 12 pairs, four of them narrowly, and the live ones calmer in 6, mostly at the opening, where they hide the danger.
+
+**The calendar.** From Year 6 the daily valley is the next of 111, new ones first, so none repeats before Year 94 apart from the pinned Year 15. The 87 new ones are 61 Alpine and 26 Basin. Six surveyed valleys were left out because following their forecast scored worse than ignoring it. One published valley, 20280130, has the same fault and was kept. Earlier days are fixed by seed, so past scores keep their valley. Adding valleys to the end is safe until Year 94.
 
 **Open: the choices are thin.** Eight of the ten would play again, mostly once. Several said the game told them the answer.
 
 - In 54 of 66 valleys there are enough foundations for every warned home.
 - In 64 of 66 the same homes are warned whichever dam is chosen. On the published 24, no dam changed how many homes flood.
-- In 22 of 66 every dam gives the same summary. The best dam still grows a median 16% more grain than the worst (published 24).
-- Fields all look green until the first dam is placed, then some turn brown, so players think the dam causes the losses. There is no field forecast without a dam to compare with.
+- The dam and the raises never pull against each other. In all 66, one set of raises keeps the most homes whichever dam is built, and the dam changes how many homes can be kept in only 2.
+- In 43 of 66 only one dam helps any field, in 7 none does. The best dam grows a median 22% (published 24) and 20% (the other 42) more grain than no dam.
+- Fields looked green until the first dam was placed, so players thought the dam caused the losses. Each level now carries the forecast with no dam (`alone` in `levels.json`), and the map shows it from the start.
+
+Choosing other valleys cannot fix the first point: none of the 66 links the two choices.
+
+**Tried and dropped: ways to link the dam and the homes (2026-12-23).** Pass marks were set before each deciding run.
+
+- *One budget: one more raise than today, and a dam costs one.* "Person" follows four steps a player could do from the map, and "one line" raises every red home, then builds a dam if one still fits. On the published 24 the person reached the best plan in 71% and the one line in 64%. On the unseen 42 it was 50% and 57%. Skipping the dam often saves a home, but in 11 of 42 valleys nothing on the map says so.
+- *Each home farms one field.* The person fell from 75% to 61% on the 42 with homes counted first. With only grain counting, the best plan sometimes gave up a home it could have kept.
+- *Dams that affect homes.* On the published 24, none of 117 dams changed which homes flood, with the gate opening in autumn or staying shut, including 67 placed near homes. Nor did 35 dams standing 1.5 m above the water instead of 0.45 m.
+- *Leaving the gate shut as a choice.* Under 5% difference in grain for 48 of 50 dams.
+
+These are rule-following players, not people. Today's rules give the person 79% (24) and 75% (42).
 
 An adversarial review before release found three more, all fixed: the first version put a red ! on at-risk homes *when they were raised*, a list of six causes pushed Copy result and Retry out of view, and the loss buttons told a screen reader only a number.
 

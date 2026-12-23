@@ -405,7 +405,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         const lost = f.cause === "withered" ? "withered" : "lost";
         // Planning uses the projected, collision-aware field buttons.
         if (mode !== "planning") {
-          const sign = f.state === "dead" ? lost : f.state === "flooded" ? "flood" : f.state === "dry" ? "dry" : "crop";
+          const sign = f.state === "dead" ? lost : mode === "over" ? "crop" : f.state === "flooded" ? "flood" : f.state === "dry" ? "dry" : "crop";
           locate(site, sign, depth + 0.68, 26, order(f));
         }
       });

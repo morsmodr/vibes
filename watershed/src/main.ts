@@ -3,7 +3,7 @@ import { liveDetail } from "./view/liveDetail.ts";
 import { contacts } from "./view/high-water/contact.ts";
 import { createLand } from "./view/filmLand.ts";
 import { returnLight, surfaceRecipe } from "./view/sunbreak.ts";
-import { action, change, outlook, valid, type Start, type Plan } from "./reach/plan.ts";
+import { action, change, effect, forecast, outlook, valid, type Start, type Plan } from "./reach/plan.ts";
 import type { State } from "./reach/season.ts";
 import { historyFor, save } from "./reach/calendar.ts";
 import { buildDam } from "./view/dam.ts";
@@ -11,7 +11,7 @@ import { createTargets } from "./hud/targets.ts";
 import { riverHud } from "./hud/river.ts";
 import { width, at } from "./reach/domain.ts";
 import { reachFrame } from "./reach/frame.ts";
-import { landmarks, valleyMatch, request, integrated, key as SEED, practice as PRACTICE } from "./view/place.ts";
+import { landmarks, valleyMatch, integrated, key as SEED } from "./view/place.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
 import { STEPS_PER_RUN_SECOND } from "./year.ts";
 import * as THREE from "three/webgpu";
@@ -164,11 +164,10 @@ const targets = createTargets(
   (kind, id) => {
     if (!game || !interactive || game.mode !== "planning" || starting) return;
     if (kind === "field") {
-      const risk = level.sites.find((s) => s.id === plan.site)?.fields[id];
-      const cause = [risk?.dry && "drought", risk?.flood && "flooding"].filter(Boolean).join(" or ");
+      const risk = forecast(level, plan).fields[id];
+      const cause = [risk.dry && "drought", risk.flood && "flooding"].filter(Boolean).join(" or ");
       hud.notice(
-        !risk ? "Choose a crossing to preview water at this field"
-          : ["No trouble forecast", "At risk from " + cause, "Likely lost to " + cause][outlook(level, plan, kind, id)],
+        ["No trouble forecast", "At risk from " + cause, "Likely lost to " + cause][outlook(level, plan, kind, id)],
       );
       return;
     }
@@ -188,12 +187,11 @@ const targets = createTargets(
           : "Back on the ground · " + ["Should stay dry", "Might flood", "Likely to flood"][state],
       );
     } else if (plan.site !== null) {
-      const count = (state: number) => {
-        const homes = level.homes.filter((h) => outlook(level, plan, "home", h.id) === state).length;
-        const fields = level.farms.filter((_, i) => outlook(level, plan, "field", i) === state).length;
-        return `${homes} home${homes === 1 ? "" : "s"}, ${fields} field${fields === 1 ? "" : "s"}`;
-      };
-      hud.notice(`Likely lost: ${count(2)}\nAt risk: ${count(1)}`);
+      const homes = level.homes.filter((h) => outlook(level, plan, "home", h.id) === 2).length;
+      const fields = level.farms.filter((_, i) => outlook(level, plan, "field", i) === 2).length;
+      hud.notice(
+        `${effect(level, plan)}\nLikely lost: ${homes} home${homes === 1 ? "" : "s"}, ${fields} field${fields === 1 ? "" : "s"}`,
+      );
     }
   },
   (c) => heightAt(c.x, c.y),
@@ -263,7 +261,7 @@ function compareValley() {
     worker.onmessage = ({ data }: MessageEvent<Comparison | null>) =>
       done(data?.challenge === match.id ? data : null);
     worker.onerror = worker.onmessageerror = () => done(null);
-    worker.postMessage({ request, practice: PRACTICE });
+    worker.postMessage(match);
   } catch {
     baseline?.terminate();
     baseline = undefined;

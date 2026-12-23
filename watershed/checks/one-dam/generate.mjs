@@ -47,6 +47,7 @@ function shower({ sim, match: { level } }) {
   }
   level.allowance = level.homes.filter((h) => h.mark >= 4).length >= 2 ? 2 : 1;
 }
+// Survey the valley with one dam, or with none.
 function preview(run, site) {
   const { sim, game } = run;
   const discs = game.farms.map((f) => {
@@ -61,7 +62,7 @@ function preview(run, site) {
     return { inside, reach };
   });
   const before = sim.depth.slice();
-  barrier(run, site, true);
+  if (site) barrier(run, site, true);
   const dry = blank(),
     flood = blank(),
     high = blank(),
@@ -91,7 +92,7 @@ function preview(run, site) {
         high[i] = Math.max(high[i], spell[i]);
       }
     }
-    if (stage === 1) {
+    if (stage === 1 && site) {
       const c = centre(site);
       for (let i = 0; i < before.length; i++) {
         const x = (i % 256) - c.x,
@@ -103,8 +104,10 @@ function preview(run, site) {
       }
     }
   }
-  site.fields = discs.map((_, i) => ({ dry: band(dry[i], 48, 192), flood: band(flood[i], 36, 144) }));
-  site.houses = game.homes.filter((h) => high[h.id] >= 36).map((h) => h.id);
+  return {
+    fields: discs.map((_, i) => ({ dry: band(dry[i], 48, 192), flood: band(flood[i], 36, 144) })),
+    houses: game.homes.filter((h) => high[h.id] >= 36).map((h) => h.id),
+  };
 }
 export function difference(a, b) {
   return (
@@ -202,6 +205,7 @@ export function generate(seed) {
   if (!pairs.length) return { seed, reject: "effects", count: sites.length };
   const choices = pairs.length === 3 ? rows : pairs[0];
   level.sites = choices.map((c) => c.site);
-  for (const site of level.sites) preview(fresh(), site);
+  for (const site of level.sites) Object.assign(site, preview(fresh(), site));
+  level.alone = preview(fresh());
   return { seed, level, ...bots(level, choices) };
 }

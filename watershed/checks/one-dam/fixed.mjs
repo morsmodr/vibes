@@ -40,6 +40,17 @@ test("UTC assignment, practice isolation and demo fallback", () => {
     }
   }
 });
+test("the grown calendar keeps past days and repeats nothing until every valley has had one", () => {
+  const seed = (year) => resolve(challengeAt(Date.UTC(2026, 11, 19 + year)).seed, false).level.seed;
+  // Valleys already played before the calendar grew.
+  assert.deepEqual([1, 2, 3, 4, 5].map(seed), [20261220, 20270102, 20280101, 20280102, 20280106]);
+  const cycle = Array.from({ length: levels.length + 1 }, (_, i) => 6 + i).filter((year) => year !== 15).map(seed);
+  assert.equal(new Set(cycle).size, levels.length);
+  assert.deepEqual(cycle.slice(0, levels.length - 24), levels.slice(24).map((l) => l.seed));
+  // Among the new valleys, Basin turns up at least every fourth day.
+  const kinds = levels.slice(24).map((l) => (l.seed >= 2 ** 32 ? "b" : "a")).join("");
+  assert(kinds.includes("b") && !kinds.includes("aaaa"));
+});
 test("undo, replace, cap, bad IDs, versions and missing site", () => {
   let p = change(level, blank, "home", 0);
   p = change(level, p, "site", first.id);

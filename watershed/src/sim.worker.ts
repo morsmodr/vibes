@@ -9,7 +9,7 @@ import { surface, interval, type Detail } from "./view/flowDetail.ts";
 import { width } from "./reach/domain.ts";
 import type { Body } from "./view/high-water/wake.ts";
 import FineWorker from "./view/fine.worker.ts?worker&inline";
-import { resolve } from "./reach/calendar.ts";
+import type { Match } from "./reach/plan.ts";
 import { advance, prepare, section, start, warmYear, type Run, type State } from "./reach/season.ts";
 import type { Start } from "./reach/plan.ts";
 import { outfalls, type Outlet } from "./reach/outfalls.ts";
@@ -24,7 +24,7 @@ import type { Phase } from "./weather.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
 
 export type ToWorker =
-  | { type: "init"; request: number; practice: boolean }
+  | { type: "init"; match: Match }
   | { type: "buffer"; buffer: ArrayBuffer }
   | { type: "commit"; action: Start; contacts?: Body[] }
   | { type: "detail"; contacts: Body[] | null }
@@ -251,7 +251,7 @@ async function receive(e: MessageEvent<ToWorker>) {
     if (initialized) return;
     initialized = true;
     const t0 = performance.now();
-    const m = resolve(msg.request, msg.practice);
+    const m = msg.match;
     const fine = prepareRelief(m.level.seed);
     const kernels = await loadKernels();
     const year = withTerrainSnapshot(

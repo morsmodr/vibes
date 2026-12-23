@@ -1,8 +1,8 @@
 // Frozen series begins after the last study date (October 23, 2027).
 import { Worker, isMainThread, parentPort } from "node:worker_threads";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { challengeAt } from "../../src/daily.ts";
-import { landscapeSeed } from "../../src/view/landscape.ts";
+import { landscapeOf, landscapeSeed } from "../../src/view/landscape.ts";
 import { version } from "../../src/reach/plan.ts";
 import { generate } from "./generate.mjs";
 
@@ -69,22 +69,26 @@ if (!isMainThread) {
   mkdirSync(folder, { recursive: true });
   if (process.argv.includes("--pool")) report(await collect([...new Set(development)]));
   else if (process.argv.includes("--publish")) {
-    // Use exactly the survey horizon, including the ordered continuation.
-    // Incomplete runs must never silently produce a smaller calendar.
-    const levels = [...new Set(development)].map(load).flatMap((r) => r.level ?? []);
-    for (let i = 0, accepted = 0; i < 100 || accepted < 20; i++) {
-      const { level } = load(date(i));
-      if (level) {
-        levels.push(level);
-        accepted++;
-      }
-    }
-    if (!levels.length) throw Error("Empty survey");
-    writeFileSync("src/reach/levels.json", JSON.stringify({ version, levels }) + "\n");
-    console.log(
-      "Published",
-      levels.map((l) => l.seed),
-    );
+    // Add every surveyed valley to the end of the calendar. Published ones keep their place, since
+    // days are assigned by position. Leave out valleys whose clues lead to a worse plan than ignoring them.
+    const path = "src/reach/levels.json";
+    const { version: made, levels } = JSON.parse(readFileSync(path));
+    if (JSON.stringify(made) !== JSON.stringify(version)) throw Error("Survey the published valleys again first");
+    const have = new Set(levels.map((l) => l.seed));
+    const added = readdirSync(folder)
+      .filter((f) => f.endsWith(".json"))
+      .map((f) => JSON.parse(readFileSync(folder + f)))
+      .filter((r) => r.level?.alone && r.win >= 0 && !have.has(r.seed))
+      .sort((a, b) => a.seed - b.seed)
+      .map((r) => r.level);
+    // Spread each landscape evenly through the days.
+    const place = ["alpine", "basin"].flatMap((name) => {
+      const all = added.filter((l) => landscapeOf(l.seed) === name);
+      return all.map((level, i) => ({ level, at: (i + 0.5) / all.length }));
+    });
+    levels.push(...place.sort((a, b) => a.at - b.at || a.level.seed - b.level.seed).map((p) => p.level));
+    writeFileSync(path, JSON.stringify({ version, levels }) + "\n");
+    console.log("Published", levels.length, "valleys,", added.length, "new");
   } else {
     const rows = await collect(Array.from({ length: 100 }, (_, i) => date(i)));
     const first = report(rows);

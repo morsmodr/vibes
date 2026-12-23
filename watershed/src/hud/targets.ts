@@ -1,5 +1,5 @@
 import { Vector3, type Camera } from "three/webgpu";
-import { centre, outlook, type Level, type Plan, type Cell } from "../reach/plan.ts";
+import { centre, forecast, outlook, type Level, type Plan, type Cell } from "../reach/plan.ts";
 import type { State } from "../reach/season.ts";
 import { icon } from "./icons.ts";
 
@@ -56,7 +56,6 @@ export function createTargets(
     planning = g.mode === "planning";
     const chosen = level.sites.find((s) => s.id === plan.site);
     for (const { kind, id, button, line } of targets) {
-      const field = chosen?.fields[id];
       const selected = kind === "home" ? plan.raised.includes(id) : kind === "site" && id === plan.site;
       line.hidden = button.hidden = !planning;
       if (button.hidden) continue;
@@ -94,17 +93,16 @@ export function createTargets(
       } else {
         label = g.farms[id].name + " field";
         inside = `<span class="farm-sign${["", " at-risk", " doomed"][outlook(level, plan, "field", id)]}">${icon("plant")}</span>`;
-        if (field) {
-          const { dry, flood } = field;
-          label += " · " + ["No", "Some", "High"][dry] + " drying risk";
-          label += " · " + ["No", "Some", "High"][flood] + " flood risk";
-          if (dry) inside += `<span class="risk dry">${icon("sun")}</span>`;
-          if (flood) inside += `<span class="risk flood">${icon("waves")}</span>`;
-        }
+        const { dry, flood } = forecast(level, plan).fields[id];
+        label += " · " + ["No", "Some", "High"][dry] + " drying risk";
+        label += " · " + ["No", "Some", "High"][flood] + " flood risk";
+        if (dry) inside += `<span class="risk dry">${icon("sun")}</span>`;
+        if (flood) inside += `<span class="risk flood">${icon("waves")}</span>`;
       }
       // Leave unchanged markers in place so their motion survives a second choice.
       if (button.title === label) continue;
-      const changed = selected && button.getAttribute("aria-pressed") !== "true";
+      // A home or field moves when its outlook does, so the eye finds what this dam changed.
+      const changed = kind === "site" ? selected : button.title !== "";
       button.title = label;
       button.setAttribute("aria-label", label);
       if (kind !== "field") button.setAttribute("aria-pressed", String(selected));

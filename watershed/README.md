@@ -30,7 +30,7 @@ Open the printed URL.
 - **Year’s end.** Tap a mint checked house on the landscape or in the overview. Blue arrows trace the strongest local flow into that home during the flood you prevented. Pink outlines show nearby ground you had changed by that season. Back to results returns to your view. Copy result includes the comparison when it is ready.
 - **Today's valley:** the plain address opens the valley for today's UTC date, the same for everyone.
 - **Practice** by opening the valley name in the upper left. Choose Alpine or Basin, enter a seed or shuffle it, then select **Open valley**. The same landscape and seed reproduce the same terrain and weather. Select **Today’s valley** to return to the daily challenge. Switching ends the current run.
-- **Share a valley** by copying its address, for example `?landscape=basin&seed=42`. Existing `?seed=123` links still work.
+- **Share a valley** by copying its address, for example `?landscape=basin&seed=42`. Existing `?seed=123` links still work, though a seed outside the calendar can open a different valley after new ones are added.
 - **Other URL options:** `?cpu` draws with WebGL2, as on a device without WebGPU. `?debug` shows timings.
 - **Tests:** `npm test`.
 - **Metrics:** `npm run metrics` checks performance, simulation accuracy and balance against targets (see DESIGN.md).

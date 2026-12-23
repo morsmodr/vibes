@@ -140,7 +140,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   gap:4px 5vw;isolation:isolate;color:#f7f7ee;text-shadow:0 1px 3px #041416e6
 }
 .bank::before {content:"";position:absolute;inset:-58px 0 0;z-index:-1;background:linear-gradient(transparent,#08191dcc 46%,#08161bf2)}
-#commands {gap:20px;font-weight:600}
+#commands {gap:20px;font-weight:600;align-items:flex-end}
 #supply span {color:var(--flag-bright);letter-spacing:.08em;font-size:14px;line-height:1}
 #prompt {white-space:pre-line;width:100%;text-align:left;line-height:1.2;font-weight:600;font-size:15px;text-wrap:balance}
 #prompt:empty {display:none}
@@ -277,7 +277,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
  .target[aria-pressed=true] {outline:4px double Highlight}
  .house-sign .duration {background:CanvasText}
 }
-#guide {width:230px}
+#guide {width:276px;min-height:76px;display:grid;align-content:center}
 #supply {font-weight:500;font-size:14px;margin-top:3px}
 
 #event {font:italic 21px var(--water);text-align:center}
@@ -285,7 +285,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #score span {font-variant-numeric:tabular-nums}
 .over #score {visibility:hidden}
 @media(max-width:850px){
- #guide {width:auto;min-width:0;flex:1}
+ #guide {width:auto;min-width:0;min-height:0;flex:1}
  #begin {padding-inline:6px 8px;gap:3px;font-size:14px}
  #forecast,#commands {width:min(100%,490px)}
  #commands {gap:8px}
@@ -301,12 +301,12 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 }
 @media(max-height:490px){
  :root {--bank:60px}
- .bank {gap:3px 3vw;padding-block:0 max(9px,env(safe-area-inset-bottom))}
+ .bank {align-items:flex-end;gap:3px 3vw;padding-block:0 max(9px,env(safe-area-inset-bottom))}
  .season {font-size:20px}
  .top {padding-top:max(3px,env(safe-area-inset-top));padding-bottom:32px}
  #forecast svg {height:22px}
  #commands,#forecast {width:46%}
- #guide {min-width:0;flex:1}
+ #guide {min-width:0;min-height:0;flex:1}
  #begin {padding-inline:6px 8px;font-size:14px}
  #prompt,#supply {font-size:12px}
 }

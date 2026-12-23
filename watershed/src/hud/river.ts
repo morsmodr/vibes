@@ -1,10 +1,11 @@
+import { SANDBAGS } from "../tuning.ts";
 import { preference, type Quality } from "../view/quality.ts";
 import { createValleyPicker } from "./valley.ts";
 import { icon } from "./icons.ts";
 import { yearPaths } from "./year.ts";
 import { phaseAt, SEASONS, type Phase } from "../weather.ts";
 import { comparison, share } from "../reach/calendar.ts";
-import type { Match, Plan } from "../reach/plan.ts";
+import { outlook, type Match, type Plan } from "../reach/plan.ts";
 import type { State } from "../reach/season.ts";
 import type { Comparison } from "../comparison.worker.ts";
 
@@ -135,9 +136,10 @@ export function riverHud(
     start.disabled = p.site === null || locked;
     el("supply").innerHTML =
       `<span aria-hidden="true">${Array.from({ length: m.level.allowance }, (_, i) => (i < left ? "▰" : "▱")).join(" ")}</span> ` +
-      (left ? `Raise ${p.raised.length ? "1 more" : left} home${left === 1 ? "" : "s"}` : "No raises left");
+      (left ? `Raise ${p.raised.length ? "1 more" : left} home${left === 1 ? "" : "s"}` : "No raises left") + ` · ${SANDBAGS.count} auto sandbags`;
+    const red = m.level.homes.some((h) => outlook(m.level, p, "home", h.id) === 2);
     clearTimeout(timer);
-    guide = p.site === null ? "" : left ? "Tap a home to raise it" : "Ready. Tap a raised home to lower it";
+    guide = p.site === null ? "" : left ? `Tap a ${red ? "red " : ""}home to raise it` : "Ready. Sandbags go where needed";
     showGuide();
   }
   /** One row for each cause. The numbers match the ones on the map and lead there. */
