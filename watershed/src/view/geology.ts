@@ -14,25 +14,59 @@ const sample = (a: Float32Array, x: number, z: number, size = n) => {
 };
 
 // A separable tent with the same support in world space on both grids.
-function smooth(a: Float32Array, scale: number, r: number) {
-  const width = n * scale,
-    reach = r * scale;
-  let field = a;
-  for (const step of [1, width, 1, width]) {
-    const b = new Float32Array(field.length);
+// Uses cache-friendly row-major vertical sweeps and reuses one scratch buffer
+// across passes to eliminate ~44 MB of temporary Float32Array allocations.
+function smooth(a: Float32Array, scale: number, r: number, scratch: Float32Array, colSums: Float64Array) {
+  const width = n * scale;
+  const reach = r * scale;
+  const denom = 2 * reach + 1;
+  const out = new Float32Array(a.length);
+  const wMinus1 = width - 1;
+
+  function horiz(src: Float32Array, dst: Float32Array) {
+    const midEnd = width - reach - 1;
     for (let j = 0; j < width; j++) {
-      const base = step === 1 ? j * width : j;
-      let sum = field[base] * (reach + 1);
-      for (let k = 1; k <= reach; k++) sum += field[base + k * step];
-      for (let x = 0; x < width; x++) {
-        b[base + x * step] = sum / (2 * reach + 1);
-        sum +=
-          field[base + Math.min(width - 1, x + reach + 1) * step] - field[base + Math.max(0, x - reach) * step];
+      const base = j * width;
+      let sum = src[base] * (reach + 1);
+      for (let k = 1; k <= reach; k++) sum += src[base + k];
+      for (let x = 0; x <= reach; x++) {
+        dst[base + x] = sum / denom;
+        sum += src[base + (x + reach + 1 < width ? x + reach + 1 : wMinus1)] - src[base];
+      }
+      for (let x = reach + 1; x < midEnd; x++) {
+        dst[base + x] = sum / denom;
+        sum += src[base + x + reach + 1] - src[base + x - reach];
+      }
+      for (let x = midEnd; x < width; x++) {
+        dst[base + x] = sum / denom;
+        sum += src[base + (x + reach + 1 < width ? x + reach + 1 : wMinus1)] - src[base + (x - reach > 0 ? x - reach : 0)];
       }
     }
-    field = b;
   }
-  return field;
+
+  function vert(src: Float32Array, dst: Float32Array) {
+    for (let x = 0; x < width; x++) colSums[x] = src[x] * (reach + 1);
+    for (let k = 1; k <= reach; k++) {
+      const row = k * width;
+      for (let x = 0; x < width; x++) colSums[x] += src[row + x];
+    }
+    for (let y = 0; y < width; y++) {
+      const dstRow = y * width;
+      const addRow = (y + reach + 1 < width ? y + reach + 1 : wMinus1) * width;
+      const subRow = (y - reach > 0 ? y - reach : 0) * width;
+      for (let x = 0; x < width; x++) {
+        const s = colSums[x];
+        dst[dstRow + x] = s / denom;
+        colSums[x] = s + src[addRow + x] - src[subRow + x];
+      }
+    }
+  }
+
+  horiz(a, scratch);
+  vert(scratch, out);
+  horiz(out, scratch);
+  vert(scratch, out);
+  return out;
 }
 
 export function dryArea(terrain: Float32Array, depth: Float32Array) {
@@ -105,13 +139,18 @@ function refine(source: THREE.BufferGeometry, mask: Float32Array) {
 }
 
 function geology(key: number, field: Float32Array, scale: number, cuts?: Float32Array) {
-  const width = n * scale,
-    local = smooth(field, scale, 1),
-    mass = smooth(field, scale, 3),
-    region = smooth(field, scale, 7);
+  const width = n * scale;
+  const scratch = new Float32Array(field.length);
+  const colSums = new Float64Array(width);
+  const local = smooth(field, scale, 1, scratch, colSums),
+    mass = smooth(field, scale, 3, scratch, colSums),
+    region = smooth(field, scale, 7, scratch, colSums);
   const basin = landscapeOf(key) === "basin";
   const phase = key % 239;
-  const axes = [0, 0.7854, 1.571, 2.356].map(a => ({ i: Math.cos(a) * 3, j: Math.sin(a) * 3 }));
+  const ax0i = Math.cos(0) * 3, ax0j = Math.sin(0) * 3;
+  const ax1i = Math.cos(0.7854) * 3, ax1j = Math.sin(0.7854) * 3;
+  const ax2i = Math.cos(1.571) * 3, ax2j = Math.sin(1.571) * 3;
+  const ax3i = Math.cos(2.356) * 3, ax3j = Math.sin(2.356) * 3;
   return (x: number, z: number, h: number, runoff: number, bank: number, index: number) => {
     const read = (a: Float32Array, dx = 0, dz = 0) => sample(a, (x + dx) * scale, (z + dz) * scale, width);
     // The fine survey lands exactly on the quarter-cell grid.
@@ -124,11 +163,13 @@ function geology(key: number, field: Float32Array, scale: number, cuts?: Float32
     const grade = Math.hypot(dx, dz),
       u = dx / (grade + 0.001),
       v = dz / (grade + 0.001);
-    let support = -Infinity;
-    for (let k = 0; k < axes.length; k++) {
-      const { i, j } = axes[k];
-      support = Math.max(support, Math.min(read(local, i, j), read(local, -i, -j)));
-    }
+    let support = Math.min(read(local, ax0i, ax0j), read(local, -ax0i, -ax0j));
+    const s1 = Math.min(read(local, ax1i, ax1j), read(local, -ax1i, -ax1j));
+    if (s1 > support) support = s1;
+    const s2 = Math.min(read(local, ax2i, ax2j), read(local, -ax2i, -ax2j));
+    if (s2 > support) support = s2;
+    const s3 = Math.min(read(local, ax3i, ax3j), read(local, -ax3i, -ax3j));
+    if (s3 > support) support = s3;
     // Preserve a connected crest even with a large drop on both sides.
     const orphan = s(short - support, 1.1, 4.8);
     const rock = s(grade, 0.35, 1.55);
@@ -223,48 +264,82 @@ export function variant(
 ) {
   const g = fine ? refine(base, mask) : base.clone();
   const { position: p, normal, uv, exposure, shoulder } = g.attributes;
+  const count = p.count;
+  const pa = p.array as Float32Array;
+  const na = normal.array as Float32Array;
+  const uva = uv.array as Float32Array;
+  const expa = exposure.array as Float32Array;
+  const shla = shoulder.array as Float32Array;
   const scale = fine ? 4 : 1;
-  const cut = cuts ? new Float32Array(p.count) : undefined;
+  const cut = cuts ? new Float32Array(count) : undefined;
   const shape = rules ? geology(key, fine ?? terrain, scale, cut) : null;
-  const mix = new Float32Array(p.count);
-  for (let i = 0; i < p.count; i++) {
-    const x = Math.round(uv.getX(i) * 1020) / 4,
-      z = Math.round((1 - uv.getY(i)) * 1020) / 4;
+  const mix = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const x = Math.round(uva[i * 2] * 1020) / 4,
+      z = Math.round((1 - uva[i * 2 + 1]) * 1020) / 4;
     if (x < 9 || x > 246 || z < 9 || z > 246) continue;
     const w = sample(mask, x, z);
     if (!w) continue;
     // Match the existing triangular interpolation, keeping the current
     // weathering offsets in B while replacing its underlying eroded relief.
-    const j = Math.floor(x) + n * Math.floor(z),
-      a = x - Math.floor(x),
-      b = z - Math.floor(z);
+    const fx = Math.floor(x), fz = Math.floor(z);
+    const j = fx + n * fz,
+      a = x - fx,
+      b = z - fz;
     const old =
       a + b <= 1
         ? terrain[j] * (1 - a - b) + terrain[j + 1] * a + terrain[j + n] * b
         : terrain[j + n + 1] * (a + b - 1) + terrain[j + n] * (1 - a) + terrain[j + 1] * (1 - b);
     const h = fine ? fine[Math.round(x * 4) + Math.round(z * 4) * 1024] : old;
-    const goal = shape ? shape(x, z, h, exposure.getX(i), shoulder.getX(i), i) : p.getY(i) + h - old;
-    p.setY(i, lerp(p.getY(i), goal, w));
+    const i3 = i * 3;
+    const py = pa[i3 + 1];
+    const goal = shape ? shape(x, z, h, expa[i], shla[i], i) : py + h - old;
+    pa[i3 + 1] = lerp(py, goal, w);
     if (shape) {
-      p.setX(i, lerp(p.getX(i), x - 127.5, w));
-      p.setZ(i, lerp(p.getZ(i), z - 127.5, w));
+      pa[i3] = lerp(pa[i3], x - 127.5, w);
+      pa[i3 + 2] = lerp(pa[i3 + 2], z - 127.5, w);
     }
     mix[i] = w;
   }
   if (cut) {
-    const y = new Float32Array(p.count);
-    for (let i = 0; i < p.count; i++) {
-      y[i] = p.getY(i);
+    const y = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      y[i] = pa[i * 3 + 1];
       cut[i] *= mix[i];
     }
     const floor = supportedCuts(y, g.index!.array, cut);
-    for (let i = 0; i < p.count; i++) p.setY(i, floor[i]);
+    for (let i = 0; i < count; i++) pa[i * 3 + 1] = floor[i];
   }
-  const before = normal.array.slice();
-  g.computeVertexNormals();
-  for (let i = 0; i < p.count; i++) {
+  const before = na.slice();
+  // Direct indexed vertex normal pass (exact same cb x ab cross order as BufferGeometry.computeVertexNormals).
+  na.fill(0);
+  const idx = g.index!.array;
+  for (let i = 0; i < idx.length; i += 3) {
+    const vA = idx[i] * 3, vB = idx[i + 1] * 3, vC = idx[i + 2] * 3;
+    const pAx = pa[vA], pAy = pa[vA + 1], pAz = pa[vA + 2];
+    const pBx = pa[vB], pBy = pa[vB + 1], pBz = pa[vB + 2];
+    const pCx = pa[vC], pCy = pa[vC + 1], pCz = pa[vC + 2];
+    const cbX = pCx - pBx, cbY = pCy - pBy, cbZ = pCz - pBz;
+    const abX = pAx - pBx, abY = pAy - pBy, abZ = pAz - pBz;
+    const nx = cbY * abZ - cbZ * abY;
+    const ny = cbZ * abX - cbX * abZ;
+    const nz = cbX * abY - cbY * abX;
+    na[vA] += nx; na[vA + 1] += ny; na[vA + 2] += nz;
+    na[vB] += nx; na[vB + 1] += ny; na[vB + 2] += nz;
+    na[vC] += nx; na[vC + 1] += ny; na[vC + 2] += nz;
+  }
+  for (let i = 0; i < count; i++) {
+    const i3 = i * 3;
+    const x = na[i3], y = na[i3 + 1], z = na[i3 + 2];
+    const len = Math.sqrt(x * x + y * y + z * z);
+    const inv = len > 0 ? 1 / len : 0;
+    const nx = x * inv;
+    const ny = y * inv;
+    const nz = z * inv;
     const w = mix[i];
-    for (let k = 0; k < 3; k++) normal.array[i * 3 + k] = lerp(before[i * 3 + k], normal.array[i * 3 + k], w);
+    na[i3] = lerp(before[i3], nx, w);
+    na[i3 + 1] = lerp(before[i3 + 1], ny, w);
+    na[i3 + 2] = lerp(before[i3 + 2], nz, w);
   }
   g.computeBoundingSphere();
   return g;

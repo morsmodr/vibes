@@ -115,10 +115,9 @@ export async function pacePipelines(renderer: THREE.WebGPURenderer, scene: THREE
         renderer.setRenderTarget(previous);
       }
       longestGap = Math.max(longestGap, await waitForDraw(gl, true));
-      // Slow setup alone can reflect CPU pressure. Leave the fast path
-      // only if the initial draws actually interrupt animation. Later
-      // cheap draws (e.g. repeated houses) tell us little about the river.
-      if (seen.size === 2 && longestGap < 90) break;
+      // Leave pacing early when the initial heavy draws complete without
+      // stalling animation; otherwise pace every remaining shader cleanly.
+      if (seen.size === 2 && longestGap < 45) break;
     }
   } finally { target.dispose(); }
 }

@@ -22,8 +22,12 @@ export function createLand(...args: Parameters<typeof original>) {
   // can advance the descent between slices without showing half a stand.
   scene.userData.onRelief = () => {
     const work = prepare();
+    let lastStart = 0;
     function resume() {
-      const until = performance.now() + 7;
+      const now = performance.now();
+      const dt = lastStart ? now - lastStart : 16.7;
+      lastStart = now;
+      const until = now + (dt > 22 ? 2.5 : 8);
       while (!work.next().done) {
         if (study || performance.now() < until) continue;
         if (typeof document !== "undefined" && document.hidden) setTimeout(resume, 0);

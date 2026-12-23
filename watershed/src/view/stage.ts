@@ -1,5 +1,6 @@
 import { configure, nativeRatio, type Quality } from "./quality.ts";
-import { daylight } from "./sunbreak.ts";
+import { attachReturnLight, daylight } from "./sunbreak.ts";
+import { assetsReady } from "./assetsReady.ts";
 import { compileShadows, compileOutput, pacePipelines, waitForDraw } from "./warmup.ts";
 import { bearing, pitch, warmth } from "./light.ts";
 import { fallingRain } from "./rain.ts";
@@ -183,6 +184,9 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     );
   }
   scene.add(sun);
+  // Add the secondary Valley return directional light upfront on live gameplay so early
+  // shader pre-warming compiles with the exact final scene light count (no recompiles).
+  if (palette && !study) attachReturnLight(scene);
   // WebGPU decides on the GPU what each frame draws. WebGL2 draws everything.
   // Cinematic uses lossless frustum culling and sub-pixel land LOD while preserving all visible instances.
   const allocated = quality.cull ? allocation(renderer, scene, quality.full) : undefined;
@@ -249,9 +253,11 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   addEventListener("resize", resize);
   resize();
 
-  let startup: "idle" | "warming" | "ready" = study ? "ready" : "idle";
+  if (!quality.gameplay) await assetsReady;
+
+  let startup: "idle" | "warming" | "ready" = quality.gameplay ? "idle" : "ready";
   // Start compiling the output transform before the worker delivers the grid.
-  const output = !study ? compileOutput(renderer).catch(() => undefined) : undefined;
+  const output = quality.gameplay ? compileOutput(renderer).catch(() => undefined) : undefined;
   const nextFrame = () =>
     new Promise<void>((resolve) => {
       if (typeof document !== "undefined" && document.hidden) setTimeout(resolve, 0);
@@ -265,12 +271,14 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     canvas.style.visibility = "hidden";
     try {
       await scene.userData.beforeFirstFrame?.();
-      await scene.userData.landDetailReady;
+      await Promise.all([scene.userData.landDetailReady, scene.userData.rangesReady]);
       scene.userData.clearSites?.();
       allocated?.scan();
       if (!study) await nextFrame();
       if (output) await output;
-      const compileStart = performance.mark("watershed-compiling").startTime;
+      // Ensure every valley surface map and procedural tile is decoded before compilation & bakes.
+      await assetsReady;
+      performance.mark("watershed-compiling");
       if (!study) {
         // Compile unique-material meshes sequentially with a 6ms frame budget so
         // JS node-graph construction stays under 16.7ms without overlapping compileAsync state.
@@ -279,6 +287,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         scene.traverseVisible((obj) => {
           if (!(obj instanceof THREE.Mesh || obj instanceof THREE.Sprite || obj instanceof THREE.Line)) return;
           if (!obj.layers.test(camera.layers)) return;
+          if (obj instanceof THREE.Mesh && !obj.geometry?.attributes?.position) return;
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
           const fresh = mats.some((m) => m && !seenKeys.has(`${m.id}:${obj.receiveShadow ? 1 : 0}`));
           if (fresh) {
@@ -287,11 +296,23 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
           }
         });
         let sliceStart = performance.now();
+        let lastFrameAt = sliceStart;
+        let slowCpu = false;
+        const yieldCompileFrame = async () => {
+          await nextFrame();
+          const now = performance.now();
+          slowCpu = now - lastFrameAt > 22;
+          lastFrameAt = sliceStart = now;
+        };
         for (const obj of targets) {
+          // Give heavy terrain & water shaders a fresh frame start so slow CPUs never stack compiles.
+          const heavy = obj.name === "" || obj.name === "Land RVT" || obj.name === "Ranges RVT";
+          if (heavy && performance.now() - sliceStart >= (slowCpu ? 1.5 : 4)) {
+            await yieldCompileFrame();
+          }
           await renderer.compileAsync(obj, camera, scene);
-          if (performance.now() - sliceStart >= 6) {
-            await nextFrame();
-            sliceStart = performance.now();
+          if (performance.now() - sliceStart >= (slowCpu ? 3.5 : 6.5)) {
+            await yieldCompileFrame();
           }
         }
         // Final scene pass picks up sky background / fog nodes with object pipelines already cached.
@@ -309,19 +330,16 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       else await yieldTask();
       const context = renderer.getContext() as GPUCanvasContext | WebGL2RenderingContext;
       performance.mark("watershed-submitting");
-      // Fast links generally have their native pipelines cached. A long
-      // link can precede a whole second of uninterruptible GL work.
-      if ("fenceSync" in context && performance.now() - compileStart > 450) {
+      // On WebGL2, always pace first-draw program specialization across animation frames
+      // so neither cached nor cold draws lock the compositor during preview descent.
+      if ("fenceSync" in context) {
         try {
           await pacePipelines(renderer, scene, camera, context);
           performance.mark("watershed-paced");
         } catch (error) {
           console.warn("WebGL warm-up unavailable, drawing directly", error);
         }
-      }
-      if ("fenceSync" in context) {
-        // A linked program can still be specialized on its first draw.
-        // Submit each material as it becomes available during warmup.
+        if (!study) await nextFrame();
         const previous = renderer.getRenderObjectFunction();
         const seen = new Set<THREE.Material>();
         renderer.setRenderObjectFunction((...args) => {
@@ -337,15 +355,19 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       } else {
         scene.userData.updateSky?.(renderer, camera, quality.full);
         if (!study) await nextFrame();
-        // Hidden warmup draw creates indirect buffers and renders the cached shadow map.
+        // Warm up Ranges RVT (1 layer/rAF) and Land SVT (Tier-0 + 1 Tier-1 tile) FIRST so
+        // heavy terrain geometry buffers upload across separate frames before the shadow draw.
+        delete scene.userData.svtWarmStep;
+        if (allocated) {
+          await allocated.warmBakes(camera, !!scene.userData.fullDetail, study ? yieldTask : nextFrame);
+        }
+        // Hidden warmup draw creates indirect buffers and renders the cached 4096² shadow map.
         renderer.render(scene, camera);
         performance.mark("watershed-warm-render");
         if (!study) await nextFrame();
-        // Warm up Ranges RVT (1 layer/rAF), Land SVT (Tier-0, tile index, then 1 Tier-1 tile),
-        // and every GPU compute pass (1 pass/rAF) before Visible Frame 0.
-        delete scene.userData.svtWarmStep;
+        // Warm up GPU compute culling & LOD passes (1 slice/rAF) before Visible Frame 0.
         if (allocated) {
-          await allocated.warm(camera, !!scene.userData.fullDetail, study ? yieldTask : nextFrame);
+          await allocated.warmCompute(camera, !!scene.userData.fullDetail, study ? yieldTask : nextFrame);
         }
         performance.mark("watershed-warm-compute");
       }

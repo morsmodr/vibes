@@ -4,39 +4,66 @@ import { seededRandom } from "../random.ts";
 import { basin, key } from "./place.ts";
 import { surfaces } from "./startup.ts";
 
-// Decode valley surface JPEGs off the main thread when createImageBitmap is available
+// Decode valley surface maps off the main thread when createImageBitmap is available
 // so image decompression never stalls the arrival clouds or preview descent.
-export async function loadImageTexture(href: string): Promise<THREE.Texture> {
-  if (typeof createImageBitmap === "function") {
-    try {
-      const res = await fetch(href);
-      if (!res.ok) throw new Error(String(res.status));
-      const blob = await res.blob();
-      const bitmap = await createImageBitmap(blob, { imageOrientation: "flipY" });
-      const tex = new THREE.Texture(bitmap);
-      tex.flipY = false;
-      tex.needsUpdate = true;
-      return tex;
-    } catch {
-      /* fall through to TextureLoader */
-    }
+// Uses a non-blocking THREE.Texture (version 0 until decoded) so module evaluation
+// and WebGPU initialization never wait behind network image downloads.
+function fallbackCanvas(rgba: readonly [number, number, number, number]): HTMLCanvasElement | OffscreenCanvas {
+  const c = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(1, 1) : document.createElement("canvas");
+  c.width = c.height = 1;
+  const ctx = c.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  if (ctx) {
+    ctx.fillStyle = `rgba(${rgba[0]},${rgba[1]},${rgba[2]},${rgba[3] / 255})`;
+    ctx.fillRect(0, 0, 1, 1);
   }
-  return new THREE.TextureLoader().loadAsync(href);
+  return c;
 }
 
-// The two tangent slopes and the occluded rock tone share a mip chain.
-// Use relative URLs so a valley only requests the two tiles it needs.
-async function tile(url: URL) {
-  const map = await loadImageTexture(url.href).catch(() => {
+export function loadImageIntoTexture(
+  href: string,
+  tex: THREE.Texture,
+  fallbackRgba: readonly [number, number, number, number] = [128, 128, 128, 255],
+): Promise<void> {
+  const load = async () => {
+    if (typeof createImageBitmap === "function") {
+      try {
+        const res = await fetch(href);
+        if (!res.ok) throw new Error(String(res.status));
+        const blob = await res.blob();
+        const bitmap = await createImageBitmap(blob, { imageOrientation: "flipY" });
+        tex.image = bitmap;
+        tex.flipY = false;
+        tex.needsUpdate = true;
+        return;
+      } catch {
+        /* fall through to TextureLoader */
+      }
+    }
+    const loaded = await new THREE.TextureLoader().loadAsync(href);
+    tex.image = loaded.image;
+    tex.flipY = loaded.flipY;
+    tex.needsUpdate = true;
+  };
+  return load().catch(() => {
     // Keep the procedural surface playable if an optional map is offline.
-    const flat = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
-    flat.needsUpdate = true;
-    return flat;
+    tex.image = fallbackCanvas(fallbackRgba);
+    tex.flipY = false;
+    tex.needsUpdate = true;
   });
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  return map;
 }
-const [rock, soil] = await Promise.all(surfaces.map(tile));
+
+function pendingTile(url: URL) {
+  const map = new THREE.Texture();
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.flipY = false;
+  const ready = loadImageIntoTexture(url.href, map, [128, 128, 128, 255]);
+  return { map, ready };
+}
+
+const [rockEntry, soilEntry] = surfaces.map(pendingTile);
+const rock = rockEntry.map;
+const soil = soilEntry.map;
+export const strataReady: Promise<void> = Promise.all([rockEntry.ready, soilEntry.ready]).then(() => {});
 
 // Each material projection owns its offsets, weights and continuous mip
 // gradients. Reuse it for every channel so a colour patch cannot repeat

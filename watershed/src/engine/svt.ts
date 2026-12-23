@@ -23,15 +23,16 @@ import { occlusion } from "../view/studyMode.ts";
 import { surfaceRecipe } from "../view/sunbreak.ts";
 import { habitat } from "../view/topsoil.ts";
 import { FastFrustum } from "./cull.ts";
+import { buildSvtTileIndex, SVT_GRID, SVT_GUTTER, SVT_INNER, SVT_PAGE_SIZE, SVT_TILE_COUNT, type SvtTileIndex } from "./svtIndex.ts";
 
-const GRID = 16;
-const TILE_COUNT = GRID * GRID;
+const GRID = SVT_GRID;
+const TILE_COUNT = SVT_TILE_COUNT;
 const SLOTS_PER_AXIS = 8;
 const SLOT_COUNT = SLOTS_PER_AXIS * SLOTS_PER_AXIS; // 64 high-res physical pages
-const PAGE_SIZE = 512;
+const PAGE_SIZE = SVT_PAGE_SIZE;
 const ATLAS_SIZE = SLOTS_PER_AXIS * PAGE_SIZE; // 4096
-const GUTTER = 8;
-const INNER = PAGE_SIZE - 2 * GUTTER; // 496 usable texels per tile (~31.1 texels/wu)
+const GUTTER = SVT_GUTTER;
+const INNER = SVT_INNER; // 496 usable texels per tile (~31.1 texels/wu)
 const FALLBACK_RES = 2048;
 const COPY_MIPS = 4; // mips 0 (512), 1 (256), 2 (128), 3 (64) — matches maxGrad = 4 / ATLAS_SIZE
 
@@ -60,6 +61,8 @@ export interface SparseVirtualTerrain {
   refreshBounds(n: number, cell: number, heights: Float32Array, normals: THREE.BufferAttribute): void;
   invalidate(worldRect?: { minX: number; maxX: number; minZ: number; maxZ: number }): void;
   prepareTileIndex(geo: THREE.BufferGeometry): void;
+  setPrebuiltTileIndex(geo: THREE.BufferGeometry, data: SvtTileIndex): void;
+  hasTileIndex(geo: THREE.BufferGeometry): boolean;
   compileBake(renderer: THREE.WebGPURenderer, mesh: THREE.Mesh, bakeMat: THREE.NodeMaterial): Promise<void>;
   bakePending(
     renderer: THREE.WebGPURenderer,
@@ -196,78 +199,28 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
     tileGeo = null;
   }
 
+  function setPrebuiltTileIndex(geo: THREE.BufferGeometry, data: SvtTileIndex) {
+    disposeTileGeo();
+    tileStarts.set(data.tileStarts);
+    tileCounts.set(data.tileCounts);
+    const g = new THREE.BufferGeometry();
+    for (const [name, attr] of Object.entries(geo.attributes)) g.setAttribute(name, attr);
+    g.setIndex(new THREE.BufferAttribute(data.packed, 1));
+    tileGeo = g;
+    indexedGeoSource = geo;
+  }
+
+  function hasTileIndex(geo: THREE.BufferGeometry): boolean {
+    return indexedGeoSource === geo && !!tileGeo;
+  }
+
   function ensureTileIndex(geo: THREE.BufferGeometry) {
     if (indexedGeoSource === geo && tileGeo) return;
-    disposeTileGeo();
     const rawIdx = geo.getIndex();
     const pos = geo.getAttribute("position") as THREE.BufferAttribute | undefined;
     if (!rawIdx || !pos) return;
-    const arr = rawIdx.array;
-    const pa = pos.array;
-    const invTile = GRID / span;
-    const pad = gutterWu + 0.05;
-
-    tileCounts.fill(0);
-    // Pass 1: count overlapping triangles per tile (including 8px gutter).
-    for (let i = 0; i < arr.length; i += 3) {
-      const a = arr[i], b = arr[i + 1], c = arr[i + 2];
-      const a3 = a * 3, b3 = b * 3, c3 = c * 3;
-      const ax = pa[a3], bx = pa[b3], cx = pa[c3];
-      const az = pa[a3 + 2], bz = pa[b3 + 2], cz = pa[c3 + 2];
-      const minX = (ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx)) - pad;
-      const maxX = (ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx)) + pad;
-      const minZ = (az < bz ? (az < cz ? az : cz) : (bz < cz ? bz : cz)) - pad;
-      const maxZ = (az > bz ? (az > cz ? az : cz) : (bz > cz ? bz : cz)) + pad;
-      const tx0 = Math.max(0, Math.min(GRID - 1, Math.floor((minX + halfExtent) * invTile)));
-      const tx1 = Math.max(0, Math.min(GRID - 1, Math.floor((maxX + halfExtent) * invTile)));
-      const tz0 = Math.max(0, Math.min(GRID - 1, Math.floor((minZ + halfExtent) * invTile)));
-      const tz1 = Math.max(0, Math.min(GRID - 1, Math.floor((maxZ + halfExtent) * invTile)));
-      for (let tz = tz0; tz <= tz1; tz++) {
-        const row = tz * GRID;
-        for (let tx = tx0; tx <= tx1; tx++) tileCounts[row + tx] += 3;
-      }
-    }
-
-    let total = 0;
-    for (let t = 0; t < TILE_COUNT; t++) {
-      tileStarts[t] = total;
-      total += tileCounts[t];
-    }
-    const packed = new Uint32Array(total);
-    const cursor = tileStarts.slice();
-
-    // Pass 2: scatter triangle indices into contiguous per-tile ranges.
-    for (let i = 0; i < arr.length; i += 3) {
-      const a = arr[i], b = arr[i + 1], c = arr[i + 2];
-      const a3 = a * 3, b3 = b * 3, c3 = c * 3;
-      const ax = pa[a3], bx = pa[b3], cx = pa[c3];
-      const az = pa[a3 + 2], bz = pa[b3 + 2], cz = pa[c3 + 2];
-      const minX = (ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx)) - pad;
-      const maxX = (ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx)) + pad;
-      const minZ = (az < bz ? (az < cz ? az : cz) : (bz < cz ? bz : cz)) - pad;
-      const maxZ = (az > bz ? (az > cz ? az : cz) : (bz > cz ? bz : cz)) + pad;
-      const tx0 = Math.max(0, Math.min(GRID - 1, Math.floor((minX + halfExtent) * invTile)));
-      const tx1 = Math.max(0, Math.min(GRID - 1, Math.floor((maxX + halfExtent) * invTile)));
-      const tz0 = Math.max(0, Math.min(GRID - 1, Math.floor((minZ + halfExtent) * invTile)));
-      const tz1 = Math.max(0, Math.min(GRID - 1, Math.floor((maxZ + halfExtent) * invTile)));
-      for (let tz = tz0; tz <= tz1; tz++) {
-        const row = tz * GRID;
-        for (let tx = tx0; tx <= tx1; tx++) {
-          const tid = row + tx;
-          const o = cursor[tid];
-          packed[o] = a;
-          packed[o + 1] = b;
-          packed[o + 2] = c;
-          cursor[tid] = o + 3;
-        }
-      }
-    }
-
-    const g = new THREE.BufferGeometry();
-    for (const [name, attr] of Object.entries(geo.attributes)) g.setAttribute(name, attr);
-    g.setIndex(new THREE.BufferAttribute(packed, 1));
-    tileGeo = g;
-    indexedGeoSource = geo;
+    const built = buildSvtTileIndex(pos.array, rawIdx.array, halfExtent);
+    setPrebuiltTileIndex(geo, built);
   }
 
   function refreshBounds(n: number, cell: number, heights: Float32Array, normals: THREE.BufferAttribute) {
@@ -628,7 +581,7 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
     placeholderMat.dispose();
   }
 
-  return { halfExtent, fallbackTarget, physicalTarget, pageTable, refreshBounds, invalidate, prepareTileIndex: ensureTileIndex, compileBake, bakePending, dispose };
+  return { halfExtent, fallbackTarget, physicalTarget, pageTable, refreshBounds, invalidate, prepareTileIndex: ensureTileIndex, setPrebuiltTileIndex, hasTileIndex, compileBake, bakePending, dispose };
 }
 
 /**

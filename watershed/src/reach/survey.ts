@@ -36,26 +36,41 @@ export function survey(
       }
   const rock = variant(key, part.value.geometry, terrain, mask, fine ?? generateTerrain(1024, key), true, true);
   const { position: p, uv, normal: normals, exposure, shoulder } = rock.attributes;
+  const count = p.count;
+  const pa = p.array as Float32Array;
+  const uva = uv.array as Float32Array;
   // Keep the hydraulic lattice rectilinear even at chipped edges.
-  for (let i = 0; i < p.count; i++) {
-    p.setX(i, Math.round(uv.getX(i) * 1020) / 4 - 127.5);
-    p.setZ(i, Math.round((1 - uv.getY(i)) * 1020) / 4 - 127.5);
+  for (let i = 0; i < count; i++) {
+    pa[i * 3] = Math.round(uva[i * 2] * 1020) / 4 - 127.5;
+    pa[i * 3 + 2] = Math.round((1 - uva[i * 2 + 1]) * 1020) / 4 - 127.5;
   }
   // Keep the lattice prefix for plants and rules. Sort all extra
   // vertices by row so a brush stroke uploads only nearby rows.
   const rows = new Uint32Array(n + 1);
-  const row = (i: number) => Math.floor(p.getZ(i) + 127.5);
   rows[0] = n * n;
-  for (let i = n * n; i < p.count; i++) rows[row(i) + 1]++;
+  for (let i = n * n; i < count; i++) rows[Math.floor(pa[i * 3 + 2] + 127.5) + 1]++;
   for (let z = 1; z <= n; z++) rows[z] += rows[z - 1];
   const cursor = rows.slice(),
-    to = new Uint32Array(p.count);
-  for (let i = 0; i < p.count; i++) to[i] = i < n * n ? i : cursor[row(i)]++;
+    to = new Uint32Array(count);
+  for (let i = 0; i < n * n; i++) to[i] = i;
+  for (let i = n * n; i < count; i++) to[i] = cursor[Math.floor(pa[i * 3 + 2] + 127.5)]++;
   function reorder(attr: typeof p) {
     const size = attr.itemSize,
-      data = new Float32Array(attr.array.length);
-    for (let i = 0; i < p.count; i++)
-      for (let c = 0; c < size; c++) data[to[i] * size + c] = attr.array[i * size + c];
+      src = attr.array as Float32Array,
+      data = new Float32Array(src.length);
+    if (size === 3) {
+      for (let i = 0; i < count; i++) {
+        const dst = to[i] * 3, s = i * 3;
+        data[dst] = src[s]; data[dst + 1] = src[s + 1]; data[dst + 2] = src[s + 2];
+      }
+    } else if (size === 2) {
+      for (let i = 0; i < count; i++) {
+        const dst = to[i] * 2, s = i * 2;
+        data[dst] = src[s]; data[dst + 1] = src[s + 1];
+      }
+    } else {
+      for (let i = 0; i < count; i++) data[to[i]] = src[i];
+    }
     return data;
   }
   // Subdivision appends child faces far from their siblings. Visit nearby
@@ -64,12 +79,12 @@ export function survey(
   const faces = rock.index!.array;
   const bins = new Uint32Array(n * n), keys = new Uint16Array(faces.length / 3);
   for (let i = 0; i < faces.length; i += 3) {
-    const a = faces[i], b = faces[i+1], c = faces[i+2];
-    const x = Math.floor((p.getX(a) + p.getX(b) + p.getX(c)) / 3 + 127.5);
-    const z = Math.floor((p.getZ(a) + p.getZ(b) + p.getZ(c)) / 3 + 127.5);
-    const key = (z >> 2) * (4 * n) + (x >> 2) * 16 + (z & 3) * 4 + (x & 3);
-    keys[i / 3] = key;
-    bins[key] += 3;
+    const a = faces[i] * 3, b = faces[i + 1] * 3, c = faces[i + 2] * 3;
+    const x = Math.floor((pa[a] + pa[b] + pa[c]) / 3 + 127.5);
+    const z = Math.floor((pa[a + 2] + pa[b + 2] + pa[c + 2]) / 3 + 127.5);
+    const k = (z >> 2) * (4 * n) + (x >> 2) * 16 + (z & 3) * 4 + (x & 3);
+    keys[i / 3] = k;
+    bins[k] += 3;
   }
   for (let key = 0, start = 0; key < bins.length; key++) {
     const length = bins[key];

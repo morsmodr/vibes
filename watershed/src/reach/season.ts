@@ -7,6 +7,7 @@ import { phaseAt, rainAt, SEASON_SECONDS, SEASONS, WEATHER } from "../weather.ts
 import { withSurveyKernel } from "../sim.ts";
 import { act, createYear, N, STEPS_PER_RUN_SECOND, type YearRun } from "../year.ts";
 import { couple, type PlayableWater } from "./year.ts";
+import type { Survey } from "./survey.ts";
 import type { Kernel } from "./kernel.ts";
 import { action, index, point, valid, type Cell, type Match, type Score, type Site, type Start } from "./plan.ts";
 
@@ -28,11 +29,11 @@ export type Kernels = { survey: Kernel; live: Kernel };
 export function warmYear(seed: number, kernels?: Kernels) {
   return withSurveyKernel(kernels?.survey, () => createYear(seed));
 }
-type Warmup = { year: YearRun; fine?: Float32Array };
+type Warmup = { year: YearRun; fine?: Float32Array; mesh?: Survey };
 export function surveyYear(seed: number, kernels?: Kernels, warm?: Warmup) {
   const year = warm?.year ?? warmYear(seed, kernels);
   if (year.seed !== seed) throw Error("Valley seed mismatch");
-  const { sim, mesh } = couple(year, undefined, kernels?.live, undefined, warm?.fine);
+  const { sim, mesh } = couple(year, undefined, kernels?.live, undefined, warm?.fine, warm?.mesh);
   return { year, sim, mesh: mesh! };
 }
 export function plant(year: YearRun, cell: Cell) {

@@ -11,9 +11,9 @@ import { detailed } from "./studyMode.ts";
 import { basin, study, key } from "./place.ts";
 // The ground: a mesh of the heightfield, its colours, and the texture the water shader reads.
 
-import { nearestWater } from "../houses.ts";
-import { groves } from "./groves.ts";
-import { talus } from "./stone.ts";
+import { nearestWater, nearestWaterAsync } from "../houses.ts";
+import { groves, grovesAsync } from "./groves.ts";
+import { talus, talusAsync } from "./stone.ts";
 import { ground, groundRvtBake } from "./ground.ts";
 import { createRanges } from "./ranges.ts";
 import type { Allocation } from "./allocate.ts";
@@ -112,16 +112,39 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   // The ground and its perimeter don't depend on water. Start them on
   // receipt of the carved grid, even if the 600 warm-up steps are pending.
   const all = { x0: 0, y0: 0, w: n, h: n };
+  const syncBuild = study || !scene.userData.quality?.gameplay;
   let prepared = false, preparing = false, changed = false;
+  let tilesPromise: ReturnType<typeof startLandTiles> | undefined;
+  function launchLandTiles() {
+    if (tilesPromise || !allocation || !survey) return;
+    let resolveSnapshot!: () => void;
+    scene.userData.tilesSnapshotReady = new Promise<void>((resolve) => {
+      resolveSnapshot = resolve;
+    });
+    tilesPromise = startLandTiles(survey, n, syncBuild ? undefined : key, resolveSnapshot);
+  }
   function* dry() {
-    for (let y = 0; y < n; y += 48) {
-      update({ x0: 0, y0: y, w: n, h: Math.min(48, n - y) });
+    // Kick off land tile LOD simplification + SVT tile partitioning immediately on terrain arrival,
+    // running in parallel with dry(), ranges.worker, groves, talus, habitat, and populate.
+    launchLandTiles();
+    for (let y = 0; y < n; y += 32) {
+      update({ x0: 0, y0: y, w: n, h: Math.min(32, n - y) });
       yield;
     }
-    refreshLight(all);
-    yield;
-    if (surveySampler) yield* surveySampler.build();
-    yield* ranges.build();
+    if (syncBuild) {
+      refreshLight(all);
+      yield;
+      if (surveySampler) yield* surveySampler.build();
+      yield* ranges.build();
+    } else {
+      // Offload outer mountain range geometry & 384-bucket spatial indexing to ranges.worker.ts
+      // immediately after the 256² inner color grid is populated, without blocking finish().
+      scene.userData.rangesReady = ranges.startWorker();
+      yield;
+      refreshLight(all);
+      yield;
+      if (surveySampler) yield* surveySampler.build();
+    }
     prepared = true;
     if (changed) refreshGround();
     performance.mark("watershed-mesh");
@@ -138,20 +161,19 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     texture.needsUpdate = true;
   }
   function* finish(waterDepth: Float32Array) {
-    // Launch tile simplification right after hydraulic warmup finishes so it runs in parallel
-    // with talus/groves/habitat/populate without starving sim.worker.ts.
-    const tilesPromise = allocation && survey ? startLandTiles(survey, n) : undefined;
+    launchLandTiles();
     yield;
-    stones = talus(n, cell, heights, waterDepth);
+    stones = yield* talusAsync(n, cell, heights, waterDepth);
     yield;
     // The mature vegetation follows the initial river, even after a diversion.
-    floodplain = nearestWater(n, heights, waterDepth, basin ? 18 : 21);
+    floodplain = yield* nearestWaterAsync(n, heights, waterDepth, basin ? 18 : 21);
     const { distance, surface } = floodplain;
     yield;
-    const stand = groves(n, cell, heights, waterDepth, distance, surface);
+    const stand = yield* grovesAsync(n, cell, heights, waterDepth, distance, surface);
     trees = stand;
     yield;
     for (let i = 0; i < heights.length; i++) {
+      if (i && i % 16384 === 0) yield;
       c.fromBufferAttribute(col, i);
       riparian(i, c);
       col.setXYZ(i, c.r, c.g, c.b);
@@ -164,10 +186,21 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     mesh.geometry = rock.geometry;
     if (bakeMesh) bakeMesh.geometry = rock.geometry;
     yield;
-    if (survey) scene.userData.landDetailReady = landDetail(scene, mesh, n, landRvtMat, tilesPromise);
+    if (survey) {
+      scene.userData.landDetailReady = landDetail(
+        scene,
+        mesh,
+        n,
+        landRvtMat,
+        tilesPromise,
+        (svtIndex) => {
+          if (landSvt && bakeMesh) landSvt.setPrebuiltTileIndex(bakeMesh.geometry, svtIndex);
+        },
+      );
+    }
     scene.add(stones.mesh, trees.mesh, trees.brush);
     const debris = stones.mesh;
-    footprints.update(stand.mesh, stand.brush, debris);
+    yield* footprints.updateAsync(stand.mesh, stand.brush, debris);
     yield;
     landSvt?.refreshBounds(n, cell, heights, normal);
     landSvt?.invalidate();
@@ -203,8 +236,15 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     scene.userData.onRelief?.();
   }
   function run(work: Generator) {
+    let lastStart = 0;
     function advance() {
-      const until = performance.now() + 7;
+      const now = performance.now();
+      const dt = lastStart ? now - lastStart : 16.7;
+      lastStart = now;
+      // Self-adaptive slice budget: stay tight on slow / 4x-throttled CPUs (2.5 ms)
+      // while using 8 ms on fast 60 fps devices so cold load stays both fast and jank-free.
+      const budget = dt > 22 ? 2.5 : 8;
+      const until = now + budget;
       while (!work.next().done) {
         if (!study && performance.now() >= until) {
           if (typeof document !== "undefined" && document.hidden) setTimeout(advance, 0);
@@ -350,8 +390,13 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
         }
         if (step === 1) {
           scene.userData.svtWarmStep = 2;
-          landSvt.prepareTileIndex(bakeMesh.geometry);
-          return true;
+          if (!landSvt.hasTileIndex(bakeMesh.geometry)) {
+            landSvt.prepareTileIndex(bakeMesh.geometry);
+            return true;
+          }
+          // Per-tile index was prebuilt in terrainDetail.worker; bake 1 Tier-1 page now.
+          landSvt.bakePending(renderer, camera, bakeMesh, bakeMat, { maxPages: 1 });
+          return false;
         }
         landSvt.bakePending(renderer, camera, bakeMesh, bakeMat, { maxPages: 1 });
         return false;

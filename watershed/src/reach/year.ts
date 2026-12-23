@@ -5,7 +5,7 @@ import { fertilityMap } from "../fertility.ts";
 import { act, advanceYear, createYear, type YearRun, type YearRecord } from "../year.ts";
 import type { Rect } from "../terrain.ts";
 import { at, Catchment, pad, size as n } from "./domain.ts";
-import { survey } from "./survey.ts";
+import { survey, type Survey } from "./survey.ts";
 import { headwaters } from "./headwaters.ts";
 
 const legacy = "weathered-reach-1";
@@ -51,10 +51,11 @@ export function couple(
   kernel?: Kernel,
   physics: ReachRecord["physics"] = version,
   fine?: Float32Array,
+  precomputedMesh?: Survey,
 ) {
   const { seed } = year;
-  const source = !bed && physics === version ? headwaters(year) : undefined;
-  const mesh = bed ? undefined : survey(seed, source?.bed ?? year.natural, source?.mask ?? year.sim.depth, year.game.homes, fine);
+  const source = !bed && !precomputedMesh && physics === version ? headwaters(year) : undefined;
+  const mesh = bed ? undefined : (precomputedMesh ?? survey(seed, source?.bed ?? year.natural, source?.mask ?? year.sim.depth, year.game.homes, fine));
   const terrain = bed ?? Float32Array.from(year.natural, (_, i) => mesh!.position[3 * i + 1]);
   const sim = new PlayableWater(seed, terrain, kernel);
   year.sim = sim;

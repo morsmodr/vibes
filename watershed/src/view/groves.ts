@@ -135,7 +135,7 @@ function tree(low = false, lod = false) {
   return geometry;
 }
 
-export function groves(n: number, cell: number, heights: Float32Array, depth: Float32Array,
+export function* grovesAsync(n: number, cell: number, heights: Float32Array, depth: Float32Array,
   distance: Float32Array, surface: Float32Array) {
   const material = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide, alphaTest: detailed && mode!=="stone" ? .26 : .29 });
   material.userData.fastShadow = true;
@@ -148,6 +148,7 @@ export function groves(n: number, cell: number, heights: Float32Array, depth: Fl
   const movement = varying(bend.length().mul(5).min(1));
   material.positionNode = positionLocal.add(vec3(bend.x, 0, bend.y));
   const leaves = foliage();
+  yield;
   surfaces.set(material, { kind: "tree", leaves: leaves.image });
   const spray = texture(leaves);
   material.opacityNode = spray.a;
@@ -165,6 +166,7 @@ export function groves(n: number, cell: number, heights: Float32Array, depth: Fl
     mesh.userData.lodPx = basin ? 14 : 18;
     mesh.userData.lodPxCinematic = basin ? 6 : 7;
   }
+  yield;
   const indices: number[] = [];
   const evergreen = new THREE.Color(basin ? "#364e35" : "#1d5544");
   const sunlit = new THREE.Color(basin ? "#91a758" : "#678855");
@@ -180,6 +182,7 @@ export function groves(n: number, cell: number, heights: Float32Array, depth: Fl
       mesh.setColorAt(indices.length, color.copy(evergreen).lerp(sunlit, tint));
       indices.push(i);
     });
+  yield;
   // Patches of low riparian scrub. Follow soil height above the initial
   // river and leave the open dry benches and freshly edited soil clear.
   const brush = new THREE.InstancedMesh(tree(true), material, basin ? 2550 : 1500);
@@ -188,6 +191,7 @@ export function groves(n: number, cell: number, heights: Float32Array, depth: Fl
   const leaf = new THREE.Color(basin ? "#728156" : "#688451");
   const dry = new THREE.Color(basin ? "#cfb883" : "#abaf59");
   for (let j = 0; j < 1450 && thickets.length < brush.instanceMatrix.count; j++) {
+    if (j && j % 200 === 0) yield;
     const x = 8 + Math.floor(random() * (n - 16)), y = 8 + Math.floor(random() * (n - 16));
     const center = y * n + x;
     if (!Number.isFinite(distance[center]) || heights[center] - surface[center] > 3.8) continue;
@@ -212,6 +216,7 @@ export function groves(n: number, cell: number, heights: Float32Array, depth: Fl
       thickets.push(i);
     }
   }
+  yield;
   const trees = scatter(mesh, indices, n), shrubs = scatter(brush, thickets, n);
   // Most shrubs cover only a few shadow texels. Keep their received shade.
   brush.castShadow = false;
@@ -225,4 +230,12 @@ export function groves(n: number, cell: number, heights: Float32Array, depth: Fl
       shrubs.patch(rect);
     },
   };
+}
+
+export function groves(n: number, cell: number, heights: Float32Array, depth: Float32Array,
+  distance: Float32Array, surface: Float32Array) {
+  const gen = grovesAsync(n, cell, heights, depth, distance, surface);
+  let step = gen.next();
+  while (!step.done) step = gen.next();
+  return step.value;
 }

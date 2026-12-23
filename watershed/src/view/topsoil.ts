@@ -1,29 +1,38 @@
 import * as THREE from "three/webgpu";
 import { vec3 } from "three/tsl";
-import { loadImageTexture, type rockSurface, type debris } from "./strata.ts";
+import { loadImageIntoTexture, type rockSurface, type debris } from "./strata.ts";
 import { wind } from "./light.ts";
 import { basin } from "./place.ts";
 import { physical } from "./studyMode.ts";
 import type { Rect } from "../terrain.ts";
 
-// The physical material loads colour and roughness / height / occlusion together.
-async function layer(name: string) {
-  const [color, rha] = await Promise.all([
-    loadImageTexture(new URL(`./surfaces/${name}_color.jpg`, import.meta.url).href),
-    loadImageTexture(new URL(`./surfaces/${name}_rha.jpg`, import.meta.url).href),
-  ]);
+// The physical material loads colour and roughness / height / occlusion together
+// asynchronously without top-level await so WebGPU init & simulation overlap downloads.
+function pendingLayer(name: string, neutralColorRgba: readonly [number, number, number, number]) {
+  const color = new THREE.Texture();
   color.colorSpace = THREE.SRGBColorSpace;
-  for (const t of [color, rha]) {
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  }
-  return { color, rha };
+  color.wrapS = color.wrapT = THREE.RepeatWrapping;
+  color.flipY = false;
+  const rha = new THREE.Texture();
+  rha.wrapS = rha.wrapT = THREE.RepeatWrapping;
+  rha.flipY = false;
+  const ready = Promise.all([
+    loadImageIntoTexture(new URL(`./surfaces/${name}_color.jpg`, import.meta.url).href, color, neutralColorRgba),
+    loadImageIntoTexture(new URL(`./surfaces/${name}_rha.jpg`, import.meta.url).href, rha, [204, 128, 255, 255]),
+  ]).then(() => {});
+  return { color, rha, ready };
 }
-const maps = physical
-  ? await Promise.all([
-      layer(basin ? "cliff_side" : "marble_cliff_04"),
-      layer(basin ? "aerial_ground_rock" : "aerial_grass_rock"),
-    ]).catch(() => null)
+// Neutral sRGB fallbacks cancel each layer's channel gains (to linear 1.0) if offline.
+const layers = physical
+  ? [
+      pendingLayer(basin ? "cliff_side" : "marble_cliff_04", basin ? [130, 99, 79, 255] : [195, 163, 142, 255]),
+      pendingLayer(basin ? "aerial_ground_rock" : "aerial_grass_rock", basin ? [131, 108, 93, 255] : [118, 102, 54, 255]),
+    ]
   : null;
+const maps = layers ? layers.map(({ color, rha }) => ({ color, rha })) : null;
+export const topsoilReady: Promise<void> = layers
+  ? Promise.all(layers.map((l) => l.ready)).then(() => {})
+  : Promise.resolve();
 
 export function rockMaps(stone: ReturnType<typeof rockSurface>) {
   if (!maps) return null;

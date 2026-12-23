@@ -7,57 +7,196 @@ import * as THREE from "three/webgpu";
 import { Fn, If, Loop, Return, float, instanceIndex, max, select, storage, uint, vec3 } from "three/tsl";
 import type { Survey } from "../reach/survey.ts";
 import { TILE, joinTiles, type Tiles } from "./terrainDetail.build.ts";
+import { SVT_TILE_COUNT, type SvtTileIndex } from "../engine/svtIndex.ts";
+import { readCache } from "../engine/valleyCache.ts";
 import { SHADOW_LAYER, type Allocation } from "./allocate.ts";
+
+const nextPersistFrame = () =>
+  new Promise<void>((resolve) => {
+    if (typeof document !== "undefined" && document.hidden) setTimeout(resolve, 0);
+    else requestAnimationFrame(() => resolve());
+  });
+
+function persistTilesOffThread(cacheKey: string, joined: Tiles) {
+  const send = () => {
+    setTimeout(() => {
+      void (async () => {
+        try {
+          // Spread TypedArray copies across rAFs so main-thread copy work stays sub-ms even on slow CPUs.
+          const indices = joined.indices.slice();
+          await nextPersistFrame();
+          const svtPacked = joined.svtIndex ? joined.svtIndex.packed.slice() : undefined;
+          await nextPersistFrame();
+          const copy: Tiles = {
+            side: joined.side,
+            versions: joined.versions,
+            indices,
+            starts: joined.starts.slice(),
+            lengths: joined.lengths.slice(),
+            steepLengths: joined.steepLengths.slice(),
+            errors: joined.errors.slice(),
+            floor: joined.floor.slice(),
+            ceiling: joined.ceiling.slice(),
+            svtIndex:
+              joined.svtIndex && svtPacked
+                ? {
+                    packed: svtPacked,
+                    tileStarts: joined.svtIndex.tileStarts.slice(),
+                    tileCounts: joined.svtIndex.tileCounts.slice(),
+                  }
+                : undefined,
+          };
+          const w = new Worker(new URL("./terrainDetail.worker.ts", import.meta.url), { type: "module" });
+          const cleanup = () => w.terminate();
+          w.onerror = cleanup;
+          w.onmessageerror = cleanup;
+          const transfers: Transferable[] = [
+            copy.indices.buffer,
+            copy.starts.buffer,
+            copy.lengths.buffer,
+            copy.steepLengths.buffer,
+            copy.errors.buffer,
+            copy.floor.buffer,
+            copy.ceiling.buffer,
+          ];
+          if (copy.svtIndex) {
+            transfers.push(copy.svtIndex.packed.buffer, copy.svtIndex.tileStarts.buffer, copy.svtIndex.tileCounts.buffer);
+          }
+          w.postMessage({ cacheKey, tiles: copy }, transfers);
+        } catch {
+          /* ignore worker failures */
+        }
+      })();
+    }, 1200);
+  };
+  if (typeof document !== "undefined" && document.documentElement?.dataset?.landed === "true") send();
+  else if (typeof window !== "undefined") window.addEventListener("watershed-landed", send, { once: true });
+  else send();
+}
+
+function isValidCachedTiles(v: Tiles | null): v is Tiles {
+  if (!v) return false;
+  if (
+    !Number.isInteger(v.side) ||
+    v.side <= 0 ||
+    !Number.isInteger(v.versions) ||
+    v.versions <= 0 ||
+    !(v.indices instanceof Uint32Array) ||
+    !(v.starts instanceof Uint32Array) ||
+    !(v.lengths instanceof Uint32Array) ||
+    !(v.steepLengths instanceof Uint32Array) ||
+    !(v.errors instanceof Float32Array) ||
+    !(v.floor instanceof Float32Array) ||
+    !(v.ceiling instanceof Float32Array) ||
+    !v.svtIndex ||
+    !(v.svtIndex.packed instanceof Uint32Array) ||
+    !(v.svtIndex.tileStarts instanceof Uint32Array) ||
+    !(v.svtIndex.tileCounts instanceof Uint32Array)
+  ) return false;
+  const tileCount = v.side * v.side;
+  const totalSlots = tileCount * v.versions;
+  return (
+    v.indices.length > 0 &&
+    v.indices.length % 3 === 0 &&
+    v.starts.length === totalSlots &&
+    v.lengths.length === totalSlots &&
+    v.steepLengths.length === totalSlots &&
+    v.errors.length === totalSlots &&
+    v.floor.length === tileCount &&
+    v.ceiling.length === tileCount &&
+    v.svtIndex.packed.length > 0 &&
+    v.svtIndex.packed.length % 3 === 0 &&
+    v.svtIndex.tileStarts.length === SVT_TILE_COUNT &&
+    v.svtIndex.tileCounts.length === SVT_TILE_COUNT
+  );
+}
 
 /**
  * Kick off background worker tile simplification as soon as the survey arrives,
  * running in parallel with dry terrain, ranges, groves, and habitat setup.
+ * Checks deterministic IndexedDB cache first for instant repeat visits.
  */
-export function startLandTiles(survey: Survey, n: number): Promise<Tiles | null> {
-  return new Promise((resolve) => {
-    // Cap worker count to half the cores (up to 4 performance cores) so tile simplification stays fast without starving the compositor.
-    const parts = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
-    const built: Tiles[] = [], begun = performance.now();
-    const channels = Array.from({ length: parts - 1 }, () => new MessageChannel());
-    const workers: Worker[] = [];
-    let settled = false;
-    const fail = () => {
-      if (settled) return;
-      settled = true;
-      for (const w of workers) w.terminate();
-      resolve(null);
-    };
-    for (let part = 0; part < parts; part++) {
-      const worker = new Worker(new URL("./terrainDetail.worker.ts", import.meta.url), { type: "module" });
-      workers.push(worker);
-      worker.onerror = fail;
-      worker.onmessage = ({ data }: MessageEvent<Tiles>) => {
-        worker.terminate();
-        built[part] = data;
-        if (built.filter(Boolean).length < parts || settled) return;
-        settled = true;
-        performance.measure("land tiles", { start: begun, detail: { parts } });
-        resolve(joinTiles(built));
-      };
-      if (part) {
-        const port = channels[part - 1].port2;
-        worker.postMessage({ port, part, parts }, [port]);
-        continue;
+export function startLandTiles(
+  survey: Survey,
+  n: number,
+  seedKey?: number,
+  onSnapshotDone?: () => void,
+): Promise<Tiles | null> {
+  const begun = performance.now();
+  const cacheKey = seedKey !== undefined ? `tiles:${seedKey}:${n}` : undefined;
+  let notified = false;
+  const notifySnapshot = () => {
+    if (notified) return;
+    notified = true;
+    onSnapshotDone?.();
+  };
+  return (async () => {
+    try {
+      if (cacheKey) {
+        const cached = await readCache<Tiles>(cacheKey);
+        if (isValidCachedTiles(cached)) {
+          notifySnapshot();
+          performance.measure("land tiles", { start: begun, detail: { parts: 0, cached: true } });
+          return cached;
+        }
       }
-      // One copy, moved rather than cloned, so the workers read the mesh as surveyed while edits continue here.
-      const ports = channels.map((c) => c.port1);
-      const job = {
-        position: survey.position.slice(),
-        normal: survey.normal.slice(),
-        indices: survey.indices.slice(),
-        n,
-        part,
-        parts,
-        ports,
-      };
-      worker.postMessage(job, [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports]);
+      return await new Promise<Tiles | null>((resolve) => {
+        // Cap worker count to half the cores (up to 4 performance cores) so tile simplification stays fast without starving the compositor.
+        const parts = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+        const built: Tiles[] = [];
+        const channels = Array.from({ length: parts - 1 }, () => new MessageChannel());
+        const workers: Worker[] = [];
+        let settled = false;
+        const fail = () => {
+          notifySnapshot();
+          if (settled) return;
+          settled = true;
+          for (const w of workers) w.terminate();
+          resolve(null);
+        };
+        try {
+          for (let part = 0; part < parts; part++) {
+            const worker = new Worker(new URL("./terrainDetail.worker.ts", import.meta.url), { type: "module" });
+            workers.push(worker);
+            worker.onerror = fail;
+            worker.onmessageerror = fail;
+            worker.onmessage = ({ data }: MessageEvent<Tiles>) => {
+              worker.terminate();
+              built[part] = data;
+              if (built.filter(Boolean).length < parts || settled) return;
+              settled = true;
+              const joined = joinTiles(built);
+              performance.measure("land tiles", { start: begun, detail: { parts } });
+              if (cacheKey) persistTilesOffThread(cacheKey, joined);
+              resolve(joined);
+            };
+            if (part) {
+              const port = channels[part - 1].port2;
+              worker.postMessage({ port, part, parts }, [port]);
+              continue;
+            }
+            // One copy, moved rather than cloned, so the workers read the mesh as surveyed while edits continue here.
+            const ports = channels.map((c) => c.port1);
+            const job = {
+              position: survey.position.slice(),
+              normal: survey.normal.slice(),
+              indices: survey.indices.slice(),
+              n,
+              part,
+              parts,
+              ports,
+            };
+            notifySnapshot();
+            worker.postMessage(job, [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports]);
+          }
+        } catch {
+          fail();
+        }
+      });
+    } finally {
+      notifySnapshot();
     }
-  });
+  })();
 }
 
 export function landDetail(
@@ -66,6 +205,7 @@ export function landDetail(
   n: number,
   rvtMaterial?: THREE.MeshStandardNodeMaterial,
   prebuilt?: Promise<Tiles | null>,
+  onSvtIndex?: (index: SvtTileIndex) => void,
 ): Promise<void> {
   const allocation = scene.userData.allocation as Allocation | undefined;
   if (!allocation) return Promise.resolve();
@@ -84,31 +224,38 @@ export function landDetail(
       for (const w of workers) w.terminate();
       resolve(null);
     };
-    for (let part = 0; part < parts; part++) {
-      const worker = new Worker(new URL("./terrainDetail.worker.ts", import.meta.url), { type: "module" });
-      workers.push(worker);
-      worker.onerror = fail;
-      worker.onmessage = ({ data }: MessageEvent<Tiles>) => {
-        worker.terminate();
-        built[part] = data;
-        if (built.filter(Boolean).length < parts || settled) return;
-        settled = true;
-        performance.measure("land tiles", { start: begun, detail: { parts } });
-        resolve(joinTiles(built));
-      };
-      if (part) {
-        const port = channels[part - 1].port2;
-        worker.postMessage({ port, part, parts }, [port]);
-        continue;
+    try {
+      for (let part = 0; part < parts; part++) {
+        const worker = new Worker(new URL("./terrainDetail.worker.ts", import.meta.url), { type: "module" });
+        workers.push(worker);
+        worker.onerror = fail;
+        worker.onmessageerror = fail;
+        worker.onmessage = ({ data }: MessageEvent<Tiles>) => {
+          worker.terminate();
+          built[part] = data;
+          if (built.filter(Boolean).length < parts || settled) return;
+          settled = true;
+          performance.measure("land tiles", { start: begun, detail: { parts } });
+          resolve(joinTiles(built));
+        };
+        if (part) {
+          const port = channels[part - 1].port2;
+          worker.postMessage({ port, part, parts }, [port]);
+          continue;
+        }
+        const ports = channels.map((c) => c.port1);
+        const job = { position: position.array.slice(), normal: normal.array.slice(), indices: (full.index!.array as Uint32Array).slice(), n, part, parts, ports };
+        worker.postMessage(job, [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports]);
       }
-      const ports = channels.map((c) => c.port1);
-      const job = { position: position.array.slice(), normal: normal.array.slice(), indices: (full.index!.array as Uint32Array).slice(), n, part, parts, ports };
-      worker.postMessage(job, [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports]);
+    } catch {
+      fail();
     }
   });
 
   return ready.then((tiles) => {
-    if (tiles) start(tiles, allocation);
+    if (!tiles) return;
+    if (tiles.svtIndex) onSvtIndex?.(tiles.svtIndex);
+    start(tiles, allocation);
   });
 
   function start(tiles: Tiles, { view, add, counts, land }: Allocation) {

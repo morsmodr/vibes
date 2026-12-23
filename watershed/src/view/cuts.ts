@@ -14,9 +14,10 @@ function random(i: number, j: number, salt: number) {
 function groove(x: number, z: number, u: number, v: number, size: number, seed: number) {
   x /= size;
   z /= size;
+  const fx = Math.floor(x), fz = Math.floor(z);
   let sum = 0, weights = 0;
-  for (let j = Math.floor(z) - 1; j <= Math.floor(z) + 1; j++) {
-    for (let i = Math.floor(x) - 1; i <= Math.floor(x) + 1; i++) {
+  for (let j = fz - 1; j <= fz + 1; j++) {
+    for (let i = fx - 1; i <= fx + 1; i++) {
       const dx = x - i - 0.2 - 0.6 * random(i, j, seed);
       const dz = z - j - 0.2 - 0.6 * random(i, j, seed + 51);
       const w = 1.44 - dx * dx - dz * dz;
@@ -25,8 +26,9 @@ function groove(x: number, z: number, u: number, v: number, size: number, seed: 
       const along = u * dx + v * dz;
       const tilt = 0.47 * (random(i, j, seed + 714) - 0.5);
       const angle = (cross + along * tilt) * (8 + 4 * random(i, j, seed + 94));
-      sum += w * w * w * Math.sin(angle + random(i, j, seed + 67) * 6.283);
-      weights += w * w * w;
+      const w3 = w * w * w;
+      sum += w3 * Math.sin(angle + random(i, j, seed + 67) * 6.283);
+      weights += w3;
     }
   }
   return sum / weights;

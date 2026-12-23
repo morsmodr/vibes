@@ -6,6 +6,7 @@
   import { vec2, vec3 } from "three/tsl";
   import { rockSurface, debris } from "../src/view/strata.ts";
   import { surfaces } from "../src/view/topsoil.ts";
+  import { assetsReady } from "../src/view/assetsReady.ts";
 
   // Isolate actual channel projections. A camera facing a featureless plane
   // makes a repeating material obvious without weather, shadows or vegetation.
@@ -13,7 +14,7 @@
   const size = 416,
     span = size / 4;
   renderer.setSize(size, size);
-  await renderer.init();
+  await Promise.all([renderer.init(), assetsReady]);
   if (!renderer.backend.device && !location.search.includes("cpu"))
     throw Error("WebGPU is unavailable. Use --gl for the fallback check.");
   const scene = new THREE.Scene();

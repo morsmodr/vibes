@@ -53,7 +53,9 @@ document.documentElement.dataset.backend = WEBGPU ? "webgpu" : "webgl2";
 let cinematic = scene.userData.quality.full;
 const detail = WEBGPU ? liveDetail(scene, width) : undefined;
 const wavesOn = uniform(0);
-const surface = WEBGPU ? (await import("../film/scene/trial.js")).prepare : undefined;
+const surfaceReady = WEBGPU
+  ? import("../film/scene/trial.js").then((m) => m.prepare).catch(() => undefined)
+  : undefined;
 
 // --- World state: a copy of the worker's ---
 
@@ -122,8 +124,13 @@ scene.userData.beforeFirstFrame = async () => {
     await waitFrame();
   }
   if (failed) return;
+  // Ensure background tile workers have snapshotted the pre-grading survey buffers
+  // before gradeFarmsAsync mutates survey.position / normal in place.
+  await scene.userData.tilesSnapshotReady;
+  if (failed) return;
   await gradeFarmsAsync();
   if (failed) return;
+  const surface = surfaceReady ? await surfaceReady : undefined;
   if (surface && depthData) {
     surface({ scene, depth: depthData }, { fixed: true })(surfaceRecipe);
     const fill = scene.children.find((o): o is THREE.HemisphereLight => o instanceof THREE.HemisphereLight)!;
@@ -499,6 +506,18 @@ function frameView() {
 addEventListener("resize", frameView);
 frameView();
 const send = workerSim();
+let persistScheduled = false;
+const scheduleSurveyPersist = () => {
+  if (persistScheduled) return;
+  persistScheduled = true;
+  // Persist cached survey inside sim.worker only after arrival flight completes
+  // (during idle planning mode) so it never competes with cold load or flight.
+  setTimeout(() => {
+    if (!failed) send({ type: "persist" });
+  }, 1500);
+};
+if (document.documentElement.dataset.landed === "true") scheduleSurveyPersist();
+else window.addEventListener("watershed-landed", scheduleSurveyPersist, { once: true });
 document.addEventListener("visibilitychange", () => send({ type: "pause", hidden: document.hidden }));
 canvas.addEventListener("webglcontextlost", fail);
 const context = renderer.getContext() as GPUCanvasContext | WebGL2RenderingContext;

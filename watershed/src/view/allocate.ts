@@ -297,14 +297,12 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
       cull(mesh, radius);
     },
     /**
-     * Pace initial RVT/SVT cache bakes and first-time GPU compute pipeline compiles
-     * across animation frames so startup warmup never drops a frame.
+     * Step 1 of warmup (safe BEFORE first main render): upload Ranges + Land vertex buffers
+     * and bake initial RVT/SVT offscreen caches 1 layer per animation frame.
      */
-    async warm(camera: THREE.PerspectiveCamera, full: boolean, nextFrame: () => Promise<void>) {
+    async warmBakes(camera: THREE.PerspectiveCamera, full: boolean, nextFrame: () => Promise<void>) {
       camera.updateMatrixWorld();
-      const isLossless = view.lossless.value === 1;
       for (const bake of bakeHooks) {
-        // Step one cache layer / tier per animation frame so no frame combines multiple heavy bakes.
         let guard = 0;
         let more = true;
         while (more && guard < 8) {
@@ -313,6 +311,14 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
           await nextFrame();
         }
       }
+    },
+    /**
+     * Step 2 of warmup (runs AFTER first hidden render creates indirect buffers):
+     * run spatial cull and pace GPU compute pipeline compiles across animation frames.
+     */
+    async warmCompute(camera: THREE.PerspectiveCamera, full: boolean, nextFrame: () => Promise<void>) {
+      camera.updateMatrixWorld();
+      const isLossless = view.lossless.value === 1;
       for (const cullFn of cullHooks) cullFn(camera, full, isLossless);
       for (const update of updates) update();
       if (waiting.length) passes.push(...waiting.splice(0));
@@ -329,7 +335,7 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
         let sliceStart = performance.now();
         for (const pass of passes) {
           renderer.compute([pass]);
-          if (performance.now() - sliceStart >= 6) {
+          if (performance.now() - sliceStart >= 4) {
             await nextFrame();
             sliceStart = performance.now();
           }
@@ -339,6 +345,14 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
         lastFull = full ? 1 : 0;
       }
       dirty = false;
+    },
+    /**
+     * Pace initial RVT/SVT cache bakes and first-time GPU compute pipeline compiles
+     * across animation frames so startup warmup never drops a frame.
+     */
+    async warm(camera: THREE.PerspectiveCamera, full: boolean, nextFrame: () => Promise<void>) {
+      await this.warmBakes(camera, full, nextFrame);
+      await this.warmCompute(camera, full, nextFrame);
     },
     /** Decide this frame's work from the camera. Skip redundant compute when camera and scene are stationary. */
     frame(camera: THREE.PerspectiveCamera, full = false) {

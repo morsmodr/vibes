@@ -57,6 +57,23 @@ export function contacts(n: number, cell: number) {
   }
   return {
     map,
+    *updateAsync(trees: THREE.InstancedMesh, brush: THREE.InstancedMesh, stones: THREE.InstancedMesh) {
+      if (count === trees.count + brush.count + stones.count) return;
+      count = trees.count + brush.count + stones.count;
+      data.fill(0);
+      for (const [mesh, reach, strength] of [
+        [trees, 0.71, 189],
+        [brush, 0.89, 104],
+        [stones, 1.84, 215],
+      ] as const) {
+        const end = mesh.count * 16;
+        for (let i = 0; i < end; i += 2048) {
+          stampRange(mesh.instanceMatrix.array, i, Math.min(i + 2048, end), reach, strength, 0, 0, size - 1, size - 1);
+          yield;
+        }
+      }
+      map.needsUpdate = true;
+    },
     update(trees: THREE.InstancedMesh, brush: THREE.InstancedMesh, stones: THREE.InstancedMesh) {
       if (count === trees.count + brush.count + stones.count) return;
       count = trees.count + brush.count + stones.count;

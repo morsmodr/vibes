@@ -24,9 +24,9 @@ else {
     hint.href = font.href;
     document.head.append(hint);
   }
-  // The material needs these at module evaluation. Start fetching all 6 valley
-  // maps during the 3D download, behind the code and simulation on a slow link.
-  // Match strata.ts:loadImageTexture's fetch() destination ("fetch") so the preload cache hits.
+  // Start fetching all 6 valley maps during the 3D download, behind the code and
+  // simulation on a slow link. Match strata.ts:loadImageIntoTexture's fetch() destination
+  // ("fetch") so the preload cache hits.
   for (const url of [...surfaces, ...physicalSurfaces]) {
     const hint = document.createElement("link");
     hint.rel = "preload";

@@ -8,20 +8,31 @@ import * as THREE from "three/webgpu";
 import { cameraPosition, cameraProjectionMatrix, modelViewMatrix, vec4, varying, float, Fn, If, fog, length, mix, normalize, positionLocal, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
 import { createSkyDomeCache } from "../engine/sky-cache.ts";
 
-function cloudMap(data: Uint8Array<ArrayBuffer>) {
+function pendingCloudMap() {
   const size = 256;
+  const data = new Uint8Array(size * size * 4);
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = data[i + 1] = data[i + 2] = 128;
+    data[i + 3] = 255;
+  }
   const t = new THREE.DataTexture(data, size, size);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.generateMipmaps = true;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.magFilter = THREE.LinearFilter;
   t.needsUpdate = true;
-  return t;
+  const ready = tiles().then(({ cloud }) => {
+    data.set(cloud);
+    t.needsUpdate = true;
+  });
+  return { tile: t, ready };
 }
 
 const palette = lightPalette(basin);
 
-export const field = cloudMap((await tiles()).cloud);
+const cloudEntry = pendingCloudMap();
+export const field = cloudEntry.tile;
+export const cloudFieldReady: Promise<void> = cloudEntry.ready;
 export const clock = uniform(0);
 export const storm = uniform(0);
 export const clearing = uniform(0);

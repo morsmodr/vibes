@@ -7,22 +7,33 @@ import { groundLight, storm } from "./atmosphere.ts";
 import { basin } from "./place.ts";
 import type { Rect } from "../terrain.ts";
 
-function fractureMap(data: Uint8Array<ArrayBuffer>) {
+function pendingFractureMap() {
   const size = 256;
+  const data = new Uint8Array(size * size * 4);
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = data[i + 1] = data[i + 2] = 128;
+    data[i + 3] = 255;
+  }
   const tile = new THREE.DataTexture(data, size, size);
   tile.wrapS = tile.wrapT = THREE.RepeatWrapping;
   tile.generateMipmaps = true;
   tile.minFilter = THREE.LinearMipmapLinearFilter;
   tile.magFilter = THREE.LinearFilter;
   tile.needsUpdate = true;
-  return tile;
+  const ready = tiles().then(({ rock }) => {
+    data.set(rock);
+    tile.needsUpdate = true;
+  });
+  return { tile, ready };
 }
 
-export const fractures = fractureMap((await tiles()).rock);
+const fractureEntry = pendingFractureMap();
+export const fractures = fractureEntry.tile;
+export const fracturesReady: Promise<void> = fractureEntry.ready;
 
 // Scatter once on the initial catchment. Loose stone stays put as the
 // channel moves. A brush stroke removes the affected outcrops.
-export function talus(n: number, cell: number, heights: Float32Array, depth: Float32Array) {
+export function* talusAsync(n: number, cell: number, heights: Float32Array, depth: Float32Array) {
   const material = new THREE.MeshLambertNodeMaterial();
   material.userData.fastShadow = true;
   const fleck = texture(fractures, positionWorld.xz.add(positionWorld.y.mul(0.48)).mul(0.18));
@@ -45,6 +56,7 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
     normal.fromBufferAttribute(normals, i).lerp(outward, 0.23).normalize();
     normals.setXYZ(i, normal.x, normal.y, normal.z);
   }
+  yield;
   const mesh = new THREE.InstancedMesh(geometry, material, 3700);
   const indices: number[] = [];
   const pose = new THREE.Object3D();
@@ -54,6 +66,7 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
   let seed = 137;
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
   for (let j = 0; j < 11900 && indices.length < 1470; j++) {
+    if (j && j % 2048 === 0) yield;
     const x = 4 + Math.floor(random() * (n - 8)), y = 4 + Math.floor(random() * (n - 8));
     const i = y * n + x, h = heights[i];
     const cliff = Math.max(heights[i + 2], heights[i - 2], heights[i + n * 2], heights[i - n * 2]) - h;
@@ -80,12 +93,14 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
       indices.push(index);
     }
   }
+  yield;
   // Spend the remaining stone budget on shingle, strung along the
   // initial waterline. Seat each piece on the actual grid triangle so
   // even the smallest stones meet the bank, including on a steep bend.
   const pale = new THREE.Color(basin ? "#d29d73" : "#beb295");
   const edge = Math.min(mesh.instanceMatrix.count, indices.length + 2250);
   for (let j = 0; j < 32000 && indices.length < edge; j++) {
+    if (j && j % 2048 === 0) yield;
     const x = 4 + Math.floor(random() * (n - 8)), z = 4 + Math.floor(random() * (n - 8));
     const i = z * n + x;
     if (depth[i] > 0.24) continue;
@@ -117,6 +132,13 @@ export function talus(n: number, cell: number, heights: Float32Array, depth: Flo
   mesh.name = "Loose stone";
   surfaces.set(material, { kind: "stone" });
   return scatter(mesh, indices, n);
+}
+
+export function talus(n: number, cell: number, heights: Float32Array, depth: Float32Array) {
+  const gen = talusAsync(n, cell, heights, depth);
+  let step = gen.next();
+  while (!step.done) step = gen.next();
+  return step.value;
 }
 
 // Both the trees and the loose rock clear from a freshly worked patch.

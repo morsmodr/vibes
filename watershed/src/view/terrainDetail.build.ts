@@ -5,6 +5,7 @@
 // hide a shallow sheet. Tile borders are locked so neighbours at
 // different versions meet without cracks.
 import { MeshoptSimplifier } from "three/examples/jsm/libs/meshopt_simplifier.module.js";
+import type { SvtTileIndex } from "../engine/svtIndex.ts";
 
 /** Cells along one side of a tile. */
 export const TILE = 16;
@@ -27,6 +28,8 @@ export interface Tiles {
   /** Lowest and highest vertex of each tile. */
   floor: Float32Array;
   ceiling: Float32Array;
+  /** Optional prebuilt 16x16 SVT tile index computed off the main thread. */
+  svtIndex?: SvtTileIndex;
 }
 
 // With 31 texels/wu Sparse Virtual Texturing on steep tiles, only near-vertical sheer
@@ -167,5 +170,6 @@ export function joinTiles(parts: Tiles[]): Tiles {
       at += p.lengths[k + v];
     }
   }
-  return { ...joined, indices: joined.indices.subarray(0, at) };
+  const svtIndex = parts.find((p) => p.svtIndex)?.svtIndex;
+  return { ...joined, indices: joined.indices.subarray(0, at), ...(svtIndex ? { svtIndex } : {}) };
 }

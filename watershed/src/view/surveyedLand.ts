@@ -120,7 +120,8 @@ export function createSurveySampler(mesh: Survey, n: number, wet: Uint8Array) {
   let builtIndex = 0;
   function buildChunk(end: number) {
     const limit = Math.min(end, indices.length);
-    for (let k = builtIndex; k < limit; k += 3) {
+    let k = builtIndex;
+    for (; k < limit; k += 3) {
       const a = indices[k] * 3,
         b = indices[k + 1] * 3,
         c = indices[k + 2] * 3;
@@ -130,11 +131,11 @@ export function createSurveySampler(mesh: Survey, n: number, wet: Uint8Array) {
       next[k / 3] = head[cell];
       head[cell] = k;
     }
-    builtIndex = limit;
+    builtIndex = k;
   }
   function* build() {
     while (builtIndex < indices.length) {
-      buildChunk(builtIndex + 98304);
+      buildChunk(builtIndex + 24576);
       if (builtIndex < indices.length) yield;
     }
   }

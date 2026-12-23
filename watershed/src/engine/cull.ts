@@ -4,22 +4,9 @@
 // and front-to-back distance sorting with bitmask + camera-shift upload throttling.
 
 import * as THREE from "three/webgpu";
+import { buildCompactedBuckets, type CompactedBucketData, type SpatialBucket } from "./buckets.ts";
 
-export interface SpatialBucket {
-  id: number;
-  start: number;
-  count: number;
-  minX: number;
-  minY: number;
-  minZ: number;
-  maxX: number;
-  maxY: number;
-  maxZ: number;
-  cx: number;
-  cy: number;
-  cz: number;
-  minNormalY: number;
-}
+export type { CompactedBucketData, SpatialBucket };
 
 export class FastFrustum {
   readonly planes = new Float32Array(24);
@@ -78,51 +65,31 @@ export class CompactedMeshIndex {
     bucketCount: number,
     classifyTriangle: (a: number, b: number, c: number, pos: THREE.BufferAttribute, norm?: THREE.BufferAttribute) => number,
     private readonly frontToBack = true,
+    prebuilt?: CompactedBucketData,
   ) {
-    const pos = geometry.getAttribute("position") as THREE.BufferAttribute;
-    const norm = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
-    const rawIndex = geometry.getIndex();
-    if (!rawIndex) throw new Error("CompactedMeshIndex requires an indexed BufferGeometry");
-    const raw = rawIndex.array;
-    const triCount = Math.floor(raw.length / 3);
-
-    const counts = new Uint32Array(bucketCount);
-    const triBucket = new Uint16Array(triCount);
-    for (let t = 0; t < triCount; t++) {
-      const a = raw[t * 3], b = raw[t * 3 + 1], c = raw[t * 3 + 2];
-      const bid = Math.max(0, Math.min(bucketCount - 1, classifyTriangle(a, b, c, pos, norm)));
-      triBucket[t] = bid;
-      counts[bid] += 3;
+    let buckets: SpatialBucket[];
+    let source: Uint32Array;
+    if (prebuilt) {
+      buckets = prebuilt.buckets;
+      source = prebuilt.sourceIndices;
+      bucketCount = buckets.length;
+    } else {
+      const pos = geometry.getAttribute("position") as THREE.BufferAttribute;
+      const norm = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
+      const rawIndex = geometry.getIndex();
+      if (!rawIndex) throw new Error("CompactedMeshIndex requires an indexed BufferGeometry");
+      const built = buildCompactedBuckets(
+        pos.array as Float32Array,
+        norm?.array as Float32Array | undefined,
+        rawIndex.array as Uint16Array | Uint32Array,
+        bucketCount,
+        (a, b, c) => classifyTriangle(a, b, c, pos, norm),
+      );
+      buckets = built.buckets;
+      source = built.sourceIndices;
     }
 
-    const offsets = new Uint32Array(bucketCount);
-    let cursor = 0;
-    const buckets: SpatialBucket[] = [];
-    for (let b = 0; b < bucketCount; b++) {
-      offsets[b] = cursor;
-      buckets.push({
-        id: b,
-        start: cursor,
-        count: counts[b],
-        minX: Infinity, minY: Infinity, minZ: Infinity,
-        maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity,
-        cx: 0, cy: 0, cz: 0,
-        minNormalY: 1,
-      });
-      cursor += counts[b];
-    }
-
-    const source = new Uint32Array(cursor);
-    const write = offsets.slice();
-    for (let t = 0; t < triCount; t++) {
-      const bid = triBucket[t];
-      const dst = write[bid];
-      source[dst] = raw[t * 3];
-      source[dst + 1] = raw[t * 3 + 1];
-      source[dst + 2] = raw[t * 3 + 2];
-      write[bid] = dst + 3;
-    }
-
+    const cursor = source.length;
     this.buckets = buckets;
     this.sourceIndices = source;
     this.totalIndices = cursor;
@@ -140,7 +107,7 @@ export class CompactedMeshIndex {
 
     geometry.setIndex(this.indexAttr);
     geometry.setDrawRange(0, cursor);
-    this.refreshBounds(geometry);
+    if (!prebuilt) this.refreshBounds(geometry);
   }
 
   refreshBounds(geometry: THREE.BufferGeometry): void {

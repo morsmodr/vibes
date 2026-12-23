@@ -17,6 +17,7 @@ import { loadKernels } from "./reach/kernel.ts";
 import type { PlayableWater } from "./reach/year.ts";
 import type { Survey } from "./reach/survey.ts";
 import { reachFrame, packReach } from "./reach/frame.ts";
+import { readCache, writeCache } from "./engine/valleyCache.ts";
 
 import { RULE_STEPS } from "./tuning.ts";
 import { withTerrainSnapshot, type Rect } from "./terrain.ts";
@@ -28,7 +29,8 @@ export type ToWorker =
   | { type: "buffer"; buffer: ArrayBuffer }
   | { type: "commit"; action: Start; contacts?: Body[] }
   | { type: "detail"; contacts: Body[] | null }
-  | { type: "pause"; hidden: boolean };
+  | { type: "pause"; hidden: boolean }
+  | { type: "persist" };
 
 export interface Stats {
   packMs: number; // snapshot preparation, separate from the solver
@@ -245,6 +247,62 @@ function configureDetail(contacts: Body[] | null) {
   };
 }
 
+type CachedSurvey = { mesh: Survey; rim?: RimSignals };
+let pendingPersist: { cacheKey: string; snapshot: CachedSurvey } | null = null;
+
+function isValidCachedSurvey(v: CachedSurvey | null, basin: boolean): v is CachedSurvey {
+  const m = v?.mesh;
+  if (!m) return false;
+  if (
+    !(m.position instanceof Float32Array) ||
+    !(m.normal instanceof Float32Array) ||
+    !(m.uv instanceof Float32Array) ||
+    !(m.exposure instanceof Float32Array) ||
+    !(m.shoulder instanceof Float32Array) ||
+    !(m.indices instanceof Uint32Array) ||
+    !(m.rows instanceof Uint32Array) ||
+    m.rows.length !== 257 ||
+    m.position.length < 256 * 256 * 3 ||
+    m.position.length % 3 !== 0
+  ) return false;
+  const verts = m.position.length / 3;
+  if (
+    m.normal.length !== m.position.length ||
+    m.uv.length !== verts * 2 ||
+    m.exposure.length !== verts ||
+    m.shoulder.length !== verts ||
+    m.indices.length === 0 ||
+    m.indices.length % 3 !== 0
+  ) return false;
+  if (basin) {
+    if (!Array.isArray(v.rim) || v.rim.length !== 3) return false;
+    if (
+      !(v.rim[0] instanceof Float32Array) ||
+      !(v.rim[1] instanceof Float32Array) ||
+      !(v.rim[2] instanceof Float32Array) ||
+      v.rim[0].length !== 512 ||
+      v.rim[1].length !== 512 ||
+      v.rim[2].length !== 512
+    ) return false;
+  }
+  return true;
+}
+
+function cloneSurveyForCache(mesh: Survey, rim?: RimSignals): CachedSurvey {
+  return {
+    mesh: {
+      rows: mesh.rows.slice(),
+      indices: mesh.indices.slice(),
+      position: mesh.position.slice(),
+      uv: mesh.uv.slice(),
+      normal: mesh.normal.slice(),
+      exposure: mesh.exposure.slice(),
+      shoulder: mesh.shoulder.slice(),
+    },
+    rim: rim ? [rim[0].slice(), rim[1].slice(), rim[2].slice()] : undefined,
+  };
+}
+
 async function receive(e: MessageEvent<ToWorker>) {
   const msg = e.data;
   if (msg.type === "init") {
@@ -252,15 +310,27 @@ async function receive(e: MessageEvent<ToWorker>) {
     initialized = true;
     const t0 = performance.now();
     const m = msg.match;
-    const fine = prepareRelief(m.level.seed);
-    const kernels = await loadKernels();
+    const key = m.level.seed;
+    const isBasin = landscapeOf(key) === "basin";
+    const cacheKey = `survey:${key}`;
+    // Start WASM kernel fetch/compile in parallel with the IndexedDB read; on a cache
+    // miss, spawn FineWorker immediately without waiting for loadKernels() to finish.
+    const kernelsP = loadKernels();
+    const cachedRaw = await readCache<CachedSurvey>(cacheKey);
+    const cached = isValidCachedSurvey(cachedRaw, isBasin) ? cachedRaw : null;
+    const fine = cached ? Promise.resolve(undefined) : prepareRelief(key);
+    const kernels = await kernelsP;
     const year = withTerrainSnapshot(
       (heights) => {
         post({ type: "ground", heights }, [heights.buffer]);
       },
-      () => warmYear(m.level.seed, kernels),
+      () => warmYear(key, kernels),
     );
-    const { run, sim, mesh } = prepare(m, kernels, { year, fine: await fine });
+    const { run, sim, mesh } = prepare(m, kernels, {
+      year,
+      fine: await fine,
+      mesh: cached?.mesh,
+    });
     world = run;
     const kernel = kernels?.live;
     pack = kernel?.pack;
@@ -268,8 +338,8 @@ async function receive(e: MessageEvent<ToWorker>) {
     coupled = sim;
     const outer = coupled.reach.sim.terrain.slice();
     const { n, terrain } = world.sim;
-    const key = m.level.seed;
-    const rim = landscapeOf(key) === "basin" ? surveyRim(terrain, n, 1, rangeNoise(key)) : undefined;
+    const rim = isBasin ? (cached?.rim ?? surveyRim(terrain, n, 1, rangeNoise(key))) : undefined;
+    pendingPersist = cached ? null : { cacheKey, snapshot: cloneSurveyForCache(mesh, rim) };
     worldMs = performance.now() - t0;
     spare = reachFrame();
     post(
@@ -288,6 +358,10 @@ async function receive(e: MessageEvent<ToWorker>) {
     dirty = true;
     flush();
     publish();
+  } else if (msg.type === "persist") {
+    const job = pendingPersist;
+    pendingPersist = null;
+    if (job) void writeCache(job.cacheKey, job.snapshot);
   } else if (msg.type === "buffer" && world) {
     spare = reachFrame(msg.buffer);
     flush();
