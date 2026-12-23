@@ -17,7 +17,8 @@ import { talus } from "./stone.ts";
 import { ground, groundRvtBake } from "./ground.ts";
 import { createRanges } from "./ranges.ts";
 import type { Allocation } from "./allocate.ts";
-import { createPlayableRvtMaterial, createTerrainRvtCache, makeRvtBakeMaterials, type TerrainRvtCache } from "../engine/rvt.ts";
+import { makeRvtBakeMaterial } from "../engine/rvt.ts";
+import { createPlayableSvtMaterial, createSparseVirtualTerrain, type SparseVirtualTerrain } from "../engine/svt.ts";
 import { positionLocal, vec3, attribute, float, texture as sample, uv, vec2 } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { valleyFocus, type Rect } from "../terrain.ts";
@@ -131,7 +132,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     update(all);
     refreshLight(all);
     ranges.patch();
-    landRvt?.invalidate();
+    landSvt?.refreshBounds(n, cell, heights, normal);
+    landSvt?.invalidate();
     texture.needsUpdate = true;
   }
   function* finish(waterDepth: Float32Array) {
@@ -160,7 +162,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     scene.add(stones.mesh, trees.mesh, trees.brush);
     const debris = stones.mesh;
     footprints.update(stand.mesh, stand.brush, debris);
-    landRvt?.invalidate();
+    landSvt?.refreshBounds(n, cell, heights, normal);
+    landSvt?.invalidate();
     // Homes and fields enter as groups after the first depth upload.
     // Clear their immediate surroundings once, after placement.
     let seen = 0, initialSites = true;
@@ -181,7 +184,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       }
       if (!cleared) return;
       footprints.update(stand.mesh, stand.brush, debris);
-      landRvt?.invalidate();
+      landSvt?.refreshBounds(n, cell, heights, normal);
+      landSvt?.invalidate();
       initialSites = false;
     };
     const focus = initial ?? surveyed.get(heights) ?? valleyFocus(heights, n);
@@ -300,30 +304,30 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     receivedShadowNode: (shadow: THREE.Node<"float">) => shadow.mul(penumbra.x.oneMinus()).add(penumbra.y),
   });
   const allocation = scene.userData.allocation as Allocation | undefined;
-  let landRvt: TerrainRvtCache | undefined;
+  let landSvt: SparseVirtualTerrain | undefined;
   let landRvtMat: THREE.MeshStandardNodeMaterial | undefined;
   let bakeMesh: THREE.Mesh | undefined;
-  let landFiller: { mesh: THREE.Mesh; albedoMat: THREE.NodeMaterial; normalMat: THREE.NodeMaterial } | undefined;
+  let landFiller: { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial } | undefined;
   if (allocation && survey) {
-    landRvt = createTerrainRvtCache([{ halfExtent: ((n - 1) * cell) * 0.5, resolution: 2048 }]);
-    landRvtMat = createPlayableRvtMaterial(landRvt, wetness.r);
-    const { albedoMat, normalMat } = makeRvtBakeMaterials(() => groundRvtBake(float(0), wetness.g, undefined, contact));
+    landSvt = createSparseVirtualTerrain(((n - 1) * cell) * 0.5);
+    landRvtMat = createPlayableSvtMaterial(landSvt, wetness.r);
+    const bakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), wetness.g, undefined, contact));
     if (material.positionNode) {
-      albedoMat.positionNode = material.positionNode;
-      normalMat.positionNode = material.positionNode;
+      bakeMat.positionNode = material.positionNode;
     }
     bakeMesh = new THREE.Mesh(geometry, material);
-    landFiller = { mesh: bakeMesh, albedoMat, normalMat };
+    landFiller = { mesh: bakeMesh, bakeMat };
     scene.userData.invalidateRvt = (worldRect?: { minX: number; maxX: number; minZ: number; maxZ: number }) =>
-      landRvt?.invalidate(worldRect);
-    allocation.onBake((renderer) => {
-      if (!landRvt || !bakeMesh) return false;
-      return landRvt.bakePending(renderer, bakeMesh, albedoMat, normalMat) > 0;
+      landSvt?.invalidate(worldRect);
+    allocation.onBake((renderer, camera) => {
+      if (!landSvt || !bakeMesh) return false;
+      // SVT bakes into offscreen atlases via bakeMesh without mutating culled buffers.
+      landSvt.bakePending(renderer, camera, bakeMesh, bakeMat);
+      return false;
     });
     allocation.onDispose(() => {
-      landRvt?.dispose();
-      albedoMat.dispose();
-      normalMat.dispose();
+      landSvt?.dispose();
+      bakeMat.dispose();
     });
   }
   const mesh = new THREE.Mesh(geometry, material);
@@ -356,7 +360,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     // Only invalidate once after initial river warmup so permanent channel gravel
     // bars bake into the RVT; live flood wetness darkening runs per-pixel at zero bake cost.
     if (firstSoak) {
-      landRvt?.invalidate();
+      landSvt?.refreshBounds(n, cell, heights, normal);
+      landSvt?.invalidate();
       ranges.invalidateRvt();
     }
   };
@@ -372,7 +377,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       Math.min(n, rect.x0 + rect.w + 1), Math.min(n, rect.y0 + rect.h + 1));
     refreshLight(rect);
     slopeMesh?.patch(rect, preserve);
-    landRvt?.invalidate({
+    landSvt?.refreshBounds(n, cell, heights, normal);
+    landSvt?.invalidate({
       minX: (rect.x0 - 6 - half) * cell,
       maxX: (rect.x0 + rect.w + 6 - half) * cell,
       minZ: (rect.y0 - 6 - half) * cell,

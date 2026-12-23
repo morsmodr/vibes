@@ -85,6 +85,55 @@ export function block(seed: number, loose: boolean) {
   return g;
 }
 
+/** Compact 20-triangle faceted pebble LOD1 geometry matching block(seed, true). */
+export function blockLod(seed: number) {
+  const random = seededRandom(seed);
+  const verts: number[] = [], colors: number[] = [], indices: number[] = [];
+  const rings = [[-1, 0.48], [0.05, 0.98], [1, 0.42]];
+  const sides = 4;
+  const p = Array.from({ length: sides }, (_, i) => {
+    const a = ((i + 0.25 + random() * 0.35) * 2 * Math.PI) / sides;
+    const x = Math.cos(a), z = Math.sin(a);
+    const r = 0.85 + random() * 0.2;
+    return [x * r, z * r];
+  });
+  for (const [j, [y, w]] of rings.entries()) {
+    const tone = 0.62 + y * 0.21 + w * 0.14;
+    for (let i = 0; i < sides; i++) {
+      const [x, z] = p[i];
+      verts.push(x * w, y, z * w);
+      colors.push(tone, tone, tone);
+      const a = j * sides + i, b = j * sides + ((i + 1) % sides);
+      if (j) indices.push(a - sides, a, b, a - sides, b, b - sides);
+      if (i > 0 && i < sides - 1) {
+        if (j === 0) indices.push(0, a, b);
+        if (j === rings.length - 1) indices.push(j * sides, b, a);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+  g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Lightweight 2-tap Lambert material for distant rock chips/blocks (replaces 20-tap triplanar PBR). */
+export function rockLodMaterial() {
+  const mat = new THREE.MeshLambertNodeMaterial();
+  mat.userData.fastShadow = true;
+  const p = positionWorld;
+  const h = p.y.add(p.x.mul(0.051)).sub(p.z.mul(0.024));
+  const grit = texture(fractures, vec2(p.x.add(p.z.mul(0.74)), h.add(p.z.mul(0.23))).mul(vec2(0.17, 0.39)));
+  mat.colorNode = attribute("color", "vec3")
+    .mul(grit.b.mul(0.82).add(0.55))
+    .mul(basin ? vec3(0.83, 0.91, 1.04) : vec3(1))
+    .mul(groundLight)
+    .mul(storm.mul(-0.35).add(1));
+  return mat;
+}
+
 export function rockMaterial() {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.84 });
   const p = positionWorld,

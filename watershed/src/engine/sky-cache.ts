@@ -90,7 +90,7 @@ export function createSkyDomeCache(
       (cameraPos.x - lastCamX) ** 2 +
       (cameraPos.y - lastCamY) ** 2 +
       (cameraPos.z - lastCamZ) ** 2;
-    const clockEps = cinematic ? 0.05 : 0.08;
+    const clockEps = cinematic ? 0.2 : 0.35;
     const camShiftLimit = cinematic ? 625 : 1600; // 25 wu Cinematic, 40 wu Performance
     const dirty =
       !hasBaked ||
@@ -140,7 +140,9 @@ export function createSkyDomeCache(
     const uCoord = atan(dir.z, dir.x).add(Math.PI).div(Math.PI * 2);
     const t = clamp(dir.y.add(0.08).div(1.08), 0, 1);
     const vCoord = sqrt(t);
-    return texture(target.texture, vec2(uCoord, vCoord));
+    // LUT has 1 mip level (generateMipmaps: false); explicit level(0) emits textureSampleLevel
+    // so callers can safely evaluate skyAlong inside non-uniform distance guards.
+    return texture(target.texture, vec2(uCoord, vCoord)).level(float(0));
   }
 
   function dispose() {

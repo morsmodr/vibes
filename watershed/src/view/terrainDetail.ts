@@ -154,18 +154,16 @@ export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number, rvtM
       if (totalRvt) totalRvt.element(0).assign(sumRvt);
     })().compute(1);
 
-    // Copy one triangle (3 indices) per thread: 3x fewer threads and binary searches.
+    // Copy one triangle (3 indices) per thread. When RVT is active, pack both procedural
+    // [0 .. procCount) and RVT [procCount .. procCount + rvtCount) into a single compute
+    // dispatch (6 storage buffers <= 8 WebGPU limit, 2x fewer threads than dual copy passes).
     const steps = Math.ceil(Math.log2(tileCount)) + 1;
-    const makeCopy = (
+    const copyAt = (
       dstTarget: typeof target,
-      dstTotal: typeof total,
+      base: THREE.Node<"uint">,
       offsetField: number,
       firstField: number,
-    ) => Fn(() => {
-      const base = instanceIndex.mul(3).toVar();
-      If(base.greaterThanEqual(dstTotal.element(0)), () => {
-        Return();
-      });
+    ) => {
       const lo = uint(0).toVar(), hi = uint(tileCount - 1).toVar();
       Loop(steps, () => {
         const mid = lo.add(hi).add(1).div(2);
@@ -180,16 +178,34 @@ export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number, rvtM
       dstTarget.element(base).assign(source.element(src));
       dstTarget.element(base.add(1)).assign(source.element(src.add(1)));
       dstTarget.element(base.add(2)).assign(source.element(src.add(2)));
-    })().compute(count / 3);
+    };
 
-    const copyProc = makeCopy(target, total, 0, 1);
     if (drawnRvt && totalRvt && argsRvt) {
       const targetRvt = storage(drawnRvt, "uint", count);
-      const copyRvt = makeCopy(targetRvt, totalRvt, 2, 3);
-      add(pick, copyProc, copyRvt);
+      const copyBoth = Fn(() => {
+        const idx = instanceIndex.mul(3).toVar();
+        const procCount = total.element(0).toVar();
+        If(idx.lessThan(procCount), () => {
+          copyAt(target, idx, 0, 1);
+          Return();
+        });
+        const rvtBase = idx.sub(procCount).toVar();
+        If(rvtBase.greaterThanEqual(totalRvt.element(0)), () => {
+          Return();
+        });
+        copyAt(targetRvt, rvtBase, 2, 3);
+      })().compute(count / 3);
+      add(pick, copyBoth);
       counts.push({ name: "Land", args, slot: 0, per: 1 / 3, most: count / 3 });
       counts.push({ name: "Land", args: argsRvt, slot: 0, per: 1 / 3, most: 0 });
     } else {
+      const copyProc = Fn(() => {
+        const base = instanceIndex.mul(3).toVar();
+        If(base.greaterThanEqual(total.element(0)), () => {
+          Return();
+        });
+        copyAt(target, base, 0, 1);
+      })().compute(count / 3);
       add(pick, copyProc);
       counts.push({ name: "Land", args, slot: 0, per: 1 / 3, most: count / 3 });
     }

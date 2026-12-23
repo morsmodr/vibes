@@ -100,7 +100,7 @@ function tree(low = false, lod = false) {
       indices.push(k,k+1,k+3,k,k+3,k+2);
     }
   }
-  const count = low ? 5 : fir ? (lod ? 22 : 76) : 20;
+  const count = low ? 5 : fir ? (lod ? 22 : 76) : (lod ? 10 : 20);
   for (let i = 0; i < count; i++) {
     const t = i / count;
     const a = i * 2.39996 + random() * 0.36;
@@ -109,7 +109,7 @@ function tree(low = false, lod = false) {
     const span = low ? 0.32 + 0.25 * random()
       : basin ? (0.29 + 0.2 * random()) * Math.sqrt(1 - t * t * 0.91)
       : fir ? (0.17 + 0.16 * random()) * (1 - t ** 1.45 * .93) : (0.25 + 0.1 * random()) * (1 - t * 0.88);
-    const width = low ? 0.42 : basin ? 0.226 : span * (fir ? (lod ? .88 : .56) : .79);
+    const width = low ? 0.42 : basin ? (lod ? 0.31 : 0.226) : span * (fir ? (lod ? .88 : .56) : .79);
     const base = low ? -0.09 : basin ? 0.29 + t * 0.41 : fir ? .17 + t * .88 : 0.32 + t * 0.69;
     const lift = low ? 0.17 + random() * 0.48
       : basin ? (random() - 0.45) * 0.38 + t * 0.17
@@ -138,6 +138,7 @@ function tree(low = false, lod = false) {
 export function groves(n: number, cell: number, heights: Float32Array, depth: Float32Array,
   distance: Float32Array, surface: Float32Array) {
   const material = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide, alphaTest: detailed && mode!=="stone" ? .26 : .29 });
+  material.userData.fastShadow = true;
   // Three applies the instance transform before positionNode. Wind is in
   // valley coordinates and stays put when clearing compacts the instances.
   const flex = attribute("flex", "vec2");
@@ -159,8 +160,10 @@ export function groves(n: number, cell: number, heights: Float32Array, depth: Fl
       .mul(movement.mul(1.2).add(.48)).mul(storm.mul(-.65).add(1)));
   const mesh = new THREE.InstancedMesh(tree(), material, treeLimit(basin));
   mesh.name = "Standing trees";
-  if (detailed && mode !== "stone" && !basin) {
+  if (detailed && mode !== "stone") {
     mesh.userData.lodGeometry = tree(false, true);
+    mesh.userData.lodPx = basin ? 14 : 18;
+    mesh.userData.lodPxCinematic = basin ? 6 : 7;
   }
   const indices: number[] = [];
   const evergreen = new THREE.Color(basin ? "#364e35" : "#1d5544");

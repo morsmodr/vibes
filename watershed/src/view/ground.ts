@@ -78,7 +78,7 @@ function evalGroundSurface(
   // never double-darken or leave permanent storm scars after the weather clears.
   const stormFactor = forRvtBake ? float(0) : storm;
   const close = forRvtBake
-    ? (beyond ? smoothstep(145, 520, length(p.xz)).oneMinus() : float(0.85))
+    ? (beyond ? smoothstep(145, 520, length(p.xz)).oneMinus() : float(0.95))
     : smoothstep(145, 520, length(p.sub(cameraPosition))).oneMinus();
   const exposure = reliefAttribute("exposure");
   const turf = attribute("color", "vec3");
@@ -321,7 +321,7 @@ function evalGroundSurface(
   const striation = smoothstep(0.18, 0.62, n.y.oneMinus()).mul(smoothstep(5, 17, p.y));
   const joints = mix(float(1), rugged, striation.mul(0.91));
   const soilDetail = forRvtBake
-    ? (beyond ? float(0) : bare.oneMinus().mul(0.55))
+    ? (beyond ? float(0) : bare.oneMinus().mul(0.82))
     : bare.oneMinus().mul(smoothstep(47, 153, length(p.sub(cameraPosition))).oneMinus());
   land = land.mul(joints).mul(fineGrain.b.mul(1.43).add(1).clamp(0.46, 1.65).sub(1).mul(soilDetail).add(1));
   detail = detail.mul(0.54).add(mix(pebble, bedrock.slope, bare));

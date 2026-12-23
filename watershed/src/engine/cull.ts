@@ -66,6 +66,8 @@ export class CompactedMeshIndex {
   private readonly curMask: Uint32Array;
   private readonly lastNearMask: Uint32Array;
   private readonly curNearMask: Uint32Array;
+  private readonly lastShadowMask: Uint32Array;
+  private readonly curShadowMask: Uint32Array;
   private lastSortCamX = Infinity;
   private lastSortCamY = Infinity;
   private lastSortCamZ = Infinity;
@@ -132,6 +134,8 @@ export class CompactedMeshIndex {
     this.curMask = new Uint32Array(maskWords);
     this.lastNearMask = new Uint32Array(maskWords);
     this.curNearMask = new Uint32Array(maskWords);
+    this.lastShadowMask = new Uint32Array(maskWords);
+    this.curShadowMask = new Uint32Array(maskWords);
     this.showingFull = true;
 
     geometry.setIndex(this.indexAttr);
@@ -184,14 +188,23 @@ export class CompactedMeshIndex {
     camZ: number,
     isNearBucket: (bk: SpatialBucket, distSq: number) => boolean,
     margin = 2,
-  ): { nearIndices: number; farIndices: number; visibleBuckets: number; totalBuckets: number } {
+    unshadowedFar?: {
+      geo: THREE.BufferGeometry;
+      live: Uint32Array;
+      indexAttr: THREE.BufferAttribute;
+      isShadowed: (bk: SpatialBucket) => boolean;
+    },
+  ): { nearIndices: number; farIndices: number; farUnshadowedIndices: number; visibleBuckets: number; totalBuckets: number } {
     const nearOrder: number[] = [];
     const farOrder: number[] = [];
+    const farNoShadowOrder: number[] = [];
     const distSq = this.distSq;
     const curMask = this.curMask;
     const curNearMask = this.curNearMask;
+    const curShadowMask = this.curShadowMask;
     curMask.fill(0);
     curNearMask.fill(0);
+    curShadowMask.fill(0);
 
     let nonEmptyBuckets = 0;
     for (let b = 0; b < this.buckets.length; b++) {
@@ -216,7 +229,10 @@ export class CompactedMeshIndex {
       if (isNearBucket(bk, minD2)) {
         curNearMask[b >>> 5] |= 1 << (b & 31);
         nearOrder.push(b);
+      } else if (unshadowedFar && !unshadowedFar.isShadowed(bk)) {
+        farNoShadowOrder.push(b);
       } else {
+        curShadowMask[b >>> 5] |= 1 << (b & 31);
         farOrder.push(b);
       }
     }
@@ -224,7 +240,11 @@ export class CompactedMeshIndex {
     let maskChanged = this.showingFull;
     if (!maskChanged) {
       for (let i = 0; i < curMask.length; i++) {
-        if (curMask[i] !== this.lastMask[i] || curNearMask[i] !== this.lastNearMask[i]) {
+        if (
+          curMask[i] !== this.lastMask[i] ||
+          curNearMask[i] !== this.lastNearMask[i] ||
+          curShadowMask[i] !== this.lastShadowMask[i]
+        ) {
           maskChanged = true;
           break;
         }
@@ -240,7 +260,8 @@ export class CompactedMeshIndex {
       return {
         nearIndices: nearGeo.drawRange.count,
         farIndices: farGeo.drawRange.count,
-        visibleBuckets: nearOrder.length + farOrder.length,
+        farUnshadowedIndices: unshadowedFar ? unshadowedFar.geo.drawRange.count : 0,
+        visibleBuckets: nearOrder.length + farOrder.length + farNoShadowOrder.length,
         totalBuckets: nonEmptyBuckets,
       };
     }
@@ -248,6 +269,7 @@ export class CompactedMeshIndex {
     if (this.frontToBack) {
       if (nearOrder.length > 1) nearOrder.sort((a, b) => distSq[a] - distSq[b]);
       if (farOrder.length > 1) farOrder.sort((a, b) => distSq[a] - distSq[b]);
+      if (farNoShadowOrder.length > 1) farNoShadowOrder.sort((a, b) => distSq[a] - distSq[b]);
       this.lastSortCamX = camX;
       this.lastSortCamY = camY;
       this.lastSortCamZ = camZ;
@@ -281,13 +303,30 @@ export class CompactedMeshIndex {
       farIndexAttr.needsUpdate = true;
     }
 
+    let farNoShadowOut = 0;
+    if (unshadowedFar) {
+      for (let i = 0; i < farNoShadowOrder.length; i++) {
+        const bk = this.buckets[farNoShadowOrder[i]];
+        unshadowedFar.live.set(src.subarray(bk.start, bk.start + bk.count), farNoShadowOut);
+        farNoShadowOut += bk.count;
+      }
+      unshadowedFar.geo.setDrawRange(0, farNoShadowOut);
+      if (farNoShadowOut > 0) {
+        unshadowedFar.indexAttr.clearUpdateRanges();
+        unshadowedFar.indexAttr.addUpdateRange(0, farNoShadowOut);
+        unshadowedFar.indexAttr.needsUpdate = true;
+      }
+    }
+
     this.lastMask.set(curMask);
     this.lastNearMask.set(curNearMask);
+    this.lastShadowMask.set(curShadowMask);
     this.showingFull = false;
     return {
       nearIndices: nearOut,
       farIndices: farOut,
-      visibleBuckets: nearOrder.length + farOrder.length,
+      farUnshadowedIndices: farNoShadowOut,
+      visibleBuckets: nearOrder.length + farOrder.length + farNoShadowOrder.length,
       totalBuckets: nonEmptyBuckets,
     };
   }
@@ -302,5 +341,6 @@ export class CompactedMeshIndex {
     this.showingFull = true;
     this.lastMask.fill(0xffffffff);
     this.lastNearMask.fill(0xffffffff);
+    this.lastShadowMask.fill(0xffffffff);
   }
 }

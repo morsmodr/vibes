@@ -200,6 +200,7 @@ export function buildDam(
     hints.add(mesh);
   }
   let amount = 0;
+  let lastShadowAmount = -1;
   // Keep the timber rigid as the gate withdraws into a bank housing.
   // Clip translated boards at the abutment instead of stretching the mesh.
   const positions = logs.geometry.attributes.position;
@@ -226,7 +227,12 @@ export function buildDam(
     // Withdraw the stoplogs horizontally, clearing the entire wetted span.
     if (before !== amount) {
       slide(amount);
-      scene.userData.invalidateShadows?.();
+      // Throttle full 4096^2 directional shadow rebuilds during smooth gate animation
+      // while always snapping cleanly at fully closed (1) and fully open (0).
+      if (amount === 0 || amount === 1 || Math.abs(amount - lastShadowAmount) >= 0.04) {
+        lastShadowAmount = amount;
+        scene.userData.invalidateShadows?.();
+      }
     }
     let bubbles = 0,
       wet = 0;

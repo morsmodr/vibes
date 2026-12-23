@@ -12,9 +12,9 @@ export const SHADOW_LAYER = 2;
 /** Largest terrain surface error allowed on screen, in canvas pixels. */
 export const PIXELS = 1;
 export const CINEMATIC_PIXELS = 0.45;
-/** Near-camera distance within which playable land stays full procedural (outside uses RVT on rolling slopes). */
-export const RVT_NEAR_PERF = 55;
-export const RVT_NEAR_CINEMATIC = 105;
+/** Near-camera distance within which playable land stays full procedural (outside uses 31 texels/wu SVT). */
+export const RVT_NEAR_PERF = 10;
+export const RVT_NEAR_CINEMATIC = 14;
 /** Instances whose radius covers fewer canvas pixels are not drawn. */
 const SMALLEST = 0.5;
 /** Projected sphere radius (px) below which Performance mode switches Standing trees to LOD1. */
@@ -37,7 +37,7 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
     lossless: uniform(lossless ? 1 : 0, "uint"),
     /** Maximum terrain surface error in canvas pixels (0.45 Cinematic, 1.0 Performance). */
     pixelLimit: uniform(lossless ? CINEMATIC_PIXELS : PIXELS),
-    /** Distance inside which playable land tiles stay full procedural (55 Performance, 105 Cinematic). */
+    /** Distance inside which playable land tiles stay full procedural (10 Performance, 14 Cinematic). */
     rvtNearDist: uniform(lossless ? RVT_NEAR_CINEMATIC : RVT_NEAR_PERF),
     /** Third row of the view matrix: depth along the view is -(dot(row.xyz, p) + row.w). */
     depth: uniform(new THREE.Vector4()),
@@ -110,8 +110,11 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
     culled.add(twin);
 
     const lodSource = !blades ? (mesh.userData.lodGeometry as THREE.BufferGeometry | undefined) : undefined;
-    let argsLod1: THREE.IndirectStorageBufferAttribute | undefined;
+    const lodMat = (mesh.userData.lodMaterial as THREE.Material | undefined) ?? mesh.material;
+    const lodPxPerf = (mesh.userData.lodPx as number | undefined) ?? TREE_LOD1_PX;
+    const lodPxCin = (mesh.userData.lodPxCinematic as number | undefined) ?? 0;
     let twinLod1: THREE.InstancedMesh | undefined;
+    let argsLod1: THREE.IndirectStorageBufferAttribute | undefined;
     let firstLod1 = 0;
     if (lodSource) {
       const geo1 = new THREE.BufferGeometry();
@@ -120,7 +123,7 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
       firstLod1 = lodSource.index ? lodSource.index.count : lodSource.attributes.position.count;
       argsLod1 = new THREE.IndirectStorageBufferAttribute(new Uint32Array([firstLod1, 0, 0, 0, 0]), 5);
       geo1.setIndirect(argsLod1);
-      twinLod1 = new THREE.InstancedMesh(geo1, mesh.material, capacity);
+      twinLod1 = new THREE.InstancedMesh(geo1, lodMat, capacity);
       twinLod1.name = mesh.name + " lod1";
       twinLod1.instanceMatrix = new THREE.StorageInstancedBufferAttribute(capacity, 16);
       twinLod1.instanceColor = colors && new THREE.StorageInstancedBufferAttribute(capacity, 3);
@@ -173,9 +176,10 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
       If(shown, () => {
         if (to1 && counter1) {
           const dist = max(c.sub(view.eye).length(), float(1));
+          const lodThreshold = select(view.lossless.equal(uint(1)), float(lodPxCin), float(lodPxPerf));
           const useLod0 = view.full.equal(uint(1))
-            .or(view.lossless.equal(uint(1)))
-            .or(r.mul(view.pixels).greaterThanEqual(dist.mul(TREE_LOD1_PX)));
+            .or(lodThreshold.lessThanEqual(float(0)))
+            .or(r.mul(view.pixels).greaterThanEqual(dist.mul(lodThreshold)));
           If(useLod0, () => {
             const slot = atomicAdd(counter.element(1), uint(1)).toVar();
             to.element(slot).assign(drawn);

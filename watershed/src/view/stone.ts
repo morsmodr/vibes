@@ -24,6 +24,7 @@ export const fractures = fractureMap((await tiles()).rock);
 // channel moves. A brush stroke removes the affected outcrops.
 export function talus(n: number, cell: number, heights: Float32Array, depth: Float32Array) {
   const material = new THREE.MeshLambertNodeMaterial();
+  material.userData.fastShadow = true;
   const fleck = texture(fractures, positionWorld.xz.add(positionWorld.y.mul(0.48)).mul(0.18));
   material.colorNode = groundLight.mul(storm.mul(-0.43).add(1)).mul(fleck.b.mul(1.24).add(0.17));
   // Weather the twenty distinct corners once. Sharing them also keeps

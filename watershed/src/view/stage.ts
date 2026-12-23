@@ -15,7 +15,7 @@ import { basin, study, integrated } from "./place.ts";
 
 import * as THREE from "three/webgpu";
 import { advanceAtmosphere, atmosphere, clearing, storm } from "./atmosphere.ts";
-import { uniform } from "three/tsl";
+import { BasicShadowFilter, Fn, PCFShadowFilter, uniform } from "three/tsl";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MAX_HEIGHT } from "../terrain.ts";
 
@@ -161,6 +161,25 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   }
   Object.assign(sun.shadow.camera, { left: -SIZE * 0.6, right: SIZE * 0.6, top: SIZE * 0.6, bottom: -SIZE * 0.6, far: SIZE * 3 });
   sun.shadow.bias = -0.0005;
+  if (quality.cull) {
+    // Use 1-tap HW PCF on high-overdraw alpha-tested foliage and tiny pebbles while keeping
+    // full 5-tap Vogel PCF on terrain, buildings, and large rock surfaces.
+    type ShadowFilterInput = {
+      depthTexture: THREE.DepthTexture;
+      shadowCoord: THREE.Node<"vec3">;
+      shadow: THREE.LightShadow;
+      depthLayer: THREE.Node<"int">;
+    };
+    const basicFilter = BasicShadowFilter as unknown as (inputs: ShadowFilterInput) => THREE.Node<"float">;
+    const pcfFilter = PCFShadowFilter as unknown as (inputs: ShadowFilterInput) => THREE.Node<"float">;
+    (sun.shadow as unknown as { filterNode?: unknown }).filterNode = Fn(
+      ({ depthTexture, shadowCoord, shadow, depthLayer }: ShadowFilterInput, builder: THREE.NodeBuilder) => {
+        const inputs = { depthTexture, shadowCoord, shadow, depthLayer };
+        if ((builder.material as THREE.Material | null)?.userData?.fastShadow) return basicFilter(inputs);
+        return pcfFilter(inputs);
+      },
+    );
+  }
   scene.add(sun);
   // WebGPU decides on the GPU what each frame draws. WebGL2 draws everything.
   // Cinematic uses lossless frustum culling and sub-pixel land LOD while preserving all visible instances.

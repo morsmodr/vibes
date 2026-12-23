@@ -280,7 +280,13 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   const veil = Fn((builder) => {
     const local = vec4(tint, opacity);
     if (!builder.geometry.userData.horizon) return local;
-    return mix(local, vec4(skyAlong(ray), 1), smoothstep(625, 1100, distance));
+    if (!useSkyCache) return mix(local, vec4(skyAlong(ray), 1), smoothstep(625, 1100, distance));
+    // Guard cached LUT sampling (uses explicit level(0)) so near/mid ranges skip atan2/sqrt/tap.
+    const out = local.toVar();
+    If(distance.greaterThan(625), () => {
+      out.assign(mix(local, vec4(skyAlong(ray), 1), smoothstep(625, 1100, distance)));
+    });
+    return out;
   })();
   scene.fogNode = fog(veil.rgb, veil.a);
   sceneAir.set(scene, { veil, dome });

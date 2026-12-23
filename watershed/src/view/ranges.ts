@@ -6,14 +6,14 @@ import type { Outlet } from "../reach/outfalls.ts";
 import { at, pad } from "../reach/domain.ts";
 import { riverbedMask, valleyFloor } from "./downstream.ts";
 import { subdivide } from "./subdivide.ts";
-import { balance, bearing, warmth } from "./light.ts";
+import { balance, bearing, pitch, warmth } from "./light.ts";
 import { horizon } from "./horizon.ts";
 import { basin, key } from "./place.ts";
 import { attribute, float, positionWorld, smoothstep, texture } from "three/tsl";
 import { ground, groundRvtBake, sampleSubmerged } from "./ground.ts";
 import type { Allocation } from "./allocate.ts";
 import { CompactedMeshIndex, FastFrustum } from "../engine/cull.ts";
-import { createRangesRvtMaterial, createTerrainRvtCache, makeRvtBakeMaterials, type TerrainRvtCache } from "../engine/rvt.ts";
+import { createRangesRvtMaterial, createTerrainRvtCache, makeRvtBakeMaterial, type TerrainRvtCache } from "../engine/rvt.ts";
 import * as THREE from "three/webgpu";
 
 // Square rings share the exact vertex spacing of the outermost playable row.
@@ -30,7 +30,7 @@ export function createRanges(
   outlets?: Outlet[],
   sheet?: THREE.DataTexture,
   allocation?: Allocation,
-  landFiller?: { mesh: THREE.Mesh; albedoMat: THREE.NodeMaterial; normalMat: THREE.NodeMaterial },
+  landFiller?: { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial },
 ) {
   const half = (n - 1) * cell / 2;
   const edge: number[] = [];
@@ -364,12 +364,11 @@ export function createRanges(
   mesh.receiveShadow = !!outerBed;
 
   let rangesRvt: TerrainRvtCache | undefined;
-  let rangeBakeA: THREE.NodeMaterial | undefined;
-  let rangeBakeN: THREE.NodeMaterial | undefined;
+  let rangeBakeMat: THREE.NodeMaterial | undefined;
   let rangesRvtMat: THREE.MeshStandardNodeMaterial | undefined;
   let rangesCulleBoundsDirty = false;
   if (allocation) {
-    const outerHalf = Math.ceil(half + rings.at(-1)!.d) + 8;
+    const outerHalf = half + rings.at(-1)!.d;
     rangesRvt = createTerrainRvtCache([
       { halfExtent: 512, resolution: 2048 },
       { halfExtent: outerHalf, resolution: 1024 },
@@ -379,18 +378,15 @@ export function createRanges(
     const submerged = sampleSubmerged(sheet ?? filmSheet, attribute("riverbed", "float"));
     const liveWet = damp.r.max(submerged.mul(0.82));
     rangesRvtMat = createRangesRvtMaterial(rangesRvt, liveWet);
-    const mats = makeRvtBakeMaterials(() => groundRvtBake(float(0), damp.g, beyond, undefined, sheet));
-    rangeBakeA = mats.albedoMat;
-    rangeBakeN = mats.normalMat;
+    rangeBakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), damp.g, beyond, undefined, sheet));
     allocation.onDispose(() => {
       rangesRvt?.dispose();
-      rangeBakeA?.dispose();
-      rangeBakeN?.dispose();
+      rangeBakeMat?.dispose();
     });
   }
 
   function initCullingAndRvt() {
-    if (!allocation || !rangesRvt || !rangeBakeA || !rangeBakeN || !rangesRvtMat) return;
+    if (!allocation || !rangesRvt || !rangeBakeMat || !rangesRvtMat) return;
     const RADIAL = 32;
     const SECTORS = 12;
     const culler = new CompactedMeshIndex(
@@ -418,11 +414,38 @@ export function createRanges(
     rvtMesh.name = "Ranges RVT";
     rvtMesh.receiveShadow = !!outerBed;
     rvtMesh.frustumCulled = false;
+
+    // Buckets completely outside the ±153.6 wu directional shadow frustum render
+    // through a shadow-free variant so distant mountains skip all 5 Vogel PCF taps.
+    const rvtFarLive = new Uint32Array(culler.totalIndices);
+    const rvtFarIndexAttr = new THREE.BufferAttribute(rvtFarLive, 1);
+    const rvtFarGeo = new THREE.BufferGeometry();
+    rvtFarGeo.userData.horizon = true;
+    for (const [name, attr] of Object.entries(geometry.attributes)) rvtFarGeo.setAttribute(name, attr);
+    rvtFarGeo.setIndex(rvtFarIndexAttr);
+    rvtFarGeo.setDrawRange(0, 0);
+    const rvtFarMesh = new THREE.Mesh(rvtFarGeo, rangesRvtMat);
+    rvtFarMesh.name = "Ranges RVT Far";
+    rvtFarMesh.receiveShadow = false;
+    rvtFarMesh.frustumCulled = false;
+
     mesh.frustumCulled = false;
-    mesh.add(rvtMesh);
+    mesh.add(rvtMesh, rvtFarMesh);
 
     const frustum = new FastFrustum();
     const camPos = new THREE.Vector3();
+    // Account for the oblique directional sun shadow frustum footprint on y = 0:
+    // ortho half-width 153.6 stretches along Z by 1/sin(atan(pitch)) (~276-310 wu) and shifts in X by bearing.
+    const shadowExtentX = Math.ceil(154 + 160 * Math.abs(bearing) / Math.max(0.25, pitch)) + 8;
+    const shadowExtentZ = Math.ceil(154 / Math.sin(Math.atan(pitch))) + 16;
+    const unshadowedFar = {
+      geo: rvtFarGeo,
+      live: rvtFarLive,
+      indexAttr: rvtFarIndexAttr,
+      isShadowed: (bk: { minX: number; maxX: number; minZ: number; maxZ: number }) =>
+        bk.maxX >= -shadowExtentX && bk.minX <= shadowExtentX &&
+        bk.maxZ >= -shadowExtentZ && bk.minZ <= shadowExtentZ,
+    };
     allocation.onBake((renderer) => {
       if (rangesCulleBoundsDirty) {
         culler.refreshBounds(geometry);
@@ -431,8 +454,7 @@ export function createRanges(
       return rangesRvt!.bakePending(
         renderer,
         mesh,
-        rangeBakeA!,
-        rangeBakeN!,
+        rangeBakeMat!,
         () => culler.showAll(geometry),
         landFiller,
       ) > 0;
@@ -441,11 +463,13 @@ export function createRanges(
       if (full) {
         culler.showAll(geometry);
         rvtGeo.setDrawRange(0, 0);
+        rvtFarGeo.setDrawRange(0, 0);
         return;
       }
       frustum.update(camera);
       camPos.setFromMatrixPosition(camera.matrixWorld);
       const nearSq = lossless ? 220 * 220 : 195 * 195;
+      const cliffMaxSq = lossless ? 340 * 340 : 250 * 250;
       const cliffCut = lossless ? 0.52 : 0.42;
       culler.cullAndSplit(
         geometry,
@@ -456,8 +480,9 @@ export function createRanges(
         camPos.x,
         camPos.y,
         camPos.z,
-        (bk, d2) => d2 < nearSq || bk.minNormalY < cliffCut,
+        (bk, d2) => d2 < nearSq || (d2 < cliffMaxSq && bk.minNormalY < cliffCut),
         6,
+        unshadowedFar,
       );
     });
   }

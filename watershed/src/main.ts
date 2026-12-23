@@ -443,11 +443,21 @@ window.addEventListener("pagehide", (e) => {
   simulation().worker.terminate();
   renderer.setAnimationLoop(null);
   controls.dispose();
+  const disposedMaterials = new Set<THREE.Material>();
   scene.traverse((o) => {
     if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
       o.geometry.dispose();
       if (o.userData.lodGeometry instanceof THREE.BufferGeometry) o.userData.lodGeometry.dispose();
-      for (const m of [o.material].flat()) m.dispose();
+      if (o.userData.lodMaterial instanceof THREE.Material && !disposedMaterials.has(o.userData.lodMaterial)) {
+        disposedMaterials.add(o.userData.lodMaterial);
+        o.userData.lodMaterial.dispose();
+      }
+      for (const m of [o.material].flat()) {
+        if (!disposedMaterials.has(m)) {
+          disposedMaterials.add(m);
+          m.dispose();
+        }
+      }
     }
   });
   scene.userData.allocation?.dispose?.();

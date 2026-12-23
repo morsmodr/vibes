@@ -29,7 +29,9 @@ export interface Tiles {
   ceiling: Float32Array;
 }
 
-const CLIFF_NORMAL_Y = 0.72;
+// With 31 texels/wu Sparse Virtual Texturing on steep tiles, only near-vertical sheer
+// walls (>76 deg, normal.y < 0.24) need to bypass SVT and stay procedural.
+const CLIFF_NORMAL_Y = 0.24;
 
 /** Partition triangles into [steep cliff triangles..., rolling-slope triangles...]. */
 function partitionSteep(part: Uint32Array, normal: Float32Array): { indices: Uint32Array; steepCount: number } {

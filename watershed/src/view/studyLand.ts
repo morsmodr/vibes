@@ -2,7 +2,7 @@ import { surfaces } from "./scene.ts";
 import * as THREE from "three/webgpu";
 import { seededRandom } from "../random.ts";
 import { createLand as original, waterDepth } from "./land.ts";
-import { block, rockMaterial } from "./outcrop.ts";
+import { block, blockLod, rockLodMaterial, rockMaterial } from "./outcrop.ts";
 import { basin, key, study } from "./place.ts";
 import { scatter } from "./stone.ts";
 import { bakeHabitat } from "./topsoil.ts";
@@ -131,7 +131,9 @@ function* populate(
   const { exposure, shoulder } = g.attributes;
   const pose = new THREE.Object3D(),
     color = new THREE.Color();
+  const useLod = !!scene.userData.allocation;
   const rock = rockMaterial();
+  const rockLod = useLod ? rockLodMaterial() : undefined;
   const batches: { mesh: THREE.InstancedMesh; ids: number[] }[] = [];
   function batch(geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number) {
     const mesh = new THREE.InstancedMesh(geometry, material, capacity);
@@ -140,8 +142,23 @@ function* populate(
     batches.push(b);
     return b;
   }
-  const blocks = (basin ? [] : [0, 1, 2]).map((k) => batch(block(931 + k, false), rock, 1536));
+  const blocks = (basin ? [] : [0, 1, 2]).map((k) => {
+    const b = batch(block(931 + k, false), rock, 1536);
+    if (useLod) {
+      b.mesh.userData.lodGeometry = block(931 + k, true);
+      b.mesh.userData.lodMaterial = rockLod;
+      b.mesh.userData.lodPx = 16;
+      b.mesh.userData.lodPxCinematic = 7;
+    }
+    return b;
+  });
   const chips = batch(block(511, true), rock, 24000);
+  if (useLod) {
+    chips.mesh.userData.lodGeometry = blockLod(511);
+    chips.mesh.userData.lodMaterial = rockLod;
+    chips.mesh.userData.lodPx = 12;
+    chips.mesh.userData.lodPxCinematic = 5;
+  }
   surfaces.set(rock,{kind:"stone"});
   const cellIndex = (u: number, v: number) => Math.round(v) * n + Math.round(u);
   function height(u: number, v: number) {
@@ -292,7 +309,11 @@ function* populate(
   }
   const placed: ReturnType<typeof scatter>[] = [];
   for (const { mesh, ids } of batches) {
-    if (!ids.length) continue;
+    if (!ids.length) {
+      mesh.geometry.dispose();
+      if (mesh.userData.lodGeometry instanceof THREE.BufferGeometry) mesh.userData.lodGeometry.dispose();
+      continue;
+    }
     yield;
     scene.add(mesh);
     placed.push(scatter(mesh, ids, n));

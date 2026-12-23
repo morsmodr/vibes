@@ -10,7 +10,7 @@
 // just 2 RVT taps + live groundLight cloud shadows + live wallNormal faceted ridges + live shadows.
 
 import * as THREE from "three/webgpu";
-import { dFdx, dFdy, dot, float, Fn, If, mix, normalWorldGeometry, positionWorld, smoothstep, texture, transformNormalToView, uv, vec2, vec3, vec4, normalize } from "three/tsl";
+import { dFdx, dFdy, dot, float, Fn, If, mix, normalWorldGeometry, outputStruct, positionWorld, smoothstep, texture, transformNormalToView, uv, vec2, vec3, vec4, normalize } from "three/tsl";
 import { groundLight, storm } from "../view/atmosphere.ts";
 import { computeWallNormal } from "../view/ground.ts";
 import { active as raking, look as R } from "../view/high-water/preview.ts";
@@ -34,8 +34,9 @@ function applySurfaceLighting(incident: THREE.Node<"vec3">) {
 export interface RvtLayer {
   readonly halfExtent: number;
   readonly resolution: number;
-  readonly albedoTarget: THREE.RenderTarget;
-  readonly normalTarget: THREE.RenderTarget;
+  readonly target: THREE.RenderTarget;
+  readonly albedoTexture: THREE.Texture;
+  readonly normalTexture: THREE.Texture;
   dirtyFull: boolean;
   dirtyRect: { minX: number; maxX: number; minZ: number; maxZ: number } | null;
 }
@@ -46,16 +47,16 @@ export interface TerrainRvtCache {
   bakePending(
     renderer: THREE.WebGPURenderer,
     mesh: THREE.Mesh,
-    albedoBakeMat: THREE.NodeMaterial,
-    normalBakeMat: THREE.NodeMaterial,
+    bakeMat: THREE.NodeMaterial,
     prepareFullMesh?: () => void,
-    fillerMesh?: { mesh: THREE.Mesh; albedoMat: THREE.NodeMaterial; normalMat: THREE.NodeMaterial; prepare?: () => void },
+    fillerMesh?: { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial; prepare?: () => void },
   ): number;
   dispose(): void;
 }
 
-function makeRvtTarget(resolution: number): THREE.RenderTarget {
+function makeRvtMrtTarget(resolution: number): THREE.RenderTarget {
   const rt = new THREE.RenderTarget(resolution, resolution, {
+    count: 2,
     format: THREE.RGBAFormat,
     type: THREE.UnsignedByteType,
     minFilter: THREE.LinearMipmapLinearFilter,
@@ -65,22 +66,28 @@ function makeRvtTarget(resolution: number): THREE.RenderTarget {
     stencilBuffer: false,
     samples: 0,
   });
-  rt.texture.anisotropy = 4;
-  rt.texture.wrapS = rt.texture.wrapT = THREE.ClampToEdgeWrapping;
+  for (const tex of rt.textures) {
+    tex.anisotropy = 4;
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  }
   return rt;
 }
 
 export function createTerrainRvtCache(
   specs: ReadonlyArray<{ halfExtent: number; resolution: number }>,
 ): TerrainRvtCache {
-  const layers: RvtLayer[] = specs.map(({ halfExtent, resolution }) => ({
-    halfExtent,
-    resolution,
-    albedoTarget: makeRvtTarget(resolution),
-    normalTarget: makeRvtTarget(resolution),
-    dirtyFull: true,
-    dirtyRect: null,
-  }));
+  const layers: RvtLayer[] = specs.map(({ halfExtent, resolution }) => {
+    const target = makeRvtMrtTarget(resolution);
+    return {
+      halfExtent,
+      resolution,
+      target,
+      albedoTexture: target.textures[0],
+      normalTexture: target.textures[1],
+      dirtyFull: true,
+      dirtyRect: null,
+    };
+  });
 
   const bakeScene = new THREE.Scene();
   const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 2000);
@@ -89,8 +96,7 @@ export function createTerrainRvtCache(
   orthoCam.lookAt(0, 0, 0);
   orthoCam.updateMatrixWorld();
 
-  const clearAlbedo = new THREE.Color(0.25, 0.25, 0.25);
-  const clearNormal = new THREE.Color(0.5, 0.5, 0.5);
+  const clearNeutral = new THREE.Color(0.5, 0.5, 0.5);
   const savedClear = new THREE.Color();
 
   // Persistent proxy meshes reused across bakes to avoid WebGPU RenderObject/BindGroup churn.
@@ -135,10 +141,9 @@ export function createTerrainRvtCache(
   function bakePending(
     renderer: THREE.WebGPURenderer,
     mesh: THREE.Mesh,
-    albedoBakeMat: THREE.NodeMaterial,
-    normalBakeMat: THREE.NodeMaterial,
+    bakeMat: THREE.NodeMaterial,
     prepareFullMesh?: () => void,
-    fillerMesh?: { mesh: THREE.Mesh; albedoMat: THREE.NodeMaterial; normalMat: THREE.NodeMaterial; prepare?: () => void },
+    fillerMesh?: { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial; prepare?: () => void },
   ): number {
     const anyDirty = layers.some((l) => l.dirtyFull || l.dirtyRect !== null);
     if (!anyDirty) return 0;
@@ -153,12 +158,14 @@ export function createTerrainRvtCache(
     renderer.getClearColor(savedClear);
 
     proxy.geometry = mesh.geometry;
+    proxy.material = bakeMat;
     proxy.matrix.copy(mesh.matrixWorld);
     proxy.matrixWorld.copy(mesh.matrixWorld);
 
     if (fillerMesh) {
       fillerProxy.visible = true;
       fillerProxy.geometry = fillerMesh.mesh.geometry;
+      fillerProxy.material = fillerMesh.bakeMat;
       fillerProxy.matrix.copy(fillerMesh.mesh.matrixWorld);
       fillerProxy.matrixWorld.copy(fillerMesh.mesh.matrixWorld);
     } else {
@@ -191,41 +198,27 @@ export function createTerrainRvtCache(
           const y1 = Math.min(res, Math.ceil(((layer.dirtyRect.maxZ + h) / span) * res) + pad);
           const sw = Math.max(1, x1 - x0);
           const sh = Math.max(1, y1 - y0);
-          layer.albedoTarget.scissorTest = true;
-          layer.albedoTarget.scissor.set(x0, y0, sw, sh);
-          layer.normalTarget.scissorTest = true;
-          layer.normalTarget.scissor.set(x0, y0, sw, sh);
+          layer.target.scissorTest = true;
+          layer.target.scissor.set(x0, y0, sw, sh);
         } else {
-          layer.albedoTarget.scissorTest = false;
-          layer.normalTarget.scissorTest = false;
+          layer.target.scissorTest = false;
         }
 
-        // Pass 1: RGB = sqrt(pigment * 0.25), A = roughness
-        proxy.material = albedoBakeMat;
-        if (fillerMesh) fillerProxy.material = fillerMesh.albedoMat;
-        renderer.setRenderTarget(layer.albedoTarget);
-        renderer.setClearColor(clearAlbedo, 0.8);
+        // Single-pass MRT bake: attachment 0 = sqrt(pigment * 0.25) + roughness,
+        // attachment 1 = normalDelta * 0.5 + 0.5 + pores (ao).
+        renderer.setRenderTarget(layer.target);
+        renderer.setClearColor(clearNeutral, 1.0);
         renderer.clear(!useScissor, true, false);
         renderer.render(bakeScene, orthoCam);
 
-        // Pass 2: RGB = normalDelta * 0.5 + 0.5, A = pores (ao)
-        proxy.material = normalBakeMat;
-        if (fillerMesh) fillerProxy.material = fillerMesh.normalMat;
-        renderer.setRenderTarget(layer.normalTarget);
-        renderer.setClearColor(clearNormal, 1.0);
-        renderer.clear(!useScissor, true, false);
-        renderer.render(bakeScene, orthoCam);
-
-        layer.albedoTarget.scissorTest = false;
-        layer.normalTarget.scissorTest = false;
+        layer.target.scissorTest = false;
         layer.dirtyFull = false;
         layer.dirtyRect = null;
         bakedCount++;
       }
     } finally {
       for (const layer of layers) {
-        layer.albedoTarget.scissorTest = false;
-        layer.normalTarget.scissorTest = false;
+        layer.target.scissorTest = false;
       }
       renderer.shadowMap.enabled = prevShadow;
       renderer.setClearColor(savedClear, prevClearAlpha);
@@ -238,8 +231,7 @@ export function createTerrainRvtCache(
 
   function dispose() {
     for (const layer of layers) {
-      layer.albedoTarget.dispose();
-      layer.normalTarget.dispose();
+      layer.target.dispose();
     }
     placeholderGeo.dispose();
     placeholderMat.dispose();
@@ -262,8 +254,8 @@ export function createPlayableRvtMaterial(
 
   const p = positionWorld;
   const rvtUV = vec2(p.x.add(half).mul(invSpan), p.z.add(half).mul(invSpan));
-  const albedoSample = texture(layer.albedoTarget.texture, rvtUV);
-  const normalSample = texture(layer.normalTarget.texture, rvtUV);
+  const albedoSample = texture(layer.albedoTexture, rvtUV);
+  const normalSample = texture(layer.normalTexture, rvtUV);
 
   const rockMask = smoothstep(0.08, 0.35, normalWorldGeometry.y.oneMinus());
   const stormMul = mix(float(1), storm.mul(-0.32).add(1), rockMask);
@@ -326,9 +318,9 @@ export function createRangesRvtMaterial(
   const albedoSample = Fn(() => {
     const out = vec4(0).toVar();
     If(inInner, () => {
-      out.assign(texture(inner.albedoTarget.texture, uv0).grad(dx0, dy0));
+      out.assign(texture(inner.albedoTexture, uv0).grad(dx0, dy0));
     }).Else(() => {
-      out.assign(texture(outer.albedoTarget.texture, uv1).grad(dx1, dy1));
+      out.assign(texture(outer.albedoTexture, uv1).grad(dx1, dy1));
     });
     return out;
   })();
@@ -336,9 +328,9 @@ export function createRangesRvtMaterial(
   const normalSample = Fn(() => {
     const out = vec4(0.5, 0.5, 0.5, 1.0).toVar();
     If(inInner, () => {
-      out.assign(texture(inner.normalTarget.texture, uv0).grad(dx0, dy0));
+      out.assign(texture(inner.normalTexture, uv0).grad(dx0, dy0));
     }).Else(() => {
-      out.assign(texture(outer.normalTarget.texture, uv1).grad(dx1, dy1));
+      out.assign(texture(outer.normalTexture, uv1).grad(dx1, dy1));
     });
     return out;
   })();
@@ -371,30 +363,21 @@ export function createRangesRvtMaterial(
 }
 
 /**
- * Constructs paired albedo+roughness and normalDelta+ao bake NodeMaterials from ground.ts's
- * exact procedural node graph.
+ * Constructs a single-pass MRT bake NodeMaterial from ground.ts's exact procedural node graph:
+ * attachment 0 = sqrt(pigment * 0.25) + roughness, attachment 1 = normalDelta * 0.5 + 0.5 + pores.
  */
-export function makeRvtBakeMaterials(evalSurface: () => {
+export function makeRvtBakeMaterial(evalSurface: () => {
   pigment: THREE.Node<"vec3">;
   normalDelta: THREE.Node<"vec3">;
   roughness: THREE.Node<"float">;
   pores: THREE.Node<"float">;
 }) {
-  const sA = evalSurface();
-  const albedoMat = new THREE.NodeMaterial();
-  albedoMat.fog = false;
-  albedoMat.fragmentNode = vec4(
-    sA.pigment.mul(0.25).clamp(0, 1).sqrt(),
-    sA.roughness.clamp(0, 1),
+  const s = evalSurface();
+  const bakeMat = new THREE.NodeMaterial();
+  bakeMat.fog = false;
+  bakeMat.fragmentNode = outputStruct(
+    vec4(s.pigment.mul(0.25).clamp(0, 1).sqrt(), s.roughness.clamp(0, 1)),
+    vec4(s.normalDelta.mul(0.5).add(0.5).clamp(0, 1), s.pores.clamp(0, 1)),
   );
-
-  const sN = evalSurface();
-  const normalMat = new THREE.NodeMaterial();
-  normalMat.fog = false;
-  normalMat.fragmentNode = vec4(
-    sN.normalDelta.mul(0.5).add(0.5).clamp(0, 1),
-    sN.pores.clamp(0, 1),
-  );
-
-  return { albedoMat, normalMat };
+  return bakeMat;
 }
