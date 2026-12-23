@@ -12,20 +12,41 @@ const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 // A tileable wood texture in board space. Board UVs stay attached as
 // the stoplogs slide. A mip chain filters out unresolved grain at distance.
-function cedar(){
-  const n=256, data=new Uint8Array(n*n*4);
-  for(let j=0;j<n;j++)for(let i=0;i<n;i++){
-    const u=i*2*Math.PI/n, v=j*2*Math.PI/n;
-    const fibre=v*8+.67*Math.sin(u+v*2)+.36*Math.sin(2*u-v)+.14*Math.cos(5*u+4*v);
-    const knot=Math.exp(4*(Math.cos(u-v)-1)+9*(Math.cos(v-.4)-1));
-    const grain=221+12*Math.cos(fibre)+8*Math.sin(fibre*3+u)+6*Math.cos(53*v+5*u)-26*knot;
-    data.set([grain,grain-5,grain-13,255],4*(j*n+i));
+let cedarMap: THREE.DataTexture | undefined;
+function cedar() {
+  if (cedarMap) return cedarMap;
+  const n = 256, data = new Uint8Array(n * n * 4);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const u = i * 2 * Math.PI / n, v = j * 2 * Math.PI / n;
+    const fibre = v * 8 + .67 * Math.sin(u + v * 2) + .36 * Math.sin(2 * u - v) + .14 * Math.cos(5 * u + 4 * v);
+    const knot = Math.exp(4 * (Math.cos(u - v) - 1) + 9 * (Math.cos(v - .4) - 1));
+    const grain = 221 + 12 * Math.cos(fibre) + 8 * Math.sin(fibre * 3 + u) + 6 * Math.cos(53 * v + 5 * u) - 26 * knot;
+    const o = 4 * (j * n + i);
+    data[o] = grain;
+    data[o + 1] = grain - 5;
+    data[o + 2] = grain - 13;
+    data[o + 3] = 255;
   }
-  const map=new THREE.DataTexture(data,n,n);
-  map.wrapS=map.wrapT=THREE.RepeatWrapping;
-  map.generateMipmaps=true;map.minFilter=THREE.LinearMipmapLinearFilter;
-  map.magFilter=THREE.LinearFilter;map.needsUpdate=true;
-  return map;
+  const map = new THREE.DataTexture(data, n, n);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return (cedarMap = map);
+}
+
+// Share one stone joinery material across all static plinths, abutments, and flags
+// to cut ~20 redundant materials and speed up startup shader compilation.
+let stoneJoineryMat: THREE.MeshStandardMaterial | undefined;
+function sharedStoneMaterial() {
+  if (!stoneJoineryMat) {
+    stoneJoineryMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: raking ? 0.76 : 0.86,
+    });
+  }
+  return stoneJoineryMat;
 }
 
 // Bake joinery and stone courses into one vertex-coloured draw per moving part.
@@ -47,13 +68,11 @@ function joinery(wood=false) {
     parts.push(part);
   }
   function bake() {
-    const mesh = new THREE.Mesh(
-      mergeGeometries(parts),
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 }),
-    );
+    const material = wood
+      ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: raking ? 0.56 : 0.86, map: raking ? cedar() : null })
+      : sharedStoneMaterial();
+    const mesh = new THREE.Mesh(mergeGeometries(parts), material);
     if(raking){
-      mesh.material.roughness=wood?.56:.76;
-      if(wood)mesh.material.map=cedar();
       const paint=mesh.geometry.attributes.color;
       for(let i=0;i<paint.count;i++){
         const k=1+R.joineryFill*(paint.getX(i)>.8?0:wood?1.65:1.42);

@@ -16,7 +16,7 @@
         letter-spacing: -.04em; color: white; -webkit-font-smoothing: antialiased;
       }
       #dawn::before { content: ""; position: absolute; inset: 0; background: black }
-      #dawn span { position: relative }
+      #dawn span { position: relative; white-space: nowrap; font-size: 200%; transform: scale(.5); will-change: transform }
       #dawn.lit::before { opacity: 0; transition: opacity 520ms cubic-bezier(.35,0,.3,1) }
     </style>
   </head>

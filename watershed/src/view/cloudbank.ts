@@ -110,10 +110,10 @@ export function opening({ basin, key, bearing, elevation = .06 }: Valley, wind: 
   backdrop.append(sun, ground);
   // Keep the contrast wash separate so the lettering can pass overhead
   // without the sky darkening or the type changing under the camera.
-  // Cache the glyphs at double size on their own layer. Only the
-  // transform changes during the pass, never the font or its paint.
+  // Native double-size scale(.5) is already set in index.html to avoid any
+  // reparenting reflow or subpixel glyph jump.
   const word = title.querySelector("span");
-  if (word) word.style.cssText = "position:absolute;white-space:nowrap;font-size:200%;letter-spacing:-.04em;transform:scale(.5);will-change:transform";
+  if (word) word.style.position = "absolute";
   const washLayer = document.createElement("div");
   washLayer.style.cssText = "position:absolute;inset:0";
   washLayer.style.backgroundImage = getComputedStyle(title).backgroundImage;
@@ -180,23 +180,35 @@ export function opening({ basin, key, bearing, elevation = .06 }: Valley, wind: 
     title.classList.add("lit");
     performance.mark("watershed-clouds");
   }
-  function reveal(elapsed: number, glide: number) {
+  function reveal(elapsed: number, glide: number, onBackdropClear?: () => void) {
     // Fade only the wash. If the live frame beat the cloud worker,
     // uncover it directly instead of leaving the opaque card in place.
     const cover = title.classList.contains("lit") ? washLayer : title;
-    cover.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, fill: "forwards" });
-    // A single compositor blend. The old animated mask invalidated
-    // the full frame and erased the skyline before the river caught up.
-    const duration = Math.min(glide * .88, 620 + 160 * alpha(Math.min(1, elapsed / 6000)));
-    // Keep the wisps moving on the compositor. Only reveal features
-    // as the camera advances, so a late live frame cannot skip the blend.
+    cover.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 360, fill: "forwards" });
+    // Complete the terrain crossfade during the low-velocity start of glide()
+    // (~380-450 ms) so preview & live silhouettes lock cleanly with zero ghosting,
+    // while upper cloud wisps clear gracefully over the same smoothed arc clock.
+    const duration = Math.min(glide * .52, 380 + 70 * alpha(Math.min(1, elapsed / 6000)));
+    const mistDuration = Math.min(glide * .82, 760);
     backdrop.style.willChange = "opacity";
-    mist.animate([{ opacity: 0 }], { duration: Math.min(glide, 890), easing: "ease-in-out", fill: "forwards" });
+    mist.style.willChange = "opacity";
+    let cleared = false, retired = false;
     return (arc: number) => {
-      backdrop.style.opacity = String(1 - alpha(Math.min(1, arc / duration)));
-      return arc >= duration;
+      const k = 1 - alpha(Math.min(1, arc / duration));
+      backdrop.style.opacity = String(k);
+      mist.style.opacity = String(1 - alpha(Math.min(1, arc / mistDuration)));
+      if (!cleared && k < 0.35) {
+        cleared = true;
+        window.dispatchEvent(new Event("watershed-clear"));
+      }
+      if (!retired && arc >= duration) {
+        retired = true;
+        onBackdropClear?.();
+      }
+      return arc >= mistDuration;
     };
   }
   return { start, sky, ground, layers, reveal,
+    staticWash: () => title.classList.add("lit"),
     obscured: () => parseFloat(getComputedStyle(backdrop).opacity) > .2 };
 }

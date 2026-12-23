@@ -182,7 +182,7 @@ export function createRanges(
     at = yield* refine(at);
     if (!model) geometry.setIndex(new THREE.BufferAttribute(indices.subarray(0, at), 1));
     yield;
-    smooth(at);
+    yield* smooth(at);
     if (model && proposal) {
       yield;
       const source = pos.array.slice() as Float32Array;
@@ -228,9 +228,11 @@ export function createRanges(
         const available = Math.min(capacity, parents + 32000) - count;
         if (!cache.size || available <= 0) break;
         yield;
-        const edges = Array.from(cache.keys())
-          .sort((a, b) => cache.get(b)! - cache.get(a)! || a - b)
-          .slice(0, available);
+        const entries = Array.from(cache.entries());
+        yield;
+        entries.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+        const edges = entries.slice(0, available).map((e) => e[0]);
+        yield;
         cache.clear();
         for (const id of edges) cache.set(id, -1);
         at = yield* subdivide(indices, at, (a, b) => {
@@ -262,7 +264,9 @@ export function createRanges(
     }
     yield;
     geometry.computeVertexNormals();
+    yield;
     patch();
+    yield;
     initCullingAndRvt();
   }
 
@@ -301,13 +305,14 @@ export function createRanges(
     return at;
   }
 
-  function smooth(at: number) {
+  function* smooth(at: number) {
     // Filter the sampled surface once at generation. Growing ring
     // spacing makes this a wider filter farther from the playable rim.
     // Weigh neighbours by horizontal distance so the long diagonals
     // across rings don't pull a bluff out into a point.
     const sums = new Float32Array(count), weights = new Float32Array(count);
     for (let t = 0; t < at; t += 3) {
+      if (t && t % 24576 === 0) yield;
       for (let e = 0; e < 3; e++) {
         const i = indices[t + e], j = indices[t + (e + 1) % 3];
         const dx = pos.getX(i) - pos.getX(j), dz = pos.getZ(i) - pos.getZ(j);
@@ -316,10 +321,12 @@ export function createRanges(
         weights[i] += w;
       }
     }
+    yield;
     // Signed relief in the local neighbourhood. Normalise by edge
     // length so the widening rings do not exaggerate distant creases.
     const relief = new Float32Array(capacity);
     for (let i = width; i < count; i++) {
+      if (i % 16384 === 0) yield;
       const d = Math.max(Math.abs(pos.getX(i)), Math.abs(pos.getZ(i))) - half;
       const amount = THREE.MathUtils.smoothstep(d, outerBed ? pad : 1, 42)
         * (0.1 + 0.58 * THREE.MathUtils.smoothstep(d, 265, 540));
@@ -328,6 +335,7 @@ export function createRanges(
         * THREE.MathUtils.smoothstep(d, 0, 20);
       pos.setY(i, pos.getY(i) + amount * sums[i] / weights[i]);
     }
+    yield;
     // Classify the finished bed, including vertices added during refinement.
     for (let i = 0; i < count; i++) riverbed[i] = riverbedMask(riverbed[i], pos.getY(i));
     riverbed.fill(0, count);
@@ -446,7 +454,7 @@ export function createRanges(
         bk.maxX >= -shadowExtentX && bk.minX <= shadowExtentX &&
         bk.maxZ >= -shadowExtentZ && bk.minZ <= shadowExtentZ,
     };
-    allocation.onBake((renderer) => {
+    allocation.onBake((renderer, _camera, _full, stepOnly) => {
       if (rangesCulleBoundsDirty) {
         culler.refreshBounds(geometry);
         rangesCulleBoundsDirty = false;
@@ -457,6 +465,7 @@ export function createRanges(
         rangeBakeMat!,
         () => culler.showAll(geometry),
         landFiller,
+        stepOnly ? 1 : Infinity,
       ) > 0;
     });
     allocation.onCull((camera, full, lossless) => {
@@ -492,5 +501,8 @@ export function createRanges(
     patch,
     build,
     invalidateRvt: () => rangesRvt?.invalidate(),
+    compileBake: async (renderer: THREE.WebGPURenderer) => {
+      if (rangesRvt && rangeBakeMat) await rangesRvt.compileBake(renderer, mesh, rangeBakeMat, landFiller);
+    },
   };
 }

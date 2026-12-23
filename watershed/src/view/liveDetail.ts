@@ -19,6 +19,7 @@ export function liveDetail(scene:T.Scene,n:number) {
   let plinth:T.Mesh|undefined, house:T.Mesh|undefined;
   return {
     waves:waves.texture, churn:churn.texture,
+    active:()=>count>0 || !!plinth,
     sync(id:number|undefined) {
       if(plinth?.userData.footIndex!==id) {
         clearContact();

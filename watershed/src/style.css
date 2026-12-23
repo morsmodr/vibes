@@ -194,8 +194,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .actions {justify-content:center;gap:22px;margin:10px 0 0}
 .actions button {min-height:44px;font-weight:600}
 #share {width:100%;min-height:76px;user-select:text}
-#targets {position:fixed;inset:0;pointer-events:none}
+#targets {position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity 380ms cubic-bezier(.25,.65,.3,1)}
+#targets.shown {opacity:1}
 #targets[inert] {visibility:hidden}
+@media(prefers-reduced-motion:reduce) { #targets {transition:none} }
 /* The disc animates inside a stable 48px hit area. */
 .target {
   position:absolute;left:0;top:0;width:48px;height:48px;pointer-events:auto;touch-action:none;

@@ -23,12 +23,11 @@ export function createLand(...args: Parameters<typeof original>) {
   scene.userData.onRelief = () => {
     const work = prepare();
     function resume() {
-      const until = performance.now() + 5;
+      const until = performance.now() + 7;
       while (!work.next().done) {
         if (study || performance.now() < until) continue;
-        const tasks = (globalThis as { scheduler?: { yield?(): Promise<void> } }).scheduler;
-        if (tasks?.yield) void tasks.yield().then(resume);
-        else setTimeout(resume, 0);
+        if (typeof document !== "undefined" && document.hidden) setTimeout(resume, 0);
+        else requestAnimationFrame(resume);
         return;
       }
       delete scene.userData.firstWater;
@@ -68,7 +67,7 @@ export function createLand(...args: Parameters<typeof original>) {
     if (occlusion) site = yield* bakeHabitat(heights, waterDepth, trees, stones);
     if (detailed) patches = yield* populate(scene, n, cell, heights, waterDepth, grid.geometry, site, land.sampleHeight);
     stones.push(...patches.filter((b) => b.mesh.castShadow).map((b) => b.mesh));
-    site?.contacts();
+    if (site) yield* site.stampContacts();
     scene.userData.invalidateRvt?.();
     const clear = scene.userData.clearSites;
     let seen = 0;
@@ -76,22 +75,24 @@ export function createLand(...args: Parameters<typeof original>) {
       clear();
       if (seen === scene.children.length) return;
       let cleared = false;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       for (; seen < scene.children.length; seen++) {
         const m = scene.children[seen];
         if (m instanceof THREE.Group) {
           cleared = true;
+          const x0 = Math.round(m.position.x + 127.5) - 3;
+          const y0 = Math.round(m.position.z + 127.5) - 3;
+          minX = Math.min(minX, x0);
+          minY = Math.min(minY, y0);
+          maxX = Math.max(maxX, x0 + 7);
+          maxY = Math.max(maxY, y0 + 7);
           for (const batch of patches) {
-            batch.patch({
-              x0: Math.round(m.position.x + 127.5) - 3,
-              y0: Math.round(m.position.z + 127.5) - 3,
-              w: 7,
-              h: 7,
-            });
+            batch.patch({ x0, y0, w: 7, h: 7 });
           }
         }
       }
       if (!cleared) return;
-      site?.contacts();
+      site?.contacts({ x0: minX, y0: minY, w: maxX - minX, h: maxY - minY });
       scene.userData.invalidateRvt?.();
     };
     scene.userData.detailMS = performance.now() - start;
@@ -103,7 +104,7 @@ export function createLand(...args: Parameters<typeof original>) {
       land.patch(rect);
       for (const patch of patches) patch.patch(rect);
       site?.horizon(rect);
-      site?.contacts();
+      site?.contacts(rect);
       const half = (n - 1) / 2;
       scene.userData.invalidateRvt?.({
         minX: (rect.x0 - 13 - half) * cell,

@@ -31,14 +31,10 @@ self.onmessage = async ({ data: { canvas, frame, valley, gpu } }: MessageEvent<O
   let wet: (Surface & { depth: Float32Array }) | undefined;
   let focus: { x: number; y: number } | undefined;
   let maps: { cloud: Uint8Array; rock: Uint8Array } | undefined;
-  let previous = 0;
   let following = false;
-  function travel(now: number) {
+  function travel() {
     if (following) return;
-    if (now - previous >= 14) {
-      previous = now;
-      flight?.draw();
-    }
+    flight?.draw();
     requestAnimationFrame(travel);
   }
   let flight: ReturnType<typeof approach>;

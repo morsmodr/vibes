@@ -2,6 +2,15 @@
 // only for the same unedited snapshot, never across games.
 export const surveyed = new WeakMap<Float32Array, { x: number; y: number }>();
 
+/**
+ * Shared vertical camera shift (CSS px) keeping the valley above the bottom
+ * HUD bank. Pure geometry so the preview worker and live PerspectiveCamera
+ * match bit-for-bit before style.css even finishes loading.
+ */
+export function viewShiftPx(height: number) {
+  return Math.min(height * 0.12, height <= 490 ? 30 : 60);
+}
+
 // Anchor the approach on the same flowing reach as the playable mesh.
 export function riverCell(n: number, focusX: number, waterDepth: Float32Array) {
   const half = (n - 1) / 2;

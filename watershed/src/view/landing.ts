@@ -66,5 +66,8 @@ export function fitHomes(river: Vector3, roofs: Vector3[], ground: Ground,
   for (const tilt of [.245, .36, .5, .67]) {
     for (let i = -10; i <= 10; i++) consider(mid, .064 + i * .16, tilt);
   }
+  // Enforce the same +7 wu terrain clearance used by live orbit clamping so
+  // the landing frame never snaps vertically upward at t = 1.
+  eye.y = Math.max(eye.y, ground(eye.x, eye.z) + 7);
   return { eye, target };
 }

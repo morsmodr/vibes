@@ -5,6 +5,13 @@ import type { Rect } from "../terrain.ts";
 // Both rounds of edge splitting preserve the original triangle diagonal.
 // Reuse those exact barycentric weights for the shadow, colour and bed.
 export function surveyedLand(source: THREE.BufferGeometry, mesh: Survey, n: number) {
+  const gen = surveyedLandAsync(source, mesh, n);
+  let step = gen.next();
+  while (!step.done) step = gen.next();
+  return step.value;
+}
+
+export function* surveyedLandAsync(source: THREE.BufferGeometry, mesh: Survey, n: number) {
   const geometry = new THREE.BufferGeometry();
   geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
   const { position, normal, uv, exposure, shoulder } = mesh;
@@ -30,7 +37,7 @@ export function surveyedLand(source: THREE.BufferGeometry, mesh: Survey, n: numb
     light = grid.penumbra.array;
   // Initialise through the same interpolation path as a stroke. Keep
   // displacement updates separate from the wider downstream shadow.
-  function refresh(rect?: Rect, preserve = false) {
+  function* refreshGen(rect?: Rect, preserve = false) {
     const ranges = (grid.penumbra as THREE.BufferAttribute).updateRanges;
     const first = rect ? Math.max(0, rect.y0 - 4) : 0;
     const last = rect ? Math.min(n, rect.y0 + rect.h + 4) : n;
@@ -39,11 +46,14 @@ export function surveyedLand(source: THREE.BufferGeometry, mesh: Survey, n: numb
     const left = rect ? rect.x0 - 4 : 0, right = rect ? rect.x0 + rect.w + 4 : n;
     // ridgeLight propagates by at most one column per downstream row.
     const spread = shadowEnd - first;
+    let processed = 0;
     for (const [lo, hi, lit] of [
       [first * n, last * n, shadowEnd * n],
       [rows[first], rows[last], rows[shadowEnd]],
     ]) {
       for (let k = lo; k < lit; k++) {
+        if (!rect && processed > 0 && processed % 32768 === 0) yield;
+        processed++;
         const z = position[3 * k + 2] + (n - 1) / 2;
         const x = position[3 * k] + (n - 1) / 2;
         if (x < left - spread || x > right + spread) continue;
@@ -91,27 +101,42 @@ export function surveyedLand(source: THREE.BufferGeometry, mesh: Survey, n: numb
     }
     for (const attr of Object.values(grid)) (attr as THREE.BufferAttribute).clearUpdateRanges();
   }
-  refresh();
+  function refresh(rect?: Rect, preserve = false) {
+    const g = refreshGen(rect, preserve);
+    while (!g.next().done) {}
+  }
+  yield* refreshGen();
   return { geometry, patch: refresh };
 }
 
 // Each refined triangle belongs to one parent cell. Static XZ means
 // this compact spatial index survives edits. CPU picks mirror the wet
 // displacement in land.ts including the bilinear moisture texture.
-export function sampleSurvey(mesh: Survey, n: number, wet: Uint8Array) {
+export function createSurveySampler(mesh: Survey, n: number, wet: Uint8Array) {
   const { position: p, indices } = mesh,
     half = (n - 1) / 2;
   const head = new Int32Array(n * n).fill(-1),
     next = new Int32Array(indices.length / 3);
-  for (let k = 0; k < indices.length; k += 3) {
-    const a = indices[k] * 3,
-      b = indices[k + 1] * 3,
-      c = indices[k + 2] * 3;
-    const cell =
-      Math.floor((p[a] + p[b] + p[c]) / 3 + half) +
-      n * Math.floor((p[a + 2] + p[b + 2] + p[c + 2]) / 3 + half);
-    next[k / 3] = head[cell];
-    head[cell] = k;
+  let builtIndex = 0;
+  function buildChunk(end: number) {
+    const limit = Math.min(end, indices.length);
+    for (let k = builtIndex; k < limit; k += 3) {
+      const a = indices[k] * 3,
+        b = indices[k + 1] * 3,
+        c = indices[k + 2] * 3;
+      const cell =
+        Math.floor((p[a] + p[b] + p[c]) / 3 + half) +
+        n * Math.floor((p[a + 2] + p[b + 2] + p[c + 2]) / 3 + half);
+      next[k / 3] = head[cell];
+      head[cell] = k;
+    }
+    builtIndex = limit;
+  }
+  function* build() {
+    while (builtIndex < indices.length) {
+      buildChunk(builtIndex + 98304);
+      if (builtIndex < indices.length) yield;
+    }
   }
   function height(i: number) {
     if (i < n * n) return p[i * 3 + 1];
@@ -130,7 +155,8 @@ export function sampleSurvey(mesh: Survey, n: number, wet: Uint8Array) {
         : p[(j + n + 1) * 3 + 1] * (a + b - 1) + p[(j + n) * 3 + 1] * (1 - a) + p[(j + 1) * 3 + 1] * (1 - b);
     return p[i * 3 + 1] * (1 - damp) + bed * damp;
   }
-  return (x: number, z: number) => {
+  function sample(x: number, z: number) {
+    if (builtIndex < indices.length) buildChunk(indices.length);
     if (x < 0 || x > n - 1 || z < 0 || z > n - 1) return;
     const cell = Math.min(n - 2, Math.floor(x)) + n * Math.min(n - 2, Math.floor(z));
     for (let k = head[cell]; k !== -1; k = next[k / 3]) {
@@ -149,5 +175,12 @@ export function sampleSurvey(mesh: Survey, n: number, wet: Uint8Array) {
       if (w >= -1e-6 && r >= -1e-6 && w + r <= 1.000001)
         return (1 - w - r) * height(a / 3) + w * height(b / 3) + r * height(c / 3);
     }
-  };
+  }
+  return { build, sample };
+}
+
+export function sampleSurvey(mesh: Survey, n: number, wet: Uint8Array) {
+  const s = createSurveySampler(mesh, n, wet);
+  for (const _ of s.build()) {}
+  return s.sample;
 }

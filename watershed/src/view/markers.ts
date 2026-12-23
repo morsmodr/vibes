@@ -352,6 +352,22 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   }
   return {
     homeAt,
+    /** Build at most one home or crop field per call so startup never stalls a frame. */
+    prepareOne({ farms, homes: houses }: State): boolean {
+      for (const h of houses) {
+        if (!homes[h.id]) {
+          homes[h.id] = addHome(h);
+          return true;
+        }
+      }
+      for (let i = 0; i < farms.length; i++) {
+        if (!fields[i]) {
+          fields[i] = addField(farms[i]);
+          return true;
+        }
+      }
+      return false;
+    },
     // Use the final camera transform for this frame, as in planning.
     projectSigns(layer: HTMLElement) {
       for (const site of fields) project(site, layer);

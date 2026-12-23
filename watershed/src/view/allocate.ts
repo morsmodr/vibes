@@ -50,8 +50,8 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
   /** What each indirect draw holds: triangles drawn are args[slot] * per, out of most. */
   const counts: { name: string; args: THREE.IndirectStorageBufferAttribute; slot: number; per: number; most: number }[] = [];
   const updates: (() => boolean)[] = [];
-  /** Pass A hooks: cache updates (sky LUT, RVT terrain bakes) run BEFORE any culling pass. Return true if a bake ran. */
-  const bakeHooks: ((renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, full: boolean) => boolean | void)[] = [];
+  /** Pass A hooks: cache updates (sky LUT, RVT terrain bakes) run BEFORE any culling pass. Return true if a bake ran (or more warmup steps remain). */
+  const bakeHooks: ((renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, full: boolean, stepOnly?: boolean) => boolean | void)[] = [];
   /** Pass B hooks: CPU spatial frustum culling (e.g. distant ranges) run AFTER cache bakes. */
   const cullHooks: ((camera: THREE.PerspectiveCamera, full: boolean, lossless: boolean) => void)[] = [];
   /** Cleanup callbacks for offscreen engine resources (RVT RenderTargets, bake materials, LOD geometries). */
@@ -83,13 +83,23 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
   function cull(mesh: THREE.InstancedMesh, blades?: THREE.StorageBufferAttribute) {
     culled.add(mesh);
     if (!mesh.matrixWorld.equals(new THREE.Matrix4())) return;
-    const capacity = mesh.instanceMatrix.count, source = mesh.geometry;
+    // Shrink static instanced storage buffers to exact populated count (e.g., ~4k chips instead of
+    // 24k capacity), cutting ~80% of wasted compute threads and ~12 MiB of storage VRAM.
+    const fullCapacity = mesh.instanceMatrix.count;
+    const capacity = Math.max(1, blades ? fullCapacity : Math.min(fullCapacity, mesh.count));
+    const source = mesh.geometry;
+    const rawMatrices = mesh.instanceMatrix.array as Float32Array;
+    const matrixArray = capacity < fullCapacity ? rawMatrices.slice(0, capacity * 16) : rawMatrices;
     // The original keeps every instance, now readable by compute, for the shadow map.
-    const matrices = new THREE.StorageInstancedBufferAttribute(mesh.instanceMatrix.array as Float32Array, 16);
+    const matrices = new THREE.StorageInstancedBufferAttribute(matrixArray, 16);
     // Three pads three-float storage to four and swaps in the padded array,
     // which would break setColorAt. Compute reads the colours as plain floats.
     const original = mesh.instanceColor;
-    const colors = original && new THREE.StorageInstancedBufferAttribute(original.array as Float32Array, 1);
+    const colorArray = original && (capacity < fullCapacity ? (original.array as Float32Array).slice(0, capacity * 3) : (original.array as Float32Array));
+    if (original && capacity < fullCapacity) {
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(colorArray!, 3);
+    }
+    const colors = colorArray && new THREE.StorageInstancedBufferAttribute(colorArray, 1);
     mesh.instanceMatrix = matrices;
     mesh.layers.set(SHADOW_LAYER);
 
@@ -205,7 +215,7 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
         }
       });
     })().compute(capacity);
-    let synced = original?.version, syncedMatrix = matrices.version, syncedBlades = blades?.version, syncedCount = -1;
+    let synced = mesh.instanceColor?.version, syncedMatrix = matrices.version, syncedBlades = blades?.version, syncedCount = -1;
     updates.push(() => {
       let changed = false;
       if (syncedCount !== mesh.count) {
@@ -221,10 +231,11 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
         syncedBlades = blades.version;
         changed = true;
       }
-      if (original && colors && original.version !== synced) {
-        synced = original.version;
-        colors.updateRanges.splice(0, Infinity, ...original.updateRanges);
-        original.clearUpdateRanges();
+      const liveColor = mesh.instanceColor;
+      if (liveColor && colors && liveColor.version !== synced) {
+        synced = liveColor.version;
+        colors.updateRanges.splice(0, Infinity, ...liveColor.updateRanges);
+        liveColor.clearUpdateRanges();
         colors.needsUpdate = true;
         changed = true;
       }
@@ -260,7 +271,7 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
       waiting.push(...nodes);
     },
     /** Register a Pass A cache bake hook (runs before culling). */
-    onBake(fn: (renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, full: boolean) => boolean | void) {
+    onBake(fn: (renderer: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, full: boolean, stepOnly?: boolean) => boolean | void) {
       bakeHooks.push(fn);
     },
     /** Register a Pass B CPU culling hook (runs after cache bakes, only when camera/mode changed). */
@@ -284,6 +295,50 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
     /** Take over grass, whose blades thin by their radius on screen. */
     grass(mesh: THREE.InstancedMesh, radius: THREE.StorageBufferAttribute) {
       cull(mesh, radius);
+    },
+    /**
+     * Pace initial RVT/SVT cache bakes and first-time GPU compute pipeline compiles
+     * across animation frames so startup warmup never drops a frame.
+     */
+    async warm(camera: THREE.PerspectiveCamera, full: boolean, nextFrame: () => Promise<void>) {
+      camera.updateMatrixWorld();
+      const isLossless = view.lossless.value === 1;
+      for (const bake of bakeHooks) {
+        // Step one cache layer / tier per animation frame so no frame combines multiple heavy bakes.
+        let guard = 0;
+        let more = true;
+        while (more && guard < 8) {
+          more = !!bake(renderer, camera, full, true);
+          guard++;
+          await nextFrame();
+        }
+      }
+      for (const cullFn of cullHooks) cullFn(camera, full, isLossless);
+      for (const update of updates) update();
+      if (waiting.length) passes.push(...waiting.splice(0));
+      if (passes.length) {
+        matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        const pixels = renderer.getDrawingBufferSize(size).y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+        frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem, camera.reversedDepth);
+        frustum.planes.forEach((p, k) => (view.planes.array[k] as THREE.Vector4).set(p.normal.x, p.normal.y, p.normal.z, p.constant));
+        view.eye.value.setFromMatrixPosition(camera.matrixWorld);
+        view.pixels.value = pixels;
+        view.full.value = full ? 1 : 0;
+        const e = camera.matrixWorldInverse.elements;
+        view.depth.value.set(e[2], e[6], e[10], e[14]);
+        let sliceStart = performance.now();
+        for (const pass of passes) {
+          renderer.compute([pass]);
+          if (performance.now() - sliceStart >= 6) {
+            await nextFrame();
+            sliceStart = performance.now();
+          }
+        }
+        lastMatrix.copy(matrix);
+        lastPixels = pixels;
+        lastFull = full ? 1 : 0;
+      }
+      dirty = false;
     },
     /** Decide this frame's work from the camera. Skip redundant compute when camera and scene are stationary. */
     frame(camera: THREE.PerspectiveCamera, full = false) {

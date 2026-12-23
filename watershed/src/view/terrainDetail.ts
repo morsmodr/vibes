@@ -5,38 +5,111 @@
 // the whole land is drawn.
 import * as THREE from "three/webgpu";
 import { Fn, If, Loop, Return, float, instanceIndex, max, select, storage, uint, vec3 } from "three/tsl";
+import type { Survey } from "../reach/survey.ts";
 import { TILE, joinTiles, type Tiles } from "./terrainDetail.build.ts";
 import { SHADOW_LAYER, type Allocation } from "./allocate.ts";
 
-export function landDetail(scene: THREE.Scene, mesh: THREE.Mesh, n: number, rvtMaterial?: THREE.MeshStandardNodeMaterial) {
+/**
+ * Kick off background worker tile simplification as soon as the survey arrives,
+ * running in parallel with dry terrain, ranges, groves, and habitat setup.
+ */
+export function startLandTiles(survey: Survey, n: number): Promise<Tiles | null> {
+  return new Promise((resolve) => {
+    // Cap worker count to half the cores (up to 4 performance cores) so tile simplification stays fast without starving the compositor.
+    const parts = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+    const built: Tiles[] = [], begun = performance.now();
+    const channels = Array.from({ length: parts - 1 }, () => new MessageChannel());
+    const workers: Worker[] = [];
+    let settled = false;
+    const fail = () => {
+      if (settled) return;
+      settled = true;
+      for (const w of workers) w.terminate();
+      resolve(null);
+    };
+    for (let part = 0; part < parts; part++) {
+      const worker = new Worker(new URL("./terrainDetail.worker.ts", import.meta.url), { type: "module" });
+      workers.push(worker);
+      worker.onerror = fail;
+      worker.onmessage = ({ data }: MessageEvent<Tiles>) => {
+        worker.terminate();
+        built[part] = data;
+        if (built.filter(Boolean).length < parts || settled) return;
+        settled = true;
+        performance.measure("land tiles", { start: begun, detail: { parts } });
+        resolve(joinTiles(built));
+      };
+      if (part) {
+        const port = channels[part - 1].port2;
+        worker.postMessage({ port, part, parts }, [port]);
+        continue;
+      }
+      // One copy, moved rather than cloned, so the workers read the mesh as surveyed while edits continue here.
+      const ports = channels.map((c) => c.port1);
+      const job = {
+        position: survey.position.slice(),
+        normal: survey.normal.slice(),
+        indices: survey.indices.slice(),
+        n,
+        part,
+        parts,
+        ports,
+      };
+      worker.postMessage(job, [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports]);
+    }
+  });
+}
+
+export function landDetail(
+  scene: THREE.Scene,
+  mesh: THREE.Mesh,
+  n: number,
+  rvtMaterial?: THREE.MeshStandardNodeMaterial,
+  prebuilt?: Promise<Tiles | null>,
+): Promise<void> {
   const allocation = scene.userData.allocation as Allocation | undefined;
-  if (!allocation) return;
+  if (!allocation) return Promise.resolve();
   const full = mesh.geometry;
   const { position, normal } = full.attributes;
-  // Share the rows among the spare cores, leaving one for this page and one for the water.
-  const parts = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 2));
-  const built: Tiles[] = [], begun = performance.now();
-  const channels = Array.from({ length: parts - 1 }, () => new MessageChannel());
-  for (let part = 0; part < parts; part++) {
-    const worker = new Worker(new URL("./terrainDetail.worker.ts", import.meta.url), { type: "module" });
-    worker.onerror = () => worker.terminate();
-    worker.onmessage = ({ data }: MessageEvent<Tiles>) => {
-      worker.terminate();
-      built[part] = data;
-      if (built.filter(Boolean).length < parts) return;
-      performance.measure("land tiles", { start: begun, detail: { parts } });
-      start(joinTiles(built), allocation);
+  const parts = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+
+  const ready = prebuilt ?? new Promise<Tiles | null>((resolve) => {
+    const built: Tiles[] = [], begun = performance.now();
+    const channels = Array.from({ length: parts - 1 }, () => new MessageChannel());
+    const workers: Worker[] = [];
+    let settled = false;
+    const fail = () => {
+      if (settled) return;
+      settled = true;
+      for (const w of workers) w.terminate();
+      resolve(null);
     };
-    if (part) {
-      const port = channels[part - 1].port2;
-      worker.postMessage({ port, part, parts }, [port]);
-      continue;
+    for (let part = 0; part < parts; part++) {
+      const worker = new Worker(new URL("./terrainDetail.worker.ts", import.meta.url), { type: "module" });
+      workers.push(worker);
+      worker.onerror = fail;
+      worker.onmessage = ({ data }: MessageEvent<Tiles>) => {
+        worker.terminate();
+        built[part] = data;
+        if (built.filter(Boolean).length < parts || settled) return;
+        settled = true;
+        performance.measure("land tiles", { start: begun, detail: { parts } });
+        resolve(joinTiles(built));
+      };
+      if (part) {
+        const port = channels[part - 1].port2;
+        worker.postMessage({ port, part, parts }, [port]);
+        continue;
+      }
+      const ports = channels.map((c) => c.port1);
+      const job = { position: position.array.slice(), normal: normal.array.slice(), indices: (full.index!.array as Uint32Array).slice(), n, part, parts, ports };
+      worker.postMessage(job, [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports]);
     }
-    // One copy, moved rather than cloned, so the workers read the mesh as surveyed while edits continue here.
-    const ports = channels.map((c) => c.port1);
-    const job = { position: position.array.slice(), normal: normal.array.slice(), indices: (full.index!.array as Uint32Array).slice(), n, part, parts, ports };
-    worker.postMessage(job, [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports]);
-  }
+  });
+
+  return ready.then((tiles) => {
+    if (tiles) start(tiles, allocation);
+  });
 
   function start(tiles: Tiles, { view, add, counts, land }: Allocation) {
     const { side, versions, indices, starts, lengths, steepLengths, errors, floor, ceiling } = tiles;

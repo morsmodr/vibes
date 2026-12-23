@@ -18,13 +18,14 @@ import * as THREE from "three/webgpu";
 import { ivec2, textureLoad, uniform } from "three/tsl";
 import { wetTiles } from "./view/wetTiles.ts";
 import { simulation } from "./view/startup.ts";
-import type { Stats, ToWorker } from "./sim.worker.ts";
+import type { FromWorker, Stats, ToWorker } from "./sim.worker.ts";
 import type { Comparison, UntouchedLoss } from "./comparison.worker.ts";
 import { type Rect } from "./terrain.ts";
 import { rainAt, SEASON_SECONDS, type Phase } from "./weather.ts";
 import { MAX_RAIN } from "./hud/year.ts";
 import { type Quality } from "./view/quality.ts";
 import { createStage, SIZE } from "./view/stage.ts";
+import { viewShiftPx } from "./view/framing.ts";
 import { floatTexture, type Land } from "./view/studyLand.ts";
 import { createWater, currentTexture } from "./view/water.ts";
 import { createBirds } from "./view/birds.ts";
@@ -51,7 +52,7 @@ const WEBGPU = "isWebGPUBackend" in renderer.backend;
 document.documentElement.dataset.backend = WEBGPU ? "webgpu" : "webgl2";
 let cinematic = scene.userData.quality.full;
 const detail = WEBGPU ? liveDetail(scene, width) : undefined;
-const wavesOn = uniform(cinematic ? 1 : 0);
+const wavesOn = uniform(0);
 const surface = WEBGPU ? (await import("../film/scene/trial.js")).prepare : undefined;
 
 // --- World state: a copy of the worker's ---
@@ -74,6 +75,8 @@ let starting = false,
   failed = false;
 let plan: Plan = { site: null, raised: [] };
 let dams: ReturnType<typeof buildDam>[] = [];
+let buildingDams = false;
+let pendingGame: State | null = null;
 let gameReceived = 0;
 let edits = 0; // terrain patches shown, for headless checks
 
@@ -94,20 +97,37 @@ function heightAt(x: number, y: number) {
 }
 
 /** Shows terrain cells that changed in rect (terrain already holds the new heights). */
-// Grading a pre-existing plot must refresh the refined terrain too. Do it
-// while the stage warms up behind the preview, not on the descent's first frame.
+// Grading a pre-existing plot must refresh the refined terrain too. Pace one
+// farm per animation frame while the stage warms up behind the preview.
 let graded = false;
+const scheduleFrame = (fn: () => void) => (document.hidden ? setTimeout(fn, 0) : requestAnimationFrame(fn));
+const waitFrame = () => new Promise<void>((resolve) => scheduleFrame(resolve));
+
+async function gradeFarmsAsync() {
+  if (graded || !terrain || !land || failed) return;
+  graded = true;
+  for (const f of level.farms) {
+    if (failed) return;
+    applyPatch({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 });
+    await waitFrame();
+  }
+}
 function gradeFarms() {
-  if (graded || !terrain || !land) return;
+  if (graded || !terrain || !land || failed) return;
   graded = true;
   for (const f of level.farms) applyPatch({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 });
 }
-scene.userData.beforeFirstFrame = () => {
-  gradeFarms();
-  if(surface && depthData) {
-    surface({scene,depth:depthData},{fixed:true})(surfaceRecipe);
-    const fill=scene.children.find((o):o is THREE.HemisphereLight=>o instanceof THREE.HemisphereLight)!;
-    returnLight(scene,fill);
+scene.userData.beforeFirstFrame = async () => {
+  while (!failed && dams.length < level.sites.length && terrain && depthData) {
+    await waitFrame();
+  }
+  if (failed) return;
+  await gradeFarmsAsync();
+  if (failed) return;
+  if (surface && depthData) {
+    surface({ scene, depth: depthData }, { fixed: true })(surfaceRecipe);
+    const fill = scene.children.find((o): o is THREE.HemisphereLight => o instanceof THREE.HemisphereLight)!;
+    returnLight(scene, fill);
   }
 };
 
@@ -135,7 +155,6 @@ function switchGraphics(next: Quality, saved: boolean) {
   if (!WEBGPU) return;
   const applied = setQuality(next);
   cinematic = applied.full;
-  wavesOn.value = cinematic ? 1 : 0;
   const liveRun = game?.mode === "playing" || starting;
   if (cinematic) {
     if (game && plan.raised[0] !== undefined) detail?.sync(plan.raised[0]);
@@ -146,6 +165,7 @@ function switchGraphics(next: Quality, saved: boolean) {
     detail?.reset();
     if (liveRun) send({ type: "detail", contacts: null });
   }
+  wavesOn.value = cinematic && detail?.active() ? 1 : 0;
   try {
     const url = new URL(location.href);
     if (saved) url.searchParams.delete("quality");
@@ -317,7 +337,10 @@ function workerSim() {
   const depth = grid(river.river),
     bed = grid(river.bed);
   let depthTex: THREE.DataTexture | null = null;
-  listen((msg) => {
+  // Split heavy terrain/water/marker construction across 3 rAF frames without reordering messages.
+  const queue: FromWorker[] = [];
+  let busy = false;
+  function handleMessage(msg: FromWorker) {
     if (failed) return;
     if (msg.type === "failed") return fail();
     if (msg.type === "water" && msg.step < timing.step) {
@@ -327,35 +350,50 @@ function workerSim() {
     if (msg.type === "ground") {
       original = msg.heights;
     } else if (msg.type === "terrain") {
-      const { n, mesh, outer } = msg;
+      const { n, mesh, outer, outlets } = msg;
       depthData = new Float32Array(n * n);
       const tex = (depthTex = floatTexture(n, depthData));
       terrain = msg.terrain;
 
       // Both backends need the coupled depth at the bank and on the
       // outer apron. The smaller marker grid stops before the outlets.
-      land = createLand(scene, n, CELL, terrain, mesh, outer, original, msg.outlets, depth);
+      land = createLand(scene, n, CELL, terrain, mesh, outer, original, outlets, depth);
       original = undefined;
       land.prepareGround();
-      const water = createWater(
-        width,
-        CELL,
-        bed,
-        (x, y) => textureLoad(depth, ivec2(x, y)).r,
-        current.map,
-        0,
-        msg.outlets, detail?.waves, detail?.churn, wavesOn,
-      );
-      const updateTiles = wetTiles(water.geometry, width);
-      updateWater = (frame) => {
-        updateTiles(frame.tiles);
-        water.updateOutlets?.(frame.river);
-      };
-      scene.add(water);
-      markers = createMarkers(scene, camera, n, CELL, heightAt, (x, y) => textureLoad(tex, ivec2(x, y)).r);
-
       phases = msg.phases;
       hud.setYear(phases);
+
+      busy = true;
+      scheduleFrame(() => {
+        if (failed) return;
+        const water = createWater(
+          width,
+          CELL,
+          bed,
+          (x, y) => textureLoad(depth, ivec2(x, y)).r,
+          current.map,
+          0,
+          outlets, detail?.waves, detail?.churn, wavesOn,
+        );
+        const updateTiles = wetTiles(water.geometry, width);
+        updateWater = (frame) => {
+          updateTiles(frame.tiles);
+          water.updateOutlets?.(frame.river);
+        };
+        scene.add(water);
+        scheduleFrame(() => {
+          if (failed) return;
+          markers = createMarkers(scene, camera, n, CELL, heightAt, (x, y) => textureLoad(tex, ivec2(x, y)).r);
+          busy = false;
+          const drain = () => {
+            if (failed || busy || !queue.length) return;
+            handleMessage(queue.shift()!);
+            if (!busy && queue.length) scheduleFrame(drain);
+          };
+          if (queue.length) scheduleFrame(drain);
+        });
+      });
+      return;
     } else if (msg.type === "patch") {
       const { rect, data } = msg;
       // Closing or removing the gate changes the bed without deleting water.
@@ -390,7 +428,18 @@ function workerSim() {
         river.bed.set(frame.bed);
         depth.needsUpdate = bed.needsUpdate = true;
         depthData.set(frame.depth);
-        if (!dams.length) dams = level.sites.map((s) => buildDam(scene, s, terrain!, depthData!, current.data));
+        if (!dams.length && !buildingDams) {
+          buildingDams = true;
+          let i = 0;
+          const nextDam = () => {
+            if (failed || !terrain || !depthData) return;
+            if (i < level.sites.length) {
+              dams.push(buildDam(scene, level.sites[i++], terrain, depthData, current.data));
+              if (i < level.sites.length) scheduleFrame(nextDam);
+            }
+          };
+          scheduleFrame(nextDam);
+        }
         current.data.set(frame.current);
         current.map.needsUpdate = true;
         depthTex.needsUpdate = true;
@@ -399,7 +448,25 @@ function workerSim() {
     } else if (msg.type === "game") {
       if (msg.record && !valid(match, msg.record)) return fail();
       if (msg.record && !record) record = msg.record;
-      showGame(msg.game);
+      if (!game && markers) {
+        const first = !pendingGame;
+        pendingGame = msg.game;
+        if (first) {
+          const stepMarkers = () => {
+            if (failed || !pendingGame || !markers) return;
+            if (markers.prepareOne(pendingGame)) {
+              scheduleFrame(stepMarkers);
+              return;
+            }
+            const ready = pendingGame;
+            pendingGame = null;
+            showGame(ready);
+          };
+          scheduleFrame(stepMarkers);
+        }
+      } else {
+        showGame(msg.game);
+      }
     } else if (msg.type === "notice") {
       if (game?.mode === "planning") {
         starting = false;
@@ -409,6 +476,13 @@ function workerSim() {
     } else if (msg.type === "stats") {
       stats = msg.stats;
     }
+  }
+  listen((msg) => {
+    if (busy || queue.length) {
+      queue.push(msg);
+      return;
+    }
+    handleMessage(msg);
   });
   return send;
 }
@@ -423,7 +497,7 @@ function frameView() {
     innerWidth,
     innerHeight,
     0,
-    Math.min(innerHeight * 0.12, innerHeight < 490 ? 30 : 60) + lift,
+    viewShiftPx(innerHeight) + lift,
     innerWidth,
     innerHeight,
   );
@@ -520,6 +594,18 @@ const timing = { frameMs: 0, target: 0, lagMs: 0, drawAgeMs: 0, computeLag: 0, s
   n: N,
 };
 
+let hudShown = false;
+function revealHud() {
+  if (hudShown) return;
+  hudShown = true;
+  root.classList.add("arriving");
+  root.inert = false;
+  targets.layer.classList.add("shown");
+}
+window.addEventListener("watershed-clear", () => {
+  if (interactive) revealHud();
+});
+
 renderer.setAnimationLoop(() => {
   // Keep the age of the snapshot rendered this frame. A worker message
   // between frames can overwrite the delivery time before a probe sees it.
@@ -570,17 +656,17 @@ renderer.setAnimationLoop(() => {
   }
   if (game) markers?.update(game, dt, rescued, plan.raised);
   if (game && cinematic) detail?.sync(plan.raised[0]);
+  wavesOn.value = cinematic && detail?.active() ? 1 : 0;
   if (game && render() && !interactive) {
     gradeFarms();
     interactive = true;
-    root.classList.add("arriving");
-    root.inert = false;
-    if (game.mode === "planning") targets.project();
+    if (game.mode === "planning") targets.project(dt);
     else markers?.projectSigns(targets.layer);
     targets.enable();
+    if (document.documentElement.dataset.landed === "true") revealHud();
     performance.mark("watershed-input");
   } else if (interactive && game?.mode === "planning") {
-    targets.project();
+    targets.project(dt);
   } else if (interactive) {
     markers?.projectSigns(targets.layer);
   }

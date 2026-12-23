@@ -4,11 +4,13 @@
 // with a 4096x4096 Tier-1 physical page pool (8x8 = 64 LRU slots of 512x512 with 8px gutters,
 // delivering 31.1 texels/wu = 3.2 cm/texel on visible near-camera & steep cliff tiles).
 //
-// Because the playable valley is a single-valued heightfield partitioned into 16x16 tiles,
-// baking visible steep/near tiles at 4x linear resolution eliminates top-down stretch on
-// canyon cliffs up to ~76 deg AND preserves close-up bank detail down to ~14-22 wu with
-// zero occlusion artifacts, zero tile seams (continuous uv0 derivatives clamped to mip <= 2.5),
-// and zero per-frame bakes on stationary cameras.
+// Key v3 optimizations:
+// - Depth-free heightfield MRT RenderTargets (-80 MiB VRAM, zero 64 MiB depth clears).
+// - Per-tile index slices (~3.5k tris/tile instead of 896k = ~250x fewer vertices per slot bake).
+// - Per-slot mipmap generation (mips 0..3 via a 512^2 scratch MRT target + copyTextureToTexture,
+//   skipping 24 full-4096^2 mipmap render passes = ~64x less mip bandwidth on orbit!).
+// - +18% LRU priority stickiness preventing rank-64 page thrashing during gentle orbiting.
+// - Progressive cold-load Tier-1 streaming (1-2 micro-tiles/frame during descent, 0 prepare() stall).
 
 import * as THREE from "three/webgpu";
 import { dFdx, dFdy, dot, float, Fn, If, ivec2, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, textureLoad, transformNormalToView, uv, vec2, vec3, vec4 } from "three/tsl";
@@ -31,6 +33,7 @@ const ATLAS_SIZE = SLOTS_PER_AXIS * PAGE_SIZE; // 4096
 const GUTTER = 8;
 const INNER = PAGE_SIZE - 2 * GUTTER; // 496 usable texels per tile (~31.1 texels/wu)
 const FALLBACK_RES = 2048;
+const COPY_MIPS = 4; // mips 0 (512), 1 (256), 2 (128), 3 (64) — matches maxGrad = 4 / ATLAS_SIZE
 
 interface TileBounds {
   minX: number;
@@ -56,16 +59,19 @@ export interface SparseVirtualTerrain {
   readonly pageTable: THREE.DataTexture;
   refreshBounds(n: number, cell: number, heights: Float32Array, normals: THREE.BufferAttribute): void;
   invalidate(worldRect?: { minX: number; maxX: number; minZ: number; maxZ: number }): void;
+  prepareTileIndex(geo: THREE.BufferGeometry): void;
+  compileBake(renderer: THREE.WebGPURenderer, mesh: THREE.Mesh, bakeMat: THREE.NodeMaterial): Promise<void>;
   bakePending(
     renderer: THREE.WebGPURenderer,
     camera: THREE.Camera,
     mesh: THREE.Mesh,
     bakeMat: THREE.NodeMaterial,
+    options?: { skipTier1?: boolean; maxPages?: number },
   ): number;
   dispose(): void;
 }
 
-function makeMrtTarget(resolution: number): THREE.RenderTarget {
+function makeMrtTarget(resolution: number, autoMips = true): THREE.RenderTarget {
   const rt = new THREE.RenderTarget(resolution, resolution, {
     count: 2,
     format: THREE.RGBAFormat,
@@ -73,13 +79,14 @@ function makeMrtTarget(resolution: number): THREE.RenderTarget {
     minFilter: THREE.LinearMipmapLinearFilter,
     magFilter: THREE.LinearFilter,
     generateMipmaps: true,
-    depthBuffer: true,
+    depthBuffer: false,
     stencilBuffer: false,
     samples: 0,
   });
   for (const tex of rt.textures) {
     tex.anisotropy = 4;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.mipmapsAutoUpdate = autoMips;
   }
   return rt;
 }
@@ -99,8 +106,18 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
   const tileSpan = span / GRID;
   const gutterWu = tileSpan * (GUTTER / INNER);
 
-  const fallbackTarget = makeMrtTarget(FALLBACK_RES);
-  const physicalTarget = makeMrtTarget(ATLAS_SIZE);
+  const fallbackTarget = makeMrtTarget(FALLBACK_RES, true);
+  // Physical 4096^2 atlas receives per-slot mips 0..3 copied from the 512^2 scratch slotTarget,
+  // avoiding 24 full-4096^2 mipmap render passes whenever a tile streams in.
+  const physicalTarget = makeMrtTarget(ATLAS_SIZE, false);
+  const slotTarget = makeMrtTarget(PAGE_SIZE, true);
+
+  // Pre-allocated copy regions/positions for mips 0..3 (zero per-frame GC).
+  const mipBoxes = Array.from({ length: COPY_MIPS }, (_, m) => {
+    const dim = PAGE_SIZE >> m;
+    return new THREE.Box2(new THREE.Vector2(0, 0), new THREE.Vector2(dim, dim));
+  });
+  const dstPos = new THREE.Vector2();
 
   // 16x16 indirection table: R = slotX (0..7), G = slotY (0..7), B = resident (0 or 255), A = 255
   const pageData = new Uint8Array(TILE_COUNT * 4);
@@ -133,10 +150,17 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
     dirty: false,
   }));
 
+  // Per-tile index partition of the survey geometry (~3.5k tris/tile vs 896k full mesh).
+  let indexedGeoSource: THREE.BufferGeometry | null = null;
+  let tileGeo: THREE.BufferGeometry | null = null;
+  const tileStarts = new Uint32Array(TILE_COUNT);
+  const tileCounts = new Uint32Array(TILE_COUNT);
+
   let fallbackDirtyFull = true;
   let fallbackDirtyRect: { minX: number; maxX: number; minZ: number; maxZ: number } | null = null;
-  let hasInitialPhysicalBake = false;
-  let hasClearedPhysical = false;
+  let physicalInitialized = false;
+  let hasBakedAnyTier1 = false;
+  let hasLandedBurst = false;
   let lastTeleport = false;
   let frameCounter = 0;
   let lastEvalCamX = NaN, lastEvalCamY = NaN, lastEvalCamZ = NaN;
@@ -163,6 +187,88 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
   bakeScene.add(proxy);
 
   const candidates: { tileId: number; priority: number }[] = [];
+
+  function disposeTileGeo() {
+    if (!tileGeo) return;
+    // Detach borrowed vertex attributes owned by mesh.geometry before disposing tileGeo's index buffer.
+    for (const name of Object.keys(tileGeo.attributes)) tileGeo.deleteAttribute(name);
+    tileGeo.dispose();
+    tileGeo = null;
+  }
+
+  function ensureTileIndex(geo: THREE.BufferGeometry) {
+    if (indexedGeoSource === geo && tileGeo) return;
+    disposeTileGeo();
+    const rawIdx = geo.getIndex();
+    const pos = geo.getAttribute("position") as THREE.BufferAttribute | undefined;
+    if (!rawIdx || !pos) return;
+    const arr = rawIdx.array;
+    const pa = pos.array;
+    const invTile = GRID / span;
+    const pad = gutterWu + 0.05;
+
+    tileCounts.fill(0);
+    // Pass 1: count overlapping triangles per tile (including 8px gutter).
+    for (let i = 0; i < arr.length; i += 3) {
+      const a = arr[i], b = arr[i + 1], c = arr[i + 2];
+      const a3 = a * 3, b3 = b * 3, c3 = c * 3;
+      const ax = pa[a3], bx = pa[b3], cx = pa[c3];
+      const az = pa[a3 + 2], bz = pa[b3 + 2], cz = pa[c3 + 2];
+      const minX = (ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx)) - pad;
+      const maxX = (ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx)) + pad;
+      const minZ = (az < bz ? (az < cz ? az : cz) : (bz < cz ? bz : cz)) - pad;
+      const maxZ = (az > bz ? (az > cz ? az : cz) : (bz > cz ? bz : cz)) + pad;
+      const tx0 = Math.max(0, Math.min(GRID - 1, Math.floor((minX + halfExtent) * invTile)));
+      const tx1 = Math.max(0, Math.min(GRID - 1, Math.floor((maxX + halfExtent) * invTile)));
+      const tz0 = Math.max(0, Math.min(GRID - 1, Math.floor((minZ + halfExtent) * invTile)));
+      const tz1 = Math.max(0, Math.min(GRID - 1, Math.floor((maxZ + halfExtent) * invTile)));
+      for (let tz = tz0; tz <= tz1; tz++) {
+        const row = tz * GRID;
+        for (let tx = tx0; tx <= tx1; tx++) tileCounts[row + tx] += 3;
+      }
+    }
+
+    let total = 0;
+    for (let t = 0; t < TILE_COUNT; t++) {
+      tileStarts[t] = total;
+      total += tileCounts[t];
+    }
+    const packed = new Uint32Array(total);
+    const cursor = tileStarts.slice();
+
+    // Pass 2: scatter triangle indices into contiguous per-tile ranges.
+    for (let i = 0; i < arr.length; i += 3) {
+      const a = arr[i], b = arr[i + 1], c = arr[i + 2];
+      const a3 = a * 3, b3 = b * 3, c3 = c * 3;
+      const ax = pa[a3], bx = pa[b3], cx = pa[c3];
+      const az = pa[a3 + 2], bz = pa[b3 + 2], cz = pa[c3 + 2];
+      const minX = (ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx)) - pad;
+      const maxX = (ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx)) + pad;
+      const minZ = (az < bz ? (az < cz ? az : cz) : (bz < cz ? bz : cz)) - pad;
+      const maxZ = (az > bz ? (az > cz ? az : cz) : (bz > cz ? bz : cz)) + pad;
+      const tx0 = Math.max(0, Math.min(GRID - 1, Math.floor((minX + halfExtent) * invTile)));
+      const tx1 = Math.max(0, Math.min(GRID - 1, Math.floor((maxX + halfExtent) * invTile)));
+      const tz0 = Math.max(0, Math.min(GRID - 1, Math.floor((minZ + halfExtent) * invTile)));
+      const tz1 = Math.max(0, Math.min(GRID - 1, Math.floor((maxZ + halfExtent) * invTile)));
+      for (let tz = tz0; tz <= tz1; tz++) {
+        const row = tz * GRID;
+        for (let tx = tx0; tx <= tx1; tx++) {
+          const tid = row + tx;
+          const o = cursor[tid];
+          packed[o] = a;
+          packed[o + 1] = b;
+          packed[o + 2] = c;
+          cursor[tid] = o + 3;
+        }
+      }
+    }
+
+    const g = new THREE.BufferGeometry();
+    for (const [name, attr] of Object.entries(geo.attributes)) g.setAttribute(name, attr);
+    g.setIndex(new THREE.BufferAttribute(packed, 1));
+    tileGeo = g;
+    indexedGeoSource = geo;
+  }
 
   function refreshBounds(n: number, cell: number, heights: Float32Array, normals: THREE.BufferAttribute) {
     const half = (n - 1) * cell * 0.5;
@@ -202,7 +308,8 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
       for (let s = 0; s < SLOT_COUNT; s++) {
         if (slots[s].tileId >= 0) slots[s].dirty = true;
       }
-      hasInitialPhysicalBake = false;
+      hasBakedAnyTier1 = false;
+      hasLandedBurst = false;
       return;
     }
 
@@ -250,8 +357,8 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
       (camPos.x - lastEvalCamX) ** 2 +
       (camPos.y - lastEvalCamY) ** 2 +
       (camPos.z - lastEvalCamZ) ** 2;
-    lastTeleport = !hasInitialPhysicalBake || !Number.isFinite(camShiftSq) || camShiftSq > 2500;
-    const needScan = lastTeleport || camShiftSq > 4 || !curEvalMat.equals(lastEvalMat);
+    lastTeleport = !Number.isFinite(camShiftSq) || camShiftSq > 2500;
+    const needScan = !hasBakedAnyTier1 || lastTeleport || camShiftSq > 9 || !curEvalMat.equals(lastEvalMat);
     if (!needScan) return false;
 
     lastEvalCamX = camPos.x;
@@ -272,8 +379,9 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
       const dist = Math.sqrt(qx * qx + qy * qy + qz * qz);
       const isSteep = tb.minNormalY < 0.72;
       if (!isSteep && dist > 220) continue;
-      // Prioritize close tiles and steep canyon cliffs highest.
-      const weight = isSteep ? 2.4 : 1.0;
+      // +18% hysteresis stickiness for already-resident pages prevents rank-64 thrashing during gentle orbit.
+      const stickiness = tileToSlot[id] >= 0 ? 1.18 : 1.0;
+      const weight = (isSteep ? 2.4 : 1.0) * stickiness;
       candidates.push({ tileId: id, priority: weight / (dist + 12) });
     }
 
@@ -281,7 +389,6 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
     const keepCount = Math.min(SLOT_COUNT, candidates.length);
     let tableChanged = false;
 
-    // First mark already-resident top candidates as active this frame so they aren't evicted.
     for (let i = 0; i < keepCount; i++) {
       const tid = candidates[i].tileId;
       const existing = tileToSlot[tid];
@@ -291,7 +398,6 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
       }
     }
 
-    // Allocate slots for non-resident top candidates via LRU eviction.
     for (let i = 0; i < keepCount; i++) {
       const tid = candidates[i].tileId;
       if (tileToSlot[tid] >= 0) continue;
@@ -322,7 +428,6 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
       slots[bestSlot].priority = candidates[i].priority;
       slots[bestSlot].dirty = true;
       tileToSlot[tid] = bestSlot;
-      // Keep pageData[4*tid+2] = 0 until this slot actually finishes baking!
       pageData[4 * tid + 0] = bestSlot % SLOTS_PER_AXIS;
       pageData[4 * tid + 1] = Math.floor(bestSlot / SLOTS_PER_AXIS);
       pageData[4 * tid + 2] = 0;
@@ -333,23 +438,52 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
     return true;
   }
 
+  async function compileBake(
+    renderer: THREE.WebGPURenderer,
+    mesh: THREE.Mesh,
+    bakeMat: THREE.NodeMaterial,
+  ): Promise<void> {
+    const prevTarget = renderer.getRenderTarget();
+    const prevShadow = renderer.shadowMap.enabled;
+    proxy.geometry = mesh.geometry;
+    proxy.material = bakeMat;
+    proxy.matrix.copy(mesh.matrixWorld);
+    proxy.matrixWorld.copy(mesh.matrixWorld);
+    renderer.shadowMap.enabled = false;
+    try {
+      renderer.setRenderTarget(fallbackTarget);
+      await renderer.compileAsync(bakeScene, orthoCam);
+    } finally {
+      renderer.shadowMap.enabled = prevShadow;
+      renderer.setRenderTarget(prevTarget);
+    }
+  }
+
   function bakePending(
     renderer: THREE.WebGPURenderer,
     camera: THREE.Camera,
     mesh: THREE.Mesh,
     bakeMat: THREE.NodeMaterial,
+    options?: { skipTier1?: boolean; maxPages?: number },
   ): number {
     frameCounter++;
-    allocateNeededPages(camera);
+    const skipTier1 = !!options?.skipTier1;
+    if (!skipTier1) allocateNeededPages(camera);
 
-    // Collect dirty physical slots sorted by descending priority so near/steep cliffs bake first.
     const dirtySlots: number[] = [];
-    for (let s = 0; s < SLOT_COUNT; s++) {
-      if (slots[s].tileId >= 0 && slots[s].dirty) dirtySlots.push(s);
+    if (!skipTier1) {
+      for (let s = 0; s < SLOT_COUNT; s++) {
+        if (slots[s].tileId >= 0 && slots[s].dirty) dirtySlots.push(s);
+      }
+      if (dirtySlots.length > 1) dirtySlots.sort((a, b) => slots[b].priority - slots[a].priority);
     }
-    if (dirtySlots.length > 1) dirtySlots.sort((a, b) => slots[b].priority - slots[a].priority);
-    const maxPagesThisFrame = !hasInitialPhysicalBake ? SLOT_COUNT : (lastTeleport ? 16 : 4);
-    const pagesToBake = Math.min(dirtySlots.length, maxPagesThisFrame);
+
+    // Progressive pacing: stream 2 micro-tiles/frame during live arrival descent or smooth orbit,
+    // and burst up to 32 micro-tiles (~110k tris total, ~2ms) on ?still/early-skip landings or teleports.
+    const landed = typeof document !== "undefined" && document.documentElement.dataset.landed === "true";
+    const needLandedBurst = landed && (!hasLandedBurst || lastTeleport);
+    const defaultBudget = options?.maxPages ?? (needLandedBurst ? 32 : 2);
+    const pagesToBake = skipTier1 ? 0 : Math.min(dirtySlots.length, defaultBudget);
     const needFallback = fallbackDirtyFull || fallbackDirtyRect !== null;
 
     if (!needFallback && pagesToBake === 0) return 0;
@@ -360,7 +494,6 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
     const prevClearAlpha = renderer.getClearAlpha();
     renderer.getClearColor(savedClear);
 
-    proxy.geometry = mesh.geometry;
     proxy.material = bakeMat;
     proxy.matrix.copy(mesh.matrixWorld);
     proxy.matrixWorld.copy(mesh.matrixWorld);
@@ -371,8 +504,9 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
     let bakedCount = 0;
     let bakedPhysical = 0;
     try {
-      // 1. Update Tier-0 fallback 2048x2048 MRT cache if full or dirty-rect invalidated.
+      // 1. Update Tier-0 fallback 2048x2048 MRT cache (depth-free heightfield render).
       if (needFallback) {
+        proxy.geometry = mesh.geometry;
         orthoCam.left = -halfExtent;
         orthoCam.right = halfExtent;
         orthoCam.top = halfExtent;
@@ -395,7 +529,7 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
 
         renderer.setRenderTarget(fallbackTarget);
         renderer.setClearColor(clearNeutral, 1.0);
-        renderer.clear(!useScissor, true, false);
+        if (!useScissor) renderer.clear(true, false, false);
         renderer.render(bakeScene, orthoCam);
 
         fallbackTarget.scissorTest = false;
@@ -404,19 +538,26 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
         bakedCount++;
       }
 
-      // 2. Bake pending Tier-1 512x512 physical pages into the 4096x4096 MRT atlas.
-      // Hoist the single 4096^2 depth clear (and one-time color init) outside the loop since
-      // all dirtySlots occupy strictly disjoint 512x512 viewports, and defer mipmap regeneration
-      // to the very last baked slot so 4096^2 mipmaps regenerate once per frame.
+      // 2. Bake pending Tier-1 512x512 physical pages using per-tile index slices (~3.5k tris)
+      // into the 512x512 scratch MRT target (auto-generating mips 0..3 in 64x less work),
+      // then copy mips 0..3 into the 4096x4096 physical atlas slot.
       if (pagesToBake > 0) {
-        const tex0 = physicalTarget.textures[0];
-        const tex1 = physicalTarget.textures[1];
-        physicalTarget.scissorTest = false;
-        physicalTarget.viewport.set(0, 0, ATLAS_SIZE, ATLAS_SIZE);
-        renderer.setRenderTarget(physicalTarget);
-        renderer.setClearColor(clearNeutral, 1.0);
-        renderer.clear(!hasClearedPhysical, true, false);
-        hasClearedPhysical = true;
+        ensureTileIndex(mesh.geometry);
+        if (!physicalInitialized) {
+          physicalTarget.scissorTest = false;
+          physicalTarget.viewport.set(0, 0, ATLAS_SIZE, ATLAS_SIZE);
+          renderer.setRenderTarget(physicalTarget);
+          renderer.setClearColor(clearNeutral, 1.0);
+          renderer.clear(true, false, false);
+          physicalInitialized = true;
+        }
+
+        const srcTex0 = slotTarget.textures[0];
+        const srcTex1 = slotTarget.textures[1];
+        const dstTex0 = physicalTarget.textures[0];
+        const dstTex1 = physicalTarget.textures[1];
+        slotTarget.scissorTest = false;
+        slotTarget.viewport.set(0, 0, PAGE_SIZE, PAGE_SIZE);
 
         for (let i = 0; i < pagesToBake; i++) {
           const s = dirtySlots[i];
@@ -424,8 +565,6 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
           const tb = tiles[tid];
           const sx = s % SLOTS_PER_AXIS;
           const sy = Math.floor(s / SLOTS_PER_AXIS);
-          const vx = sx * PAGE_SIZE;
-          const vy = sy * PAGE_SIZE;
 
           orthoCam.left = tb.minX - gutterWu;
           orthoCam.right = tb.maxX + gutterWu;
@@ -434,15 +573,25 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
           orthoCam.bottom = -(tb.maxZ + gutterWu);
           orthoCam.updateProjectionMatrix();
 
-          physicalTarget.viewport.set(vx, vy, PAGE_SIZE, PAGE_SIZE);
-          physicalTarget.scissorTest = true;
-          physicalTarget.scissor.set(vx, vy, PAGE_SIZE, PAGE_SIZE);
+          if (tileGeo && tileCounts[tid] > 0) {
+            tileGeo.setDrawRange(tileStarts[tid], tileCounts[tid]);
+            proxy.geometry = tileGeo;
+          } else {
+            proxy.geometry = mesh.geometry;
+          }
 
-          const isLast = i === pagesToBake - 1;
-          tex0.mipmapsAutoUpdate = isLast;
-          tex1.mipmapsAutoUpdate = isLast;
-
+          renderer.setRenderTarget(slotTarget);
+          renderer.setClearColor(clearNeutral, 1.0);
+          renderer.clear(true, false, false);
           renderer.render(bakeScene, orthoCam);
+
+          // WebGPU top-down Y convention matches RenderTarget viewport & pageUV orientation (SVT is WebGPU-only).
+          for (let m = 0; m < COPY_MIPS; m++) {
+            const dim = PAGE_SIZE >> m;
+            dstPos.set(sx * dim, sy * dim);
+            renderer.copyTextureToTexture(srcTex0, dstTex0, mipBoxes[m], dstPos, m, m);
+            renderer.copyTextureToTexture(srcTex1, dstTex1, mipBoxes[m], dstPos, m, m);
+          }
 
           slots[s].dirty = false;
           pageData[4 * tid + 0] = sx;
@@ -452,16 +601,13 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
           bakedPhysical++;
         }
 
-        hasInitialPhysicalBake = true;
-      } else if (!hasInitialPhysicalBake) {
-        hasInitialPhysicalBake = true;
+        hasBakedAnyTier1 = true;
+        if (options?.maxPages === undefined && landed) hasLandedBurst = true;
       }
     } finally {
       fallbackTarget.scissorTest = false;
       physicalTarget.scissorTest = false;
-      physicalTarget.viewport.set(0, 0, ATLAS_SIZE, ATLAS_SIZE);
-      physicalTarget.textures[0].mipmapsAutoUpdate = true;
-      physicalTarget.textures[1].mipmapsAutoUpdate = true;
+      slotTarget.scissorTest = false;
       if (bakedPhysical > 0) pageTable.needsUpdate = true;
       renderer.shadowMap.enabled = prevShadow;
       renderer.setClearColor(savedClear, prevClearAlpha);
@@ -475,12 +621,14 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
   function dispose() {
     fallbackTarget.dispose();
     physicalTarget.dispose();
+    slotTarget.dispose();
     pageTable.dispose();
+    disposeTileGeo();
     placeholderGeo.dispose();
     placeholderMat.dispose();
   }
 
-  return { halfExtent, fallbackTarget, physicalTarget, pageTable, refreshBounds, invalidate, bakePending, dispose };
+  return { halfExtent, fallbackTarget, physicalTarget, pageTable, refreshBounds, invalidate, prepareTileIndex: ensureTileIndex, compileBake, bakePending, dispose };
 }
 
 /**
@@ -521,7 +669,7 @@ export function createPlayableSvtMaterial(
   const pageUV = slotOrigin.add(local.mul(INNER / ATLAS_SIZE).add(GUTTER / ATLAS_SIZE));
 
   // Scale continuous uv0 derivatives to physical atlas UV space and clamp to mip <= 2.5
-  // so trilinear/anisotropic filtering never reads past the 8px per-page gutter.
+  // so trilinear/anisotropic filtering never reads past the 8px per-page gutter or mips 0..3.
   const gradScale = (INNER / ATLAS_SIZE) * GRID;
   const maxGrad = 4 / ATLAS_SIZE;
   const dxP = dx0.mul(gradScale).clamp(-maxGrad, maxGrad);

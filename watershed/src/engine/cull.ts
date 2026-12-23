@@ -146,6 +146,8 @@ export class CompactedMeshIndex {
   refreshBounds(geometry: THREE.BufferGeometry): void {
     const pos = geometry.getAttribute("position") as THREE.BufferAttribute;
     const norm = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
+    const pa = pos.array;
+    const na = norm?.array;
     const src = this.sourceIndices;
     for (let b = 0; b < this.buckets.length; b++) {
       const bk = this.buckets[b];
@@ -155,16 +157,16 @@ export class CompactedMeshIndex {
       let minNy = 1;
       const end = bk.start + bk.count;
       for (let i = bk.start; i < end; i++) {
-        const vi = src[i];
-        const x = pos.getX(vi), y = pos.getY(vi), z = pos.getZ(vi);
+        const vi3 = src[i] * 3;
+        const x = pa[vi3], y = pa[vi3 + 1], z = pa[vi3 + 2];
         if (x < minX) minX = x;
         if (y < minY) minY = y;
         if (z < minZ) minZ = z;
         if (x > maxX) maxX = x;
         if (y > maxY) maxY = y;
         if (z > maxZ) maxZ = z;
-        if (norm) {
-          const ny = norm.getY(vi);
+        if (na) {
+          const ny = na[vi3 + 1];
           if (ny < minNy) minNy = ny;
         }
       }

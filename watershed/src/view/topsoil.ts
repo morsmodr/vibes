@@ -1,6 +1,6 @@
 import * as THREE from "three/webgpu";
 import { vec3 } from "three/tsl";
-import type { rockSurface, debris } from "./strata.ts";
+import { loadImageTexture, type rockSurface, type debris } from "./strata.ts";
 import { wind } from "./light.ts";
 import { basin } from "./place.ts";
 import { physical } from "./studyMode.ts";
@@ -8,10 +8,9 @@ import type { Rect } from "../terrain.ts";
 
 // The physical material loads colour and roughness / height / occlusion together.
 async function layer(name: string) {
-  const loader = new THREE.TextureLoader();
   const [color, rha] = await Promise.all([
-    loader.loadAsync(new URL(`./surfaces/${name}_color.jpg`, import.meta.url).href),
-    loader.loadAsync(new URL(`./surfaces/${name}_rha.jpg`, import.meta.url).href),
+    loadImageTexture(new URL(`./surfaces/${name}_color.jpg`, import.meta.url).href),
+    loadImageTexture(new URL(`./surfaces/${name}_rha.jpg`, import.meta.url).href),
   ]);
   color.colorSpace = THREE.SRGBColorSpace;
   for (const t of [color, rha]) {
@@ -115,15 +114,28 @@ export function* bakeHabitat(
       const horizontal = k % size ? moisture[i - step] : 0;
       moisture[i] = Math.max(moisture[i], horizontal - 19, (moisture[i - size * step] || 0) - 19);
     }
-  function stamp(mesh: THREE.InstancedMesh, start: number, end: number) {
+  function stamp(
+    mesh: THREE.InstancedMesh,
+    start: number,
+    end: number,
+    clipX0 = 0,
+    clipZ0 = 0,
+    clipX1 = size - 1,
+    clipZ1 = size - 1,
+  ) {
     const tree = mesh === trees,
       m = mesh.instanceMatrix.array;
     for (let j = start; j < end; j += 16) {
       const u = m[j + 12] + 127.5,
         v = m[j + 14] + 127.5;
       const r = Math.max(0.83, (tree ? 1.15 : 1.62) * Math.hypot(m[j], m[j + 1], m[j + 2]));
-      for (let z = Math.ceil(v - r); z <= v + r; z++)
-        for (let x = Math.ceil(u - r); x <= u + r; x++) {
+      if (u + r < clipX0 || u - r > clipX1 || v + r < clipZ0 || v - r > clipZ1) continue;
+      const left = Math.max(clipX0, Math.ceil(u - r));
+      const right = Math.min(clipX1, Math.floor(u + r));
+      const top = Math.max(clipZ0, Math.ceil(v - r));
+      const bottom = Math.min(clipZ1, Math.floor(v + r));
+      for (let z = top; z <= bottom; z++)
+        for (let x = left; x <= right; x++) {
           const i = z * size + x,
             weight = 1 - ((x - u) ** 2 + (z - v) ** 2) / (r * r);
           if (weight <= 0 || Math.abs(h[i] - m[j + 13]) > r + 1) continue;
@@ -133,19 +145,52 @@ export function* bakeHabitat(
     }
   }
   let count = -1;
-  function contacts() {
+  function contacts(rect?: Rect) {
+    const total = trees.count + stones.reduce((n, m) => n + m.count, 0);
+    if (!rect && count === total) return;
+    count = total;
+    if (rect) {
+      const pad = 10;
+      const x0 = Math.max(0, rect.x0 - pad);
+      const z0 = Math.max(0, rect.y0 - pad);
+      const x1 = Math.min(size - 1, rect.x0 + rect.w + pad);
+      const z1 = Math.min(size - 1, rect.y0 + rect.h + pad);
+      for (let z = z0; z <= z1; z++) {
+        const row = z * size;
+        for (let x = x0; x <= x1; x++) {
+          const idx = 4 * (row + x);
+          field[idx + 1] = field[idx + 2] = 0;
+        }
+      }
+      for (const mesh of [trees, ...stones]) {
+        const end = mesh.count * 16;
+        stamp(mesh, 0, end, x0, z0, x1, z1);
+      }
+    } else {
+      for (let i = 0; i < h.length; i++) field[4 * i + 1] = field[4 * i + 2] = 0;
+      for (const mesh of [trees, ...stones]) {
+        const end = mesh.count * 16;
+        for (let j = 0; j < end; j += 2048) stamp(mesh, j, Math.min(j + 2048, end));
+      }
+    }
+    habitat.needsUpdate = true;
+  }
+  function* stampContacts() {
     const total = trees.count + stones.reduce((n, m) => n + m.count, 0);
     if (count === total) return;
     count = total;
     for (let i = 0; i < h.length; i++) field[4 * i + 1] = field[4 * i + 2] = 0;
     for (const mesh of [trees, ...stones]) {
       const end = mesh.count * 16;
-      for (let j = 0; j < end; j += 2048) stamp(mesh, j, Math.min(j + 2048, end));
+      for (let j = 0; j < end; j += 2048) {
+        stamp(mesh, j, Math.min(j + 2048, end));
+        yield;
+      }
     }
     habitat.needsUpdate = true;
   }
   yield;
-  contacts();
+  yield* stampContacts();
   yield;
-  return { contacts, horizon, field, moisture };
+  return { contacts, stampContacts, horizon, field, moisture };
 }

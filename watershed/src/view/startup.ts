@@ -2,10 +2,19 @@ import { rimByBed } from "./approach.ts";
 import type { FromWorker, ToWorker } from "../sim.worker.ts";
 import { basin, valleyMatch } from "./place.ts";
 
-// The entry point and the renderer must request precisely the same pair.
+// The entry point and the renderer must request precisely the same assets.
 export const surfaces = [
   basin ? new URL("./surfaces/cliff_side.jpg", import.meta.url) : new URL("./surfaces/marble_cliff_04.jpg", import.meta.url),
   basin ? new URL("./surfaces/aerial_ground_rock.jpg", import.meta.url) : new URL("./surfaces/aerial_grass_rock.jpg", import.meta.url),
+];
+
+// Physical surface PBR color + RHA maps loaded by topsoil.ts; preloaded alongside strata maps
+// so main.ts never stalls behind a second serial network waterfall.
+export const physicalSurfaces = [
+  basin ? new URL("./surfaces/cliff_side_color.jpg", import.meta.url) : new URL("./surfaces/marble_cliff_04_color.jpg", import.meta.url),
+  basin ? new URL("./surfaces/cliff_side_rha.jpg", import.meta.url) : new URL("./surfaces/marble_cliff_04_rha.jpg", import.meta.url),
+  basin ? new URL("./surfaces/aerial_ground_rock_color.jpg", import.meta.url) : new URL("./surfaces/aerial_grass_rock_color.jpg", import.meta.url),
+  basin ? new URL("./surfaces/aerial_ground_rock_rha.jpg", import.meta.url) : new URL("./surfaces/aerial_grass_rock_rha.jpg", import.meta.url),
 ];
 
 type Preview = (heights: Float32Array, depth?: Float32Array, homes?: { x: number; y: number }[]) => void;
@@ -65,13 +74,16 @@ function start() {
         deliver = receive;
         return;
       }
-      // A slow download can leave the entire valley waiting. Let the UI
-      // finish its own startup task before it builds the terrain meshes.
-      setTimeout(() => {
-        deliver = receive;
-        for (const message of pending) receive(message);
-        pending.length = 0;
-      }, 0);
+      // Pace queued startup messages across animation frames (1/rAF) so the
+      // preview canvas keeps animating at 60 fps instead of freezing on a 4-message burst.
+      const nextTick = (fn: () => void) => (typeof document !== "undefined" && document.hidden ? setTimeout(fn, 0) : requestAnimationFrame(fn));
+      const drain = () => {
+        const message = pending.shift();
+        if (message) receive(message);
+        if (pending.length) nextTick(drain);
+        else deliver = receive;
+      };
+      nextTick(drain);
     },
   };
 }

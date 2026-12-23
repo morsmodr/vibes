@@ -1,4 +1,4 @@
-import { surveyed } from "./framing.ts";
+import { surveyed, viewShiftPx } from "./framing.ts";
 import { tiles } from "./tiles.ts";
 import { simulation } from "./startup.ts";
 import { basin, key, study, landmarks } from "./place.ts";
@@ -19,20 +19,27 @@ export function matchEye(eye: Eye) { follow?.(eye); }
 const timestamp = () => Number(document.timeline.currentTime ?? performance.now());
 
 function frame() {
-  const bank = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bank")) || (innerWidth <= 700 ? 98 : 90);
   const scale = Math.min(Math.max(1, devicePixelRatio), 2, Math.sqrt(1800000 / (innerWidth * innerHeight)));
   return {
     width: Math.round(innerWidth * scale), height: Math.round(innerHeight * scale),
-    inset: bank / innerHeight, cssWidth: innerWidth, cssHeight: innerHeight,
+    inset: (2 * viewShiftPx(innerHeight)) / innerHeight, cssWidth: innerWidth, cssHeight: innerHeight,
     start: performance.timeOrigin + (preview?.start ?? timestamp()),
   };
 }
 
-function release() {
+function release(fade = false) {
   stop();
   stop = () => {};
-  preview?.sky.remove();
+  const closing = preview;
   preview = undefined;
+  if (!closing) return;
+  if (fade) {
+    closing.sky.style.willChange = "opacity";
+    const anim = closing.sky.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: "ease-out", fill: "forwards" });
+    anim.onfinish = () => closing.sky.remove();
+    return;
+  }
+  closing.sky.remove();
 }
 
 let interrupt: (() => void) | undefined;
@@ -52,15 +59,16 @@ function skip(event?: Event) {
   }
 }
 
-function settle() {
+function settle(fade = false) {
   interrupt = undefined;
   dismissed = true;
-  release();
+  release(fade);
   removeEventListener("pointerdown", skip, true);
   removeEventListener("wheel", skip, true);
   removeEventListener("keydown", skip, true);
   performance.mark("watershed-landed");
   document.documentElement.dataset.landed = "true";
+  window.dispatchEvent(new Event("watershed-clear"));
   window.dispatchEvent(new Event("watershed-landed"));
 }
 
@@ -69,7 +77,13 @@ export function firstPaint() {
   if (dismissed || preview) return;
   const valley = { key, basin, bearing, pitch, balance, warmth, elevation };
   preview = opening(valley, wind);
-  if (reduce.matches) return skip();
+  if (reduce.matches) {
+    // Keep the calm static valley gradient wash visible with zero parallax motion
+    // while WebGPU initializes, then gently reveal the live valley when ready.
+    preview.staticWash();
+    dismissed = true;
+    return;
+  }
   addEventListener("pointerdown", skip, true);
   addEventListener("wheel", skip, { capture: true, passive: true });
   addEventListener("keydown", skip, true);
@@ -97,6 +111,8 @@ export function firstPaint() {
       stop = () => { follow = undefined; worker.terminate(); };
       const canvas = ground.transferControlToOffscreen();
       let snapshot: Float32Array | undefined;
+      let settled: Float32Array | undefined;
+      let savedFocus: { x: number; y: number } | undefined;
       worker.onerror = fallback;
       worker.onmessage = ({ data }) => {
         if (dismissed || revealing || !preview) {
@@ -105,7 +121,9 @@ export function firstPaint() {
           return;
         }
         if (data?.focus) {
+          savedFocus = data.focus;
           if (snapshot) surveyed.set(snapshot, data.focus);
+          if (settled) surveyed.set(settled, data.focus);
           snapshot = undefined;
         } else if (Array.isArray(data) || data instanceof ImageData) {
           worker.onerror = null;
@@ -122,6 +140,10 @@ export function firstPaint() {
       }).catch(() => {});
       if (!study) simulation().onSurface((heights, depth, homes) => {
         if (!depth) snapshot = heights;
+        else {
+          settled = heights;
+          if (savedFocus) surveyed.set(heights, savedFocus);
+        }
         if (!dismissed && !revealing) worker.postMessage({ heights, depth, homes, rim: rimByBed.get(heights), landmarks: landmarks(heights), frame: frame() });
       });
     } catch { stop(); fallback(); }
@@ -176,7 +198,7 @@ export function descent(route: () => Course, remaining: (tilt: number, distance:
   const start = preview?.start ?? timestamp();
   let previous: number | undefined;
   let elapsed = 0, arc = 0, duration = 0;
-  let step = 1000 / 60;
+  let step = 0;
   let blend: ((arc: number) => boolean) | undefined;
   return () => {
     const now = timestamp();
@@ -191,33 +213,33 @@ export function descent(route: () => Course, remaining: (tilt: number, distance:
       duration = 2350 * remaining(tilt, Math.hypot(eye.x, eye.y - eye.cy, eye.z));
       interrupt = () => {
         takeOrbit();
-        settle();
+        settle(true);
       };
       revealing = true;
       // The last wisps still glide on the compositor. Retire the
       // worker and its WebGL context as soon as the valley is opaque.
-      blend = preview.reveal(elapsed, duration);
+      blend = preview.reveal(elapsed, duration, () => {
+        stop();
+        stop = () => {};
+      });
       window.dispatchEvent(new Event("watershed-settling"));
       performance.mark("watershed-flight");
       return land(0, eye, { start: now, duration });
     }
-    // Spread a missed frame across the next few positions instead of
-    // lurching ahead. Track sustained 30 Hz and 120 Hz at their own pace.
-    const delta = Math.min(50, now - (previous ?? now));
-    step += (delta - step) * 0.16;
+    // Seed step from the first real display interval so 120 Hz screens never
+    // surge 1.84x faster than 60 Hz on the opening frames.
+    const delta = Math.min(50, Math.max(1, now - (previous ?? now)));
+    step = step === 0 ? Math.min(33.4, delta) : step + (delta - step) * 0.16;
     arc += step;
     elapsed += step;
     previous = now;
     if (dismissed || reduce.matches || arc >= duration) {
+      const gentleFade = !!preview && dismissed && !reduce.matches;
       land(1, eyeAt(elapsed, route()));
-      settle();
+      settle(gentleFade);
       return;
     }
-    if (blend?.(arc)) {
-      blend = undefined;
-      stop();
-      stop = () => {};
-    }
+    if (blend?.(arc)) blend = undefined;
     land(glide(arc / duration), eyeAt(elapsed, route()));
   };
 }

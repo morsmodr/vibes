@@ -4,10 +4,30 @@ import { seededRandom } from "../random.ts";
 import { basin, key } from "./place.ts";
 import { surfaces } from "./startup.ts";
 
+// Decode valley surface JPEGs off the main thread when createImageBitmap is available
+// so image decompression never stalls the arrival clouds or preview descent.
+export async function loadImageTexture(href: string): Promise<THREE.Texture> {
+  if (typeof createImageBitmap === "function") {
+    try {
+      const res = await fetch(href);
+      if (!res.ok) throw new Error(String(res.status));
+      const blob = await res.blob();
+      const bitmap = await createImageBitmap(blob, { imageOrientation: "flipY" });
+      const tex = new THREE.Texture(bitmap);
+      tex.flipY = false;
+      tex.needsUpdate = true;
+      return tex;
+    } catch {
+      /* fall through to TextureLoader */
+    }
+  }
+  return new THREE.TextureLoader().loadAsync(href);
+}
+
 // The two tangent slopes and the occluded rock tone share a mip chain.
 // Use relative URLs so a valley only requests the two tiles it needs.
 async function tile(url: URL) {
-  const map = await new THREE.TextureLoader().loadAsync(url.href).catch(() => {
+  const map = await loadImageTexture(url.href).catch(() => {
     // Keep the procedural surface playable if an optional map is offline.
     const flat = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
     flat.needsUpdate = true;

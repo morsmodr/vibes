@@ -497,8 +497,12 @@ export function approach(canvas: Canvas, frame: Frame, valley: Valley, { heights
       gl.bindVertexArray(sites);
       gl.uniform1i(populated, 1);
       gl.enable(gl.BLEND);
-      gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
-      gl.drawArrays(gl.TRIANGLES,0,countSites);
+      // Translucent fading trees and cottages must test depth against terrain
+      // without writing depth that punches holes through overlapping canopies.
+      gl.depthMask(false);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.drawArrays(gl.TRIANGLES, 0, countSites);
+      gl.depthMask(true);
       gl.disable(gl.BLEND);
       gl.uniform1i(populated, 0);
       gl.bindVertexArray(null);

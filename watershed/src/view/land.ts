@@ -4,8 +4,8 @@ import { riverCell, surveyed } from "./framing.ts";
 import { contacts } from "./contact.ts";
 import { relief } from "./relief.ts";
 import { bearing, pitch } from "./light.ts";
-import { surveyedLand, sampleSurvey } from "./surveyedLand.ts";
-import { landDetail } from "./terrainDetail.ts";
+import { surveyedLandAsync, createSurveySampler } from "./surveyedLand.ts";
+import { landDetail, startLandTiles } from "./terrainDetail.ts";
 import type { Survey } from "../reach/survey.ts";
 import { detailed } from "./studyMode.ts";
 import { basin, study, key } from "./place.ts";
@@ -119,11 +119,12 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       yield;
     }
     refreshLight(all);
+    yield;
+    if (surveySampler) yield* surveySampler.build();
     yield* ranges.build();
     prepared = true;
     if (changed) refreshGround();
     performance.mark("watershed-mesh");
-    if (!waterDepth) scene.userData.primeGround?.(() => !waterDepth);
   }
   function refreshGround() {
     surveyed.delete(heights);
@@ -137,6 +138,10 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     texture.needsUpdate = true;
   }
   function* finish(waterDepth: Float32Array) {
+    // Launch tile simplification right after hydraulic warmup finishes so it runs in parallel
+    // with talus/groves/habitat/populate without starving sim.worker.ts.
+    const tilesPromise = allocation && survey ? startLandTiles(survey, n) : undefined;
+    yield;
     stones = talus(n, cell, heights, waterDepth);
     yield;
     // The mature vegetation follows the initial river, even after a diversion.
@@ -154,14 +159,16 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     col.needsUpdate = true;
     ranges.patch();
     yield;
-    const rock = survey ? surveyedLand(geometry, survey, n) : yield* relief(geometry, n, waterDepth, cell, key, basin, detailed);
+    const rock = survey ? yield* surveyedLandAsync(geometry, survey, n) : yield* relief(geometry, n, waterDepth, cell, key, basin, detailed);
     slopeMesh = rock;
     mesh.geometry = rock.geometry;
     if (bakeMesh) bakeMesh.geometry = rock.geometry;
-    if (survey) landDetail(scene, mesh, n, landRvtMat);
+    yield;
+    if (survey) scene.userData.landDetailReady = landDetail(scene, mesh, n, landRvtMat, tilesPromise);
     scene.add(stones.mesh, trees.mesh, trees.brush);
     const debris = stones.mesh;
     footprints.update(stand.mesh, stand.brush, debris);
+    yield;
     landSvt?.refreshBounds(n, cell, heights, normal);
     landSvt?.invalidate();
     // Homes and fields enter as groups after the first depth upload.
@@ -188,7 +195,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       landSvt?.invalidate();
       initialSites = false;
     };
-    const focus = initial ?? surveyed.get(heights) ?? valleyFocus(heights, n);
+    const focus = initial ?? surveyed.get(heights) ?? (original ? surveyed.get(original) : undefined) ?? valleyFocus(heights, n);
     const target = riverCell(n, focus.x, waterDepth);
     if (target >= 0) aim(target % n, Math.floor(target / n));
     else aim(focus.x, focus.y);
@@ -200,9 +207,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       const until = performance.now() + 7;
       while (!work.next().done) {
         if (!study && performance.now() >= until) {
-          const tasks = (globalThis as { scheduler?: { yield?(): Promise<void> } }).scheduler;
-          if (tasks?.yield) void tasks.yield().then(advance);
-          else setTimeout(advance, 0);
+          if (typeof document !== "undefined" && document.hidden) setTimeout(advance, 0);
+          else requestAnimationFrame(advance);
           return;
         }
       }
@@ -211,7 +217,15 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     preparing = true;
     advance();
   }
-  const prepareGround = () => run(dry());
+  const prepareGround = () => {
+    if (study) {
+      run(dry());
+    } else {
+      preparing = true;
+      if (typeof document !== "undefined" && document.hidden) setTimeout(() => run(dry()), 0);
+      else requestAnimationFrame(() => run(dry()));
+    }
+  };
   scene.userData.firstWater = () => {
     if (preparing || !waterDepth) return;
     if (!prepared) prepareGround();
@@ -282,7 +296,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   }
   // sample the same CPU depth as the surface, but interpolate the soil response
   const moisture = new Uint8Array(2 * n * n);
-  const sampleHeight = survey ? sampleSurvey(survey, n, moisture) : undefined;
+  const surveySampler = survey ? createSurveySampler(survey, n, moisture) : undefined;
+  const sampleHeight = surveySampler?.sample;
   const wet = new THREE.DataTexture(moisture, n, n, THREE.RGFormat);
   wet.minFilter = wet.magFilter = THREE.LinearFilter;
   wet.needsUpdate = true;
@@ -307,6 +322,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   let landSvt: SparseVirtualTerrain | undefined;
   let landRvtMat: THREE.MeshStandardNodeMaterial | undefined;
   let bakeMesh: THREE.Mesh | undefined;
+  let landBakeMat: THREE.NodeMaterial | undefined;
   let landFiller: { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial } | undefined;
   if (allocation && survey) {
     landSvt = createSparseVirtualTerrain(((n - 1) * cell) * 0.5);
@@ -316,13 +332,36 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       bakeMat.positionNode = material.positionNode;
     }
     bakeMesh = new THREE.Mesh(geometry, material);
+    landBakeMat = bakeMat;
     landFiller = { mesh: bakeMesh, bakeMat };
     scene.userData.invalidateRvt = (worldRect?: { minX: number; maxX: number; minZ: number; maxZ: number }) =>
       landSvt?.invalidate(worldRect);
-    allocation.onBake((renderer, camera) => {
+    allocation.onBake((renderer, camera, _full, stepOnly) => {
       if (!landSvt || !bakeMesh) return false;
       // SVT bakes into offscreen atlases via bakeMesh without mutating culled buffers.
-      landSvt.bakePending(renderer, camera, bakeMesh, bakeMat);
+      if (stepOnly) {
+        // Warmup paces Tier-0 fallback, per-tile index build, and 1 single Tier-1 page
+        // across separate rAFs so every frame stays under 16.7 ms even on Basin's 896k survey.
+        const step = (scene.userData.svtWarmStep as number | undefined) ?? 0;
+        if (step === 0) {
+          scene.userData.svtWarmStep = 1;
+          landSvt.bakePending(renderer, camera, bakeMesh, bakeMat, { skipTier1: true });
+          return true;
+        }
+        if (step === 1) {
+          scene.userData.svtWarmStep = 2;
+          landSvt.prepareTileIndex(bakeMesh.geometry);
+          return true;
+        }
+        landSvt.bakePending(renderer, camera, bakeMesh, bakeMat, { maxPages: 1 });
+        return false;
+      }
+      const maxPages = scene.userData.svtMaxPages as number | undefined;
+      const skipTier1 = !!scene.userData.svtSkipTier1;
+      landSvt.bakePending(renderer, camera, bakeMesh, bakeMat, {
+        skipTier1,
+        ...(maxPages !== undefined ? { maxPages } : {}),
+      });
       return false;
     });
     allocation.onDispose(() => {
@@ -368,6 +407,12 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   mesh.receiveShadow = true;
   mesh.castShadow = true;
   const ranges = createRanges(n, cell, heights, colors, normal, wet, outerBed, original, outlets, undefined, allocation, landFiller);
+  scene.userData.compileTerrainBakes = async (renderer: THREE.WebGPURenderer) => {
+    await ranges.compileBake(renderer);
+    if (landSvt && bakeMesh && landBakeMat) {
+      await landSvt.compileBake(renderer, bakeMesh, landBakeMat);
+    }
+  };
   const texture = gridTexture(n, heights); // shares the array, so edits reach the water shader
   scene.add(mesh, ranges.mesh);
 

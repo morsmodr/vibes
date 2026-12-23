@@ -102,10 +102,12 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       return Math.hypot(tilt - pitch, .49 * zoom, .39);
     };
     const takeOrbit = () => {
-      // Move only the pivot along the current sightline. The regular
-      // ground-following orbit can resume without lifting the eye.
+      // Move only the pivot along the current sightline and keep it inside
+      // the playable catchment so the next frame never snaps laterally.
       const delta = camera.position.y - controls.target.y;
       if (delta > 0) controls.target.lerp(camera.position, (29 - controls.target.y) / delta);
+      controls.target.x = THREE.MathUtils.clamp(controls.target.x, -(SIZE - 1) / 2, (SIZE - 1) / 2);
+      controls.target.z = THREE.MathUtils.clamp(controls.target.z, -(SIZE - 1) / 2, (SIZE - 1) / 2);
       sun.intensity = weatherLight;
       sun.shadow.intensity = 1;
       fly = refit = undefined;
@@ -248,36 +250,63 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   resize();
 
   let startup: "idle" | "warming" | "ready" = study ? "ready" : "idle";
-  // Compile the real terrain, range and sky materials during warm-up.
-  // A delayed bundle can miss this window, in which case compile once below.
-  // Start the output transform before the worker even delivers the grid.
+  // Start compiling the output transform before the worker delivers the grid.
   const output = !study ? compileOutput(renderer).catch(() => undefined) : undefined;
-  let groundPass: Promise<void> | undefined;
-  scene.userData.primeGround = () => {
-    if (startup !== "idle") return;
-    performance.mark("watershed-ground-compiling");
-    // Compile the real ground in parallel. An early bitmap taken from
-    // the default camera disagrees with the fitted river bearing.
-    groundPass = Promise.resolve(output).then(() => renderer.compileAsync(scene, camera))
-      .then(() => { performance.mark("watershed-ground-shaders"); })
-      .catch(() => { /* The full scene pass below also covers the ground. */ });
-  };
+  const nextFrame = () =>
+    new Promise<void>((resolve) => {
+      if (typeof document !== "undefined" && document.hidden) setTimeout(resolve, 0);
+      else requestAnimationFrame(() => resolve());
+    });
   async function prepare() {
     startup = "warming";
-    // Last changes to the scene, made while the canvas is still hidden.
-    scene.userData.beforeFirstFrame?.();
     // Keep the browser from waiting on an unfinished swap chain while
-    // it composites the clouds. Prime shadow and colour passes together.
+    // it composites the clouds. Pace final scene prep, compiles, and
+    // offscreen bakes across animation frames so the preview stays at 60 fps.
     canvas.style.visibility = "hidden";
     try {
-      if (groundPass) await groundPass;
-      else if (output) await output;
+      await scene.userData.beforeFirstFrame?.();
+      await scene.userData.landDetailReady;
+      scene.userData.clearSites?.();
+      allocated?.scan();
+      if (!study) await nextFrame();
+      if (output) await output;
       const compileStart = performance.mark("watershed-compiling").startTime;
-      await renderer.compileAsync(scene, camera);
+      if (!study) {
+        // Compile unique-material meshes sequentially with a 6ms frame budget so
+        // JS node-graph construction stays under 16.7ms without overlapping compileAsync state.
+        const seenKeys = new Set<string>();
+        const targets: THREE.Object3D[] = [];
+        scene.traverseVisible((obj) => {
+          if (!(obj instanceof THREE.Mesh || obj instanceof THREE.Sprite || obj instanceof THREE.Line)) return;
+          if (!obj.layers.test(camera.layers)) return;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          const fresh = mats.some((m) => m && !seenKeys.has(`${m.id}:${obj.receiveShadow ? 1 : 0}`));
+          if (fresh) {
+            for (const m of mats) if (m) seenKeys.add(`${m.id}:${obj.receiveShadow ? 1 : 0}`);
+            targets.push(obj);
+          }
+        });
+        let sliceStart = performance.now();
+        for (const obj of targets) {
+          await renderer.compileAsync(obj, camera, scene);
+          if (performance.now() - sliceStart >= 6) {
+            await nextFrame();
+            sliceStart = performance.now();
+          }
+        }
+        // Final scene pass picks up sky background / fog nodes with object pipelines already cached.
+        await renderer.compileAsync(scene, camera);
+      } else {
+        await renderer.compileAsync(scene, camera);
+      }
+      if (!study) await nextFrame();
       performance.mark("watershed-shadows");
       await compileShadows(renderer, scene, sun);
+      if (!study) await nextFrame();
+      await scene.userData.compileTerrainBakes?.(renderer);
       performance.mark("watershed-compiled");
-      await yieldTask();
+      if (!study) await nextFrame();
+      else await yieldTask();
       const context = renderer.getContext() as GPUCanvasContext | WebGL2RenderingContext;
       performance.mark("watershed-submitting");
       // Fast links generally have their native pipelines cached. A long
@@ -307,10 +336,18 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         finally { renderer.setRenderObjectFunction(previous); }
       } else {
         scene.userData.updateSky?.(renderer, camera, quality.full);
+        if (!study) await nextFrame();
+        // Hidden warmup draw creates indirect buffers and renders the cached shadow map.
         renderer.render(scene, camera);
-        // Promote scanned culling passes after the hidden warmup draw creates
-        // indirect buffers, so the first visible frame draws all visible instances.
-        allocated?.frame(camera, scene.userData.fullDetail);
+        performance.mark("watershed-warm-render");
+        if (!study) await nextFrame();
+        // Warm up Ranges RVT (1 layer/rAF), Land SVT (Tier-0, tile index, then 1 Tier-1 tile),
+        // and every GPU compute pass (1 pass/rAF) before Visible Frame 0.
+        delete scene.userData.svtWarmStep;
+        if (allocated) {
+          await allocated.warm(camera, !!scene.userData.fullDetail, study ? yieldTask : nextFrame);
+        }
+        performance.mark("watershed-warm-compute");
       }
       performance.mark("watershed-submitted");
       if ("getConfiguration" in context) {
@@ -329,6 +366,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   }
   let showers: ReturnType<typeof fallingRain> | undefined;
   let lingeringCloud = 0;
+  let settledFrames = 0;
   return {
     renderer,
     scene,
@@ -354,7 +392,11 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       sky.copy(CLEAR_SKY).lerp(STORM_SKY, storm.value);
       weatherLight = sunIntensity * (1 - 0.63 * storm.value + 0.23 * clearing.value);
       sun.intensity = weatherLight;
-      if (palette) daylight(renderer,sun,scene.userData.returnLight,storm.value,clearing.value);
+      if (palette) {
+        daylight(renderer, sun, scene.userData.returnLight, storm.value, clearing.value);
+        // Keep descent exposure ramp synced to exact photographic daylight (no +16.2% landing flash).
+        weatherLight = sun.intensity;
+      }
     },
     render() {
       scene.userData.firstWater?.();
@@ -376,10 +418,12 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       if (startup === "warming") return;
       if (startup === "idle" && fly) return void prepare();
       fly?.();
-      // The overlap is temporary. Sampling it as gameplay pressure
-      // resizes the backing store right as the title passes overhead.
+      // The overlap is temporary. Wait 15 settled frames after landing before
+      // sampling adaptive resolution so landing transition never triggers a downscale.
       if (ratioPending) updateRatio();
-      if (!fly && useAdaptive) budget?.sample(performance.now());
+      if (!fly && useAdaptive) {
+        if (++settledFrames > 15) budget?.sample(performance.now());
+      }
       allocated?.frame(camera, scene.userData.fullDetail);
       renderer.render(scene, camera);
       if (timed || shown) void renderer.resolveTimestampsAsync("render");

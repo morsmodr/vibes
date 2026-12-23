@@ -44,12 +44,19 @@ export interface RvtLayer {
 export interface TerrainRvtCache {
   readonly layers: readonly RvtLayer[];
   invalidate(worldRect?: { minX: number; maxX: number; minZ: number; maxZ: number }): void;
+  compileBake(
+    renderer: THREE.WebGPURenderer,
+    mesh: THREE.Mesh,
+    bakeMat: THREE.NodeMaterial,
+    fillerMesh?: { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial },
+  ): Promise<void>;
   bakePending(
     renderer: THREE.WebGPURenderer,
     mesh: THREE.Mesh,
     bakeMat: THREE.NodeMaterial,
     prepareFullMesh?: () => void,
     fillerMesh?: { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial; prepare?: () => void },
+    maxLayers?: number,
   ): number;
   dispose(): void;
 }
@@ -62,7 +69,7 @@ function makeRvtMrtTarget(resolution: number): THREE.RenderTarget {
     minFilter: THREE.LinearMipmapLinearFilter,
     magFilter: THREE.LinearFilter,
     generateMipmaps: true,
-    depthBuffer: true,
+    depthBuffer: false,
     stencilBuffer: false,
     samples: 0,
   });
@@ -138,12 +145,45 @@ export function createTerrainRvtCache(
     }
   }
 
+  async function compileBake(
+    renderer: THREE.WebGPURenderer,
+    mesh: THREE.Mesh,
+    bakeMat: THREE.NodeMaterial,
+    fillerMesh?: { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial },
+  ): Promise<void> {
+    if (!layers.length) return;
+    const prevTarget = renderer.getRenderTarget();
+    const prevShadow = renderer.shadowMap.enabled;
+    proxy.geometry = mesh.geometry;
+    proxy.material = bakeMat;
+    proxy.matrix.copy(mesh.matrixWorld);
+    proxy.matrixWorld.copy(mesh.matrixWorld);
+    if (fillerMesh) {
+      fillerProxy.visible = true;
+      fillerProxy.geometry = fillerMesh.mesh.geometry;
+      fillerProxy.material = fillerMesh.bakeMat;
+      fillerProxy.matrix.copy(fillerMesh.mesh.matrixWorld);
+      fillerProxy.matrixWorld.copy(fillerMesh.mesh.matrixWorld);
+    } else {
+      fillerProxy.visible = false;
+    }
+    renderer.shadowMap.enabled = false;
+    try {
+      renderer.setRenderTarget(layers[0].target);
+      await renderer.compileAsync(bakeScene, orthoCam);
+    } finally {
+      renderer.shadowMap.enabled = prevShadow;
+      renderer.setRenderTarget(prevTarget);
+    }
+  }
+
   function bakePending(
     renderer: THREE.WebGPURenderer,
     mesh: THREE.Mesh,
     bakeMat: THREE.NodeMaterial,
     prepareFullMesh?: () => void,
     fillerMesh?: { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial; prepare?: () => void },
+    maxLayers = Infinity,
   ): number {
     const anyDirty = layers.some((l) => l.dirtyFull || l.dirtyRect !== null);
     if (!anyDirty) return 0;
@@ -178,6 +218,7 @@ export function createTerrainRvtCache(
     let bakedCount = 0;
     try {
       for (const layer of layers) {
+        if (bakedCount >= maxLayers) break;
         if (!layer.dirtyFull && !layer.dirtyRect) continue;
         const h = layer.halfExtent;
         const res = layer.resolution;
@@ -208,7 +249,7 @@ export function createTerrainRvtCache(
         // attachment 1 = normalDelta * 0.5 + 0.5 + pores (ao).
         renderer.setRenderTarget(layer.target);
         renderer.setClearColor(clearNeutral, 1.0);
-        renderer.clear(!useScissor, true, false);
+        if (!useScissor) renderer.clear(true, false, false);
         renderer.render(bakeScene, orthoCam);
 
         layer.target.scissorTest = false;
@@ -237,7 +278,7 @@ export function createTerrainRvtCache(
     placeholderMat.dispose();
   }
 
-  return { layers, invalidate, bakePending, dispose };
+  return { layers, invalidate, compileBake, bakePending, dispose };
 }
 
 /**
@@ -375,6 +416,8 @@ export function makeRvtBakeMaterial(evalSurface: () => {
   const s = evalSurface();
   const bakeMat = new THREE.NodeMaterial();
   bakeMat.fog = false;
+  bakeMat.depthTest = false;
+  bakeMat.depthWrite = false;
   bakeMat.fragmentNode = outputStruct(
     vec4(s.pigment.mul(0.25).clamp(0, 1).sqrt(), s.roughness.clamp(0, 1)),
     vec4(s.normalDelta.mul(0.5).add(0.5).clamp(0, 1), s.pores.clamp(0, 1)),

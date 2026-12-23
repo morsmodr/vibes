@@ -21,7 +21,16 @@ export async function compileShadows(renderer: THREE.WebGPURenderer, scene: THRE
       if (object.castShadow) {
         const m = object.material;
         casters.set(object, m instanceof THREE.NodeMaterial ? m.positionNode : null);
-        if (Array.isArray(m) || m.transparent || m.map || m.castShadowNode || m.maskNode || m.maskShadowNode) opaque = false;
+        if (
+          Array.isArray(m) ||
+          m.transparent ||
+          m.alphaTest > 0 ||
+          m.map ||
+          (m instanceof THREE.NodeMaterial && !!m.opacityNode) ||
+          m.castShadowNode ||
+          m.maskNode ||
+          m.maskShadowNode
+        ) opaque = false;
       }
     });
     const depth = new THREE.ShadowNode(sun, shadow).getShadowMaterial();
@@ -42,7 +51,10 @@ export async function compileShadows(renderer: THREE.WebGPURenderer, scene: THRE
         depth.needsUpdate = true;
         await renderer.compileAsync(scene, shadow.camera);
       }
-    } finally { depth.positionNode = originalPosition; }
+    } finally {
+      depth.positionNode = originalPosition;
+      depth.needsUpdate = true;
+    }
   } finally {
     renderer.setRenderTarget(target);
     scene.overrideMaterial = original;
