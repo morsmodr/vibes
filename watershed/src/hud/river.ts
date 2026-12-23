@@ -4,8 +4,9 @@ import { icon } from "./icons.ts";
 import { yearPaths } from "./year.ts";
 import { phaseAt, SEASONS, type Phase } from "../weather.ts";
 import { comparison, share } from "../reach/calendar.ts";
-import type { Match, Plan, Score } from "../reach/plan.ts";
+import type { Match, Plan } from "../reach/plan.ts";
 import type { State } from "../reach/season.ts";
+import type { Comparison } from "../comparison.worker.ts";
 
 export function riverHud(
   root: HTMLElement,
@@ -73,7 +74,7 @@ export function riverHud(
   let phases: Phase[] = [],
     active = false,
     playing = false,
-    other: Score | null | undefined;
+    other: Comparison | null | undefined;
   let timer = 0,
     qualityTimer = 0,
     guide = "";
@@ -133,16 +134,48 @@ export function riverHud(
     active = p.site !== null || left !== m.level.allowance;
     start.disabled = p.site === null || locked;
     el("supply").innerHTML =
-      `<span aria-hidden="true">${Array.from({ length: m.level.allowance }, (_, i) => (i < left ? "▰" : "▱")).join(" ")}</span> ${left} foundation${left === 1 ? "" : "s"} left`;
+      `<span aria-hidden="true">${Array.from({ length: m.level.allowance }, (_, i) => (i < left ? "▰" : "▱")).join(" ")}</span> ` +
+      (left ? `Raise ${p.raised.length ? "1 more" : left} home${left === 1 ? "" : "s"}` : "No raises left");
     clearTimeout(timer);
-    guide = p.site === null ? "" : left ? "Tap a home to raise it" : "Tap again to lower a home";
+    guide = p.site === null ? "" : left ? "Tap a home to raise it" : "Ready. Tap a raised home to lower it";
     showGuide();
   }
-  function finish(g: State, control?: Score | null) {
+  /** One row for each cause. The numbers match the ones on the map and lead there. */
+  function losses(g: State) {
+    const rows = new Map<string, HTMLElement>();
+    const same = other?.losses ?? [];
+    const anyway = g.losses.map(({ x, y }) => same.some((l) => l.x === x && l.y === y));
+    const all = anyway.length > 1 && anyway.every(Boolean);
+    // A late comparison regroups the rows, so give the focus back to the same loss.
+    const held = document.activeElement?.getAttribute("aria-label");
+    for (const [i, { kind, x, y, reason }] of g.losses.entries()) {
+      const place = (kind === "home" ? g.homes : g.farms).find((p) => p.x === x && p.y === y)!;
+      const fate = !other || all ? "" : anyway[i] ? "Also lost if left alone" : "Survives if left alone";
+      let row = rows.get(reason + fate);
+      if (!row) {
+        rows.set(reason + fate, (row = document.createElement("p")));
+        row.innerHTML = `<span>${reason}<small>${fate}</small></span>`;
+      }
+      const go = document.createElement("button");
+      go.innerHTML = `<b>${i + 1}</b>`;
+      go.setAttribute("aria-label", `Loss ${i + 1}, ${place.name} ${kind}: ${reason}. Show on the map`);
+      go.onclick = () => {
+        (el("causes") as HTMLDetailsElement).open = false;
+        inspect(x, y);
+      };
+      row.append(go);
+    }
+    const note = document.createElement("small");
+    note.textContent = other && all ? "All of these are also lost if left alone" : "";
+    el("causes").querySelector("div")!.replaceChildren(note, ...rows.values());
+    if (held) el("causes").querySelectorAll("button").forEach((b) => b.getAttribute("aria-label") === held && b.focus());
+  }
+  function finish(g: State, control?: Comparison | null) {
     active = playing = false;
     const score = g.result!;
     other = control;
     set("versus", comparison(score, other));
+    losses(g);
     if (!el("recap").hidden) return;
     clearTimeout(timer);
     el("message").hidden = true;
@@ -154,15 +187,6 @@ export function riverHud(
     causes.hidden = !g.losses.length;
     causes.querySelector("summary")!.textContent =
       g.losses.length + " " + (g.losses.length === 1 ? "loss" : "losses") + " · See where";
-    for (const loss of g.losses) {
-      const row = document.createElement("button");
-      row.textContent = loss.reason;
-      row.onclick = () => {
-        (causes as HTMLDetailsElement).open = false;
-        inspect(loss.x, loss.y);
-      };
-      causes.querySelector("div")!.append(row);
-    }
     button("copy").onclick = async () => {
       const text = share(m, score, other);
       try {
@@ -206,7 +230,7 @@ export function riverHud(
             : time > 182 && time < 200
               ? "Gate opens in autumn"
               : overflow
-                ? "Water over the crest"
+                ? "Dam full · Spare water spills over"
                 : "";
         el("event").hidden = !message;
         set("event", message);

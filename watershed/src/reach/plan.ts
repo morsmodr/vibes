@@ -61,6 +61,20 @@ export function valid(m: Match, a: Start) {
     Array.from(a.raised).every((id) => m.level.homes.some((h) => h.id === id))
   );
 }
+/**
+ * What the player should expect under this plan: 0 no trouble forecast, 1 at risk, 2 likely lost.
+ * How often each came true across 66 valleys is in DESIGN.md, "What first-time players misread".
+ */
+export function outlook(level: Level, p: Plan, kind: "home" | "field", id: number): 0 | 1 | 2 {
+  const site = level.sites.find((s) => s.id === p.site);
+  if (kind === "field") {
+    const risk = site?.fields[id];
+    return risk?.flood === 2 ? 2 : risk?.dry || risk?.flood ? 1 : 0;
+  }
+  const h = level.homes[id];
+  if (p.raised.includes(id)) return h.standing >= 5 ? 1 : 0;
+  return site?.houses.includes(id) ? 2 : h.mark ? 1 : 0;
+}
 export function change(level: Level, p: Plan, kind: "home" | "site", id: number): Plan {
   if (kind === "site") return level.sites.some((s) => s.id === id) ? { ...p, site: p.site === id ? null : id } : p;
   if (!level.homes.some((h) => h.id === id)) return p;

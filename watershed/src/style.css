@@ -142,7 +142,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .bank::before {content:"";position:absolute;inset:-58px 0 0;z-index:-1;background:linear-gradient(transparent,#08191dcc 46%,#08161bf2)}
 #commands {gap:20px;font-weight:600}
 #supply span {color:var(--flag-bright);letter-spacing:.08em;font-size:14px;line-height:1}
-#prompt {width:100%;text-align:left;line-height:1.2;font-weight:600;font-size:15px;text-wrap:balance}
+#prompt {white-space:pre-line;width:100%;text-align:left;line-height:1.2;font-weight:600;font-size:15px;text-wrap:balance}
 #prompt:empty {display:none}
 .bank button, summary,#retry,textarea {pointer-events:auto}
 .go {background:var(--flag);color:var(--flag-ink);box-shadow:inset 0 0 0 1px #fff3db45;font-weight:700;min-height:44px;padding:0 16px;border-radius:8px}
@@ -174,12 +174,23 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #message,#debug,#retry {position:fixed;z-index:22;left:50%;top:max(14%,92px);transform:translateX(-50%);width:max-content;max-width:92vw}
 #message,#debug {padding:6px 12px;color:#fff;background:#142a25ed;border-radius:5px;font-size:14px}
 #debug {top:2px;font-size:11px}
-#recap {text-align:center;max-height:46dvh;overflow:auto;pointer-events:auto}
+#recap {text-align:center;max-height:max(46dvh,256px);overflow:auto;pointer-events:auto}
 #total {font:italic clamp(24px,3vw,38px) var(--water)}
 #versus {font-weight:600;font-size:15px}
 #causes {margin:6px auto}
 #causes summary {cursor:pointer}
-#causes button {display:block;margin:auto;min-height:40px;text-decoration:underline}
+/* Only the list scrolls, so Copy result and Retry stay in reach however much was lost. */
+#causes > div {width:max-content;max-width:100%;max-height:max(80px,46dvh - 176px);overflow:auto;margin:4px auto 0;text-align:left}
+#causes p {display:flex;align-items:center;margin:0;line-height:1.2}
+#causes button {display:grid;place-items:center;width:32px;height:44px}
+#causes span {flex:1;margin-right:14px}
+@media(hover:hover) {#causes button {height:30px}}
+#causes small {display:block;font-size:12.5px;opacity:.8}
+#causes button b,.live-sign[data-order]:not([data-order=""])::after {
+  display:grid;place-items:center;width:18px;height:18px;border-radius:50%;
+  background:var(--paper);color:var(--pin-ink);font:700 12px/1 var(--sign);text-shadow:none
+}
+.live-sign[data-order]:not([data-order=""])::after {content:attr(data-order);position:absolute;right:-9px;top:-9px;box-shadow:0 0 0 1px #061713ad}
 .actions {justify-content:center;gap:22px;margin:10px 0 0}
 .actions button {min-height:44px;font-weight:600}
 #share {width:100%;min-height:76px;user-select:text}
@@ -208,6 +219,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .target .crossing {width:36px;height:36px;background-color:#fff2d4;color:var(--pin-ink)}
 .crossing svg {width:26px;height:26px;stroke-width:2}
 .target .farm-sign {width:30px;height:30px;background-color:var(--leaf);color:var(--pin-ink)}
+.target .farm-sign.doomed {background-color:#8e4127;color:#fffbed}
+.target :is(.house-sign,.farm-sign).at-risk {background-color:var(--drought);color:var(--pin-ink)}
 .farm-sign svg {width:22px;height:22px;stroke-width:2.2}
 .target[aria-pressed=true] :is(.house-sign,.crossing) {
   background-color:var(--flag);color:var(--flag-ink);--rim:var(--flag-rim);
@@ -224,9 +237,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .site[aria-pressed=true] .site-action,.home b {background:var(--pin-ink);color:var(--flag-bright)}
 .field .risk.dry {background:var(--drought);color:var(--pin-ink)}
 .home .flood-warning,.field .risk.flood {background:var(--flood);color:var(--flood-ink)}
+.home .flood-warning.at-risk {background:var(--drought);color:var(--pin-ink)}
 .home .flood-warning svg {stroke-width:3.5}
 .home .flood-warning + b,.field .risk + .risk {left:0;right:auto}
-.field .r2::after {content:"";position:absolute;bottom:0;width:9px;height:2px;border-radius:2px;background:currentColor}
 .target:focus-visible {outline:2px solid white;outline-offset:0;box-shadow:0 0 0 4px #071512;border-radius:12px}
 @media(hover:hover) {
   .target:hover > :first-child {box-shadow:0 0 0 2px var(--flag-rim),0 2px 7px #041512d9}
@@ -248,7 +261,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .live-sign[data-sign=crop] {background-color:var(--leaf);color:var(--pin-ink)}
 .live-sign[data-sign=dry] {background-color:var(--drought);color:var(--pin-ink);--rim:var(--paper)}
 .live-sign:is([data-sign=flood],[data-sign$=Warning]) {background-color:var(--flood)}
-.live-sign:is([data-sign=lost],[data-sign=lostHome],[data-sign=withered]) {background-color:#8e4127}
+.live-sign:is([data-sign=lost],[data-sign=lostHome],[data-sign=withered]) {z-index:1;background-color:#8e4127}
 .live-sign[data-sign=saved] {z-index:1;background-color:#a8ffea;color:#103a34}
 #now {filter:drop-shadow(0 0 1px #221a08)}
 :focus-visible {outline:3px solid #111;box-shadow:0 0 0 6px #fff}

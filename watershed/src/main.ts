@@ -3,7 +3,7 @@ import { liveDetail } from "./view/liveDetail.ts";
 import { contacts } from "./view/high-water/contact.ts";
 import { createLand } from "./view/filmLand.ts";
 import { returnLight, surfaceRecipe } from "./view/sunbreak.ts";
-import { action, change, valid, type Start, type Plan } from "./reach/plan.ts";
+import { action, change, outlook, valid, type Start, type Plan } from "./reach/plan.ts";
 import type { State } from "./reach/season.ts";
 import { historyFor, save } from "./reach/calendar.ts";
 import { buildDam } from "./view/dam.ts";
@@ -165,34 +165,35 @@ const targets = createTargets(
     if (!game || !interactive || game.mode !== "planning" || starting) return;
     if (kind === "field") {
       const risk = level.sites.find((s) => s.id === plan.site)?.fields[id];
-      if (!risk) hud.notice("Choose a crossing to preview water at this field");
-      else
-        hud.notice(
-          [["", "May dry", "Long dry spell"][risk.dry], ["", "May flood", "Prolonged flooding"][risk.flood]]
-            .filter(Boolean)
-            .join(" · ") || "Steady moisture expected",
-        );
+      const cause = [risk?.dry && "drought", risk?.flood && "flooding"].filter(Boolean).join(" or ");
+      hud.notice(
+        !risk ? "Choose a crossing to preview water at this field"
+          : ["No trouble forecast", "At risk from " + cause, "Likely lost to " + cause][outlook(level, plan, kind, id)],
+      );
       return;
     }
     const next = change(level, plan, kind, id);
     if (next === plan) {
-      hud.notice("Lower a home to free a foundation");
+      hud.notice(["Should stay dry", "Might flood", "Likely to flood"][outlook(level, plan, "home", id)] + " · To raise it, lower another home");
       return;
     }
     plan = next;
     hud.plan(plan);
     targets.refresh(plan, game);
-    if (kind === "site" && plan.site !== null) {
-      hud.notice("Water held until autumn");
-    }
     if (kind === "home") {
-      const h = level.homes[id];
+      const raised = plan.raised.includes(id);
+      const state = outlook(level, plan, kind, id);
       hud.notice(
-        (plan.raised.includes(id) ? "Raised 1 m" : "Lowered") +
-          " · " +
-          (h.mark >= 4 ? "Past flood" : "Low mark") +
-          (h.standing ? " for " + h.standing * 3 + "+ seconds" : ""),
+        raised ? "Raised 1 m · " + ["Should stay dry", "A long flood could still reach it"][state]
+          : "Back on the ground · " + ["Should stay dry", "Might flood", "Likely to flood"][state],
       );
+    } else if (plan.site !== null) {
+      const count = (state: number) => {
+        const homes = level.homes.filter((h) => outlook(level, plan, "home", h.id) === state).length;
+        const fields = level.farms.filter((_, i) => outlook(level, plan, "field", i) === state).length;
+        return `${homes} home${homes === 1 ? "" : "s"}, ${fields} field${fields === 1 ? "" : "s"}`;
+      };
+      hud.notice(`Likely lost: ${count(2)}\nAt risk: ${count(1)}`);
     }
   },
   (c) => heightAt(c.x, c.y),
@@ -288,7 +289,7 @@ function showGame(g: State) {
   }
   if (game && g.sandbags < game.sandbags) {
     const home = g.homes.find((h) => h.sandbag && !game!.homes[h.id].sandbag);
-    if (home) hud.notice("Sandbags at the " + home.name + " home");
+    if (home) hud.notice(`Sandbags laid at a threatened home · ${g.sandbags || "None"} left`);
   }
   game = g;
   gameReceived = performance.now();
@@ -414,13 +415,17 @@ function workerSim() {
   return send;
 }
 
-// Keep the play area above the cloud bank at every aspect ratio.
+// Keep the play area above the cloud bank at every aspect ratio, and the
+// numbered losses above the result once the year ends.
+const recap = document.getElementById("recap")!;
+let recapHeight = 0, lift = 0;
+new ResizeObserver(() => (recapHeight = recap.offsetHeight)).observe(recap);
 function frameView() {
   camera.setViewOffset(
     innerWidth,
     innerHeight,
     0,
-    Math.min(innerHeight * 0.12, innerHeight < 490 ? 30 : 60),
+    Math.min(innerHeight * 0.12, innerHeight < 490 ? 30 : 60) + lift,
     innerWidth,
     innerHeight,
   );
@@ -519,6 +524,11 @@ renderer.setAnimationLoop(() => {
     focus.update(dt);
     controls.target.x = THREE.MathUtils.clamp(controls.target.x, -half, half);
     controls.target.z = THREE.MathUtils.clamp(controls.target.z, -half, half);
+  }
+  const above = recapHeight * 0.45;
+  if (Math.abs(above - lift) > 0.1) {
+    lift = matchMedia("(prefers-reduced-motion: reduce)").matches ? above : THREE.MathUtils.damp(lift, above, 4, dt);
+    frameView();
   }
   let overflow = false;
   if (game)

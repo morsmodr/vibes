@@ -323,7 +323,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
 
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   type Site = { group: THREE.Group; sign: ReturnType<typeof locator> };
-  function locate({ group, sign }: Site, kind: Sign, top: number, size: number) {
+  function locate({ group, sign }: Site, kind: Sign, top: number, size: number, order = "") {
     const pixel = 2 * camera.position.distanceTo(group.position) / (innerHeight * camera.projectionMatrix.elements[5]);
     const opacity = kind === "home" ? THREE.MathUtils.smoothstep(pixel, 0.14, 0.23) : 1;
     sign.visible = opacity > 0;
@@ -335,6 +335,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
       el.innerHTML = icon(glyphs[kind]);
       sign.kind = kind;
     }
+    if (el.dataset.order !== order) el.dataset.order = order;
     el.style.opacity = String(opacity);
     el.style.width = Math.round(size) + "px";
   }
@@ -361,9 +362,12 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
       candidate?.geometry.dispose();
       candidate = buildField(f);
     },
-    update({ farms, homes: houses, mode }: State, dt: number, rescued?: ReadonlyMap<number, Loss>, raised:number[]=[]) {
+    update({ farms, homes: houses, mode, losses }: State, dt: number, rescued?: ReadonlyMap<number, Loss>, raised:number[]=[]) {
       const ease = still.matches ? 1 : 1 - Math.exp(-dt * 5);
       smoke ??= chimneySmoke(scene, houses.length);
+      // At the end each lost place carries its number in the list of losses.
+      const order = ({ x, y }: { x: number; y: number }) =>
+        mode === "over" ? String(losses.findIndex((l) => l.x === x && l.y === y) + 1 || "") : "";
       for (const h of houses) {
         const site = homes[h.id] ??= addHome(h);
         const lift=site.lift(mode==="planning"?raised.includes(h.id):h.raised,dt);
@@ -392,7 +396,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
           : bags ? (warning ? "bagsWarning" : "bags")
           : warning ? "homeWarning" : "home";
         const size = saved ? 32 : h.loss ? 24 : bags ? 22 + site.placed * 10 : warning ? 22 : 18;
-        if (mode !== "planning") locate(site, kind, Math.max(ROOF + lift + 0.34, depth), size);
+        if (mode !== "planning") locate(site, kind, Math.max(ROOF + lift + 0.34, depth), size, order(h));
       }
       farms.forEach((f, i) => {
         const site = fields[i] ??= addField(f);
@@ -402,7 +406,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         // Planning uses the projected, collision-aware field buttons.
         if (mode !== "planning") {
           const sign = f.state === "dead" ? lost : f.state === "flooded" ? "flood" : f.state === "dry" ? "dry" : "crop";
-          locate(site, sign, depth + 0.68, 26);
+          locate(site, sign, depth + 0.68, 26, order(f));
         }
       });
     },

@@ -15,7 +15,7 @@ BLENDER = APP / "MacOS" / "Blender"
 def idle():
     # Avoid EEVEE/Cycles overlapping the main team's gameplay measurements.
     processes = subprocess.check_output(["ps", "-axo", "args"], text=True)
-    if any(name in line for line in processes.splitlines() if "grep" not in line for name in ("metrics/run.ts", "metrics/playtest", "npm run metrics", "metrics/benchmark")):
+    if any(name in line for line in processes.splitlines() if "grep" not in line for name in ("metrics/run.ts", "checks/playtest", "npm run metrics", "metrics/benchmark")):
         raise SystemExit("Gameplay measurement active. Retry after it finishes.")
 
 

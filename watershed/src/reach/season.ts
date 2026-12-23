@@ -3,7 +3,7 @@ import { updateFarms, type Farm } from "../farms.ts";
 import { DT } from "../game.ts";
 import type { Loss } from "../contract.ts";
 import { HOME, RULE_STEPS, SANDBAGS, SEASON_STEPS } from "../tuning.ts";
-import { phaseAt, rainAt, SEASONS, WEATHER } from "../weather.ts";
+import { phaseAt, rainAt, SEASON_SECONDS, SEASONS, WEATHER } from "../weather.ts";
 import { withSurveyKernel } from "../sim.ts";
 import { act, createYear, N, STEPS_PER_RUN_SECOND, type YearRun } from "../year.ts";
 import { couple, type PlayableWater } from "./year.ts";
@@ -144,7 +144,8 @@ export function advance(run: Run, count: number, sample?: (run: Run) => void) {
     if (run.played % RULE_STEPS) continue;
     const end = run.played % SEASON_STEPS === 0;
     g.time = run.played / STEPS_PER_RUN_SECOND;
-    const season = SEASONS[g.season].toLowerCase();
+    // A storm can cover a field after drought killed it, so say which came first.
+    const season = (g.time - g.season * SEASON_SECONDS <= SEASON_SECONDS / 2 ? "early " : "late ") + SEASONS[g.season].toLowerCase();
     for (const f of g.farms) {
       if (f.cause) continue;
       const earned = updateFarms(sim, [f], seconds, weather.dryness);
@@ -156,12 +157,12 @@ export function advance(run: Run, count: number, sample?: (run: Run) => void) {
           x: f.x,
           y: f.y,
           atSec: g.time,
-          reason: `The ${f.name} field ${f.cause} in ${season}.`,
+          reason: `Field ${f.cause === "withered" ? "dried out" : "under water too long"} in ${season}`,
         });
     }
     for (const h of g.homes) {
       if (!exposure(h, waterOnHome(h, N, sim.depth), end)) continue;
-      const reason = `Water stayed above the ${h.name} ${h.raised ? "raised " : ""}doorstep in ${season}.`;
+      const reason = `${h.raised ? "Raised home" : "Home"} flooded in ${season}`;
       h.loss = { atSec: g.time, reason };
       g.losses.push({ kind: "home", x: h.x, y: h.y, ...h.loss });
     }

@@ -1,5 +1,5 @@
 import { Vector3, type Camera } from "three/webgpu";
-import { centre, type Level, type Plan, type Cell } from "../reach/plan.ts";
+import { centre, outlook, type Level, type Plan, type Cell } from "../reach/plan.ts";
 import type { State } from "../reach/season.ts";
 import { icon } from "./icons.ts";
 
@@ -64,7 +64,7 @@ export function createTargets(
         inside = "";
       if (kind === "home") {
         const h = level.homes[id],
-          risk = chosen?.houses.includes(id);
+          state = outlook(level, plan, kind, id);
         // Four 7.5 cm survey bands reach the ordinary 30 cm doorway.
         // The historic waves stay visible even when the foundation is raised.
         const reached = h.mark >= 4;
@@ -78,13 +78,13 @@ export function createTargets(
           h.mark ? history + " (" + mark + ")" : history,
           h.standing ? 3 * h.standing + "+ seconds standing" : "",
           h.above + " m above water",
-          risk ? "Forecast flood risk" : "",
+          ["", "At risk of flooding", "Likely to flood"][state],
         ].filter(Boolean).join(" · ");
-        const duration = h.standing
+        const duration = h.standing && !selected
           ? `<span class="duration" style="width:${Math.min(24, h.standing * 3)}px"></span>`
           : "";
-        inside = `<span class="house-sign${reached ? " high-water" : ""}">${icon(glyph)}${duration}</span>` +
-          (risk ? `<b class="flood-warning">${icon("warning")}</b>` : "") + (selected ? `<b>${icon("lift")}</b>` : "");
+        inside = `<span class="house-sign${["", " at-risk", " high-water"][state]}">${icon(glyph)}${duration}</span>` +
+          (state === 2 || (selected && state) ? `<b class="flood-warning${state === 1 ? " at-risk" : ""}">${icon("warning")}</b>` : "") + (selected ? `<b>${icon("lift")}</b>` : "");
       } else if (kind === "site") {
         const site = level.sites.find((s) => s.id === id)!;
         const action = selected ? "Remove dam" : chosen ? "Move dam here" : "Build dam here";
@@ -93,13 +93,13 @@ export function createTargets(
         inside = `<span class="crossing">${icon("dam")}</span><span class="site-action">${icon(badge)}</span>`;
       } else {
         label = g.farms[id].name + " field";
-        inside = `<span class="farm-sign">${icon("plant")}</span>`;
+        inside = `<span class="farm-sign${["", " at-risk", " doomed"][outlook(level, plan, "field", id)]}">${icon("plant")}</span>`;
         if (field) {
           const { dry, flood } = field;
           label += " · " + ["No", "Some", "High"][dry] + " drying risk";
           label += " · " + ["No", "Some", "High"][flood] + " flood risk";
-          if (dry) inside += `<span class="risk dry r${dry}">${icon("sun")}</span>`;
-          if (flood) inside += `<span class="risk flood r${flood}">${icon("waves")}</span>`;
+          if (dry) inside += `<span class="risk dry">${icon("sun")}</span>`;
+          if (flood) inside += `<span class="risk flood">${icon("waves")}</span>`;
         }
       }
       // Leave unchanged markers in place so their motion survives a second choice.
