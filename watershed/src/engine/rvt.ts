@@ -343,6 +343,8 @@ export function createPlayableRvtMaterial(
 export function createRangesRvtMaterial(
   cache: TerrainRvtCache,
   liveWet: THREE.Node<"float">,
+  /** Slopes and tone of relief finer than the cache's texels. */
+  grain: THREE.Node<"vec3"> = vec3(0),
 ): THREE.MeshStandardNodeMaterial {
   const inner = cache.layers[0];
   const outer = cache.layers[1];
@@ -378,12 +380,12 @@ export function createRangesRvtMaterial(
 
   const rockMask = smoothstep(0.08, 0.35, normalWorldGeometry.y.oneMinus());
   const stormMul = mix(float(1), storm.mul(-0.32).add(1), rockMask);
-  const pigment = albedoSample.rgb.mul(albedoSample.rgb).mul(4.0).mul(liveWet.mul(-0.47).add(1)).mul(stormMul);
+  const pigment = albedoSample.rgb.mul(albedoSample.rgb).mul(4.0).mul(liveWet.mul(-0.47).add(1)).mul(stormMul).mul(grain.z.add(1));
   const roughness = albedoSample.a.max(0.32);
   const pores = normalSample.a.max(0.35);
 
   const wallNormal = computeWallNormal();
-  const normalDelta = normalSample.rgb.mul(2.0).sub(1.0);
+  const normalDelta = normalSample.rgb.mul(2.0).sub(1.0).add(vec3(grain.x, 0, grain.y));
   const finalNormal = normalize(wallNormal.add(normalDelta));
 
   const incident = applySurfaceLighting(basin ? groundLight.mul(vec3(0.81, 0.96, 1.13)) : groundLight);

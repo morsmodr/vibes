@@ -60,9 +60,17 @@ export function sampleSubmerged(sheet: THREE.DataTexture | undefined, riverbed?:
   // uses the full portable budget of sixteen sampled textures.
   const live = smoothstep(0.014, 0.19, varying(d));
   if (!riverbed) return live;
-  // The first two outer rows still sample individual edge cells. Blend
-  // into the continuing channel as the rows fan out to a shared control.
-  return mix(live, riverbed, smoothstep(last / 2, last / 2 + 6, p.x.abs().max(p.z.abs())));
+  // Past the last playable row the drawn channel, not the solver's flooded
+  // receiving floor, says where the bed is.
+  return mix(live, riverbed, smoothstep(last / 2 - 16, last / 2 - 11, p.x.abs().max(p.z.abs())));
+}
+
+// The bed just past the map is only as wet as the last playable row beside
+// it, so a thin stream does not turn dark as it crosses. A few cells on, the
+// drawn channel runs full. `wet` fades out over the same nine cells.
+export function soaked(wet: THREE.Node<"float">, submerged: THREE.Node<"float">, beyond?: THREE.Node<"float">) {
+  const full = submerged.mul(0.82);
+  return wet.max(beyond ? full.min(wet.add(smoothstep(0, 9, beyond))) : full);
 }
 
 function evalGroundSurface(
@@ -72,13 +80,16 @@ function evalGroundSurface(
   contact: THREE.Node<"float"> | undefined,
   sheet: THREE.DataTexture | undefined,
   forRvtBake: boolean,
+  besideCache = forRvtBake,
 ) {
   const p = positionWorld, n = normalWorldGeometry;
   // RVT bakes must be strictly clear-sky (storm = 0) so scissored patches during rain
   // never double-darken or leave permanent storm scars after the weather clears.
   const stormFactor = forRvtBake ? float(0) : storm;
-  const close = forRvtBake
-    ? (beyond ? smoothstep(145, 520, length(p.xz)).oneMinus() : float(0.95))
+  // A cache holds one strength of grain for every distance. Land drawn next
+  // to one uses that same strength, or their border shows as a line.
+  const close = besideCache
+    ? (beyond ? smoothstep(145, 520, length(p.xz)).oneMinus().min(0.95) : float(0.95))
     : smoothstep(145, 520, length(p.sub(cameraPosition))).oneMinus();
   const exposure = reliefAttribute("exposure");
   const turf = attribute("color", "vec3");
@@ -86,8 +97,9 @@ function evalGroundSurface(
   // finer layers independently so their repeat axes never line up.
   const axis = vec2(p.x.mul(0.8).sub(p.z.mul(0.6)), p.x.mul(0.6).add(p.z.mul(0.8)));
   const basinUV = axis.mul(0.0024).add(uniform(new THREE.Vector2((key % 97) / 97, (key % 31) / 31)));
-  // Keep the outer rock and the edge shared with the range untouched.
-  const border = uv().sub(0.5).abs();
+  // Both sides of the map's edge share this material, so nothing about the
+  // ground itself changes there. Only per-vertex weathering tapers to the rim.
+  const border = beyond ? vec2(0) : uv().sub(0.5).abs();
   // Filter out cell-scale jitter before interpolating the warp. Pack the
   // warp, dry interior or downstream bed, and breeze into one varying to
   // stay well inside WebGPU's inter-stage location budget.
@@ -99,7 +111,7 @@ function evalGroundSurface(
   ));
   const submerged = sampleSubmerged(sheet, beyond ? broad.z : undefined);
   if (sheet || beyond) {
-    if (!forRvtBake) wet = wet.max(submerged.mul(0.82));
+    if (!forRvtBake) wet = soaked(wet, submerged, beyond);
     shore = shore.max(submerged);
   }
   const valley = broad.xy;
@@ -125,9 +137,8 @@ function evalGroundSurface(
   // One filtered sample supplies both grit on rock and loose river shingle.
   const chip = texture(fractures, axis.add(valley.mul(16)).mul(0.163).add(vec2(noise, grain).mul(0.36)));
   const patch = noise.mul(0.44).add(grain.mul(0.26)).add(slab.a.sub(0.5).mul(0.09));
-  const dry = beyond ? float(0) : broad.z
-    .mul(wet.max(shore).oneMinus()).mul(smoothstep(1.8, 4, p.y));
-  const profile = beyond ? float(0) : reliefAttribute("shoulder");
+  const dry = wet.max(shore).oneMinus().mul(smoothstep(1.8, 4, p.y));
+  const profile = beyond ? float(0) : reliefAttribute("shoulder").mul(broad.z);
   // Dry shoulders shed soil. Sheltered hollows carry meadow farther
   // up the same grade, so neighbouring slopes need not all end in rock.
   const hills = dry.mul(smoothstep(12, 28, p.y.add(profile.mul(5))).oneMinus());
@@ -158,7 +169,7 @@ function evalGroundSurface(
   const tint = mix(vec3(0.49, 0.698, 0.9), vec3(1.04, 0.944, 0.89), sheltered);
   // Let the finer texture follow soil exposure. Keep the cellular
   // pattern of the pebbles out of the continuous turf.
-  const blades = beyond ? reliefMap : texture(field, axis.mul(vec2(0.036, 0.051)).add(valley.mul(0.53)).add(noise.mul(0.17)));
+  const blades = texture(field, axis.mul(vec2(0.036, 0.051)).add(valley.mul(0.53)).add(noise.mul(0.17)));
   const flecks = blades.a.sub(0.5).mul(0.82).add(grain.mul(0.59)).add(blades.r.sub(0.5).mul(0.46)).sub(0.036);
   const sward = vec3(0.152, 0.261, 0.094).mul(shelter.mul(-0.37).add(1.05).max(0.51));
   const grass = mix(turf, sward, meadow.mul(0.68)).mul(mix(vec3(1), tint.mul(flecks.add(1)), close));
@@ -207,7 +218,7 @@ function evalGroundSurface(
   if (beyond) {
     // As scree disappears into the distance, keep rock faces readable
     // with wider erosional cuts. Reuse the broad map's filtered slopes.
-    const outer = smoothstep(3, 57, beyond);
+    const outer = smoothstep(70, 250, beyond);
     const grade = n.y.oneMinus();
     const gradeMask = smoothstep(0.04, 0.41, grade.add(grain.mul(0.27)));
     const gully = reliefMap.a.sub(0.5);
@@ -260,7 +271,7 @@ function evalGroundSurface(
     const faceWash = mix(vec3(1.1, 1.04, 0.97), vec3(0.56, 0.47, 0.54), split);
     land = land.mul(mix(vec3(1), faceWash, strength.mul(scarp)));
     let slope = edge.mul(exposed).mul(0.98);
-    if (!beyond) {
+    {
       // Vertical joints break both the colour and the normal. The same
       // dip carries surviving fragments around bends and across the river.
       const fracture = wash.mul(0.69).add(spur.mul(0.85)).add(slab.a.sub(0.5).mul(0.49)).add(noise.mul(0.31));
@@ -283,11 +294,12 @@ function evalGroundSurface(
     land = land.mul(recess.mul(scarp).mul(-0.28).add(1))
       .mul(mix(vec3(1), vec3(0.61, 0.74, 0.89), gully));
   }
-  if (!basin && beyond) {
+  if (!basin) {
     // Old snow extends below the snowline in sheltered gullies.
     const collect = p.y.add(recess.mul(54)).add(wash.mul(28))
       .sub(n.y.oneMinus().mul(51)).sub(n.x.mul(11)).add(grain.mul(22));
-    const frost = smoothstep(56, 75, collect).mul(smoothstep(34, 62, p.y)).mul(smoothstep(5, 42, beyond));
+    const frost = smoothstep(56, 75, collect).mul(smoothstep(34, 62, p.y))
+      .mul(beyond ? smoothstep(20, 130, beyond).mul(0.45).add(0.55) : float(0.55));
     const drift = vec3(0.84, 0.92, 1.0).mul(runnel.a.mul(0.52).add(0.8));
     land = mix(land, drift, frost.mul(0.91));
     detail = detail.mul(frost.mul(-0.57).add(1));
@@ -297,7 +309,11 @@ function evalGroundSurface(
   const sedimentMaps = debris(valley);
   const { dirt, fineGrain } = sedimentMaps;
   const rocky = smoothstep(0.06, 0.36, n.y.oneMinus().add(noise.mul(0.44)).add(bedrock.tone.mul(0.39)));
-  const bare = rocky.max(smoothstep(15, 36, p.y).mul(basin ? 0.78 : 0.46));
+  // Sand and rubble settle on a flat mesa top. The bedded rock only shows
+  // where the ground falls away, or its grain runs across the cap like wood.
+  const shedding = basin ? smoothstep(0.03, 0.2, n.y.oneMinus().add(noise.mul(0.12))) : float(1);
+  const settled = basin ? smoothstep(9, 18, p.y).mul(shedding.oneMinus()) : float(0);
+  const bare = rocky.mul(settled.mul(-0.88).add(1)).max(smoothstep(15, 36, p.y).mul(basin ? 0.78 : 0.46).mul(shedding));
   const rugged = bedrock.tone.mul(2.14).add(1.05).clamp(0.23, 1.65);
   const benchRock = smoothstep(0.038, 0.21, n.y.oneMinus().add(noise.mul(0.21)).add(dirt.b.mul(0.21)));
   const bankRock = smoothstep(3, 13, p.y).oneMinus().mul(benchRock.max(shore)).mul(close);
@@ -320,13 +336,13 @@ function evalGroundSurface(
   land = mix(land, barRock.mul(rugged), bankRock.mul(0.63));
   const striation = smoothstep(0.18, 0.62, n.y.oneMinus()).mul(smoothstep(5, 17, p.y));
   const joints = mix(float(1), rugged, striation.mul(0.91));
-  const soilDetail = forRvtBake
-    ? (beyond ? float(0) : bare.oneMinus().mul(0.82))
+  const soilDetail = besideCache
+    ? bare.oneMinus().mul(0.82)
     : bare.oneMinus().mul(smoothstep(47, 153, length(p.sub(cameraPosition))).oneMinus());
   land = land.mul(joints).mul(fineGrain.b.mul(1.43).add(1).clamp(0.46, 1.65).sub(1).mul(soilDetail).add(1));
   detail = detail.mul(0.54).add(mix(pebble, bedrock.slope, bare));
   detail = detail.add(vec3(fineGrain.r, 0, fineGrain.g).mul(soilDetail.mul(1.24)));
-  if (basin && detailed && !beyond) {
+  if (basin && detailed) {
     // Dark mineral trails follow long fractures. A gully collects
     // more runoff than the shoulder, with fresh, pale spalls at its sides.
     const wall = scarp.mul(dry);
@@ -352,8 +368,7 @@ function evalGroundSurface(
     // its margins. Leave the wet edge and the tree line alone.
     const flat = smoothstep(0.78, 0.98, n.y)
       .mul(smoothstep(5, 13, p.y).oneMinus())
-      .mul(smoothstep(0.02, 0.28, shore.max(wet)).oneMinus())
-      .mul(smoothstep(0.425, 0.5, border.x.max(border.y)).oneMinus());
+      .mul(smoothstep(0.02, 0.28, shore.max(wet)).oneMinus());
     const sheet = wash
       .add(spur.mul(0.81))
       .add(noise.mul(0.24))
@@ -381,7 +396,7 @@ function evalGroundSurface(
   const faceNormal = normalize(cross(dFdx(p), dFdy(p)));
   const wallNormal = normalize(mix(normal, faceNormal.mul(dot(faceNormal, n).sign()), scarp.mul(0.49)));
   const tangent = detail.sub(wallNormal.mul(dot(wallNormal, detail)));
-  const mapped = beyond ? null : surfaces(bedrock, sedimentMaps);
+  const mapped = surfaces(bedrock, sedimentMaps);
   const saturation = forRvtBake ? float(0) : wet.max(stain).max(rock.mul(stormFactor));
   const incident = basin ? groundLight.mul(vec3(0.81, 0.96, 1.13)) : groundLight;
   let pores: THREE.Node<"float"> = float(1);
@@ -395,10 +410,9 @@ function evalGroundSurface(
     const rockShare = smoothstep(0.13, 0.77, bare.add(wall.g.sub(earth.g).mul(0.78)).sub(meadow.mul(0.45)));
     const albedo = mix(soil, cliff, rockShare);
     const scan = mix(earth, wall, rockShare);
-    const coverage = smoothstep(0.47, 0.5, border.x.max(border.y)).oneMinus();
-    const pigment = mix(vec3(1), albedo, coverage.mul(basin ? 0.29 : 0.32));
+    const pigment = mix(vec3(1), albedo, basin ? 0.29 : 0.32);
     land = land.mul(Fn((builder) => (packed(builder) ? vec3(1) : pigment))());
-    const cavities = mix(float(1), scan.b.add(rockShare.oneMinus().mul(0.36)).clamp(0.35, 1), coverage);
+    const cavities = scan.b.add(rockShare.oneMinus().mul(0.36)).clamp(0.35, 1);
     pores = Fn((builder) => (packed(builder) ? bare.mul(-0.11).add(1) : cavities))();
     roughness = mix(Fn((builder) => (packed(builder) ? float(0.82) : scan.r))(), 0.42, saturation.mul(0.81)).max(
       0.32,
@@ -414,7 +428,7 @@ function evalGroundSurface(
     const foliage = basin ? quiet.mul(contact ?? float(0)).mul(1.65) : meadow.mul(bare.oneMinus());
     const sheen = wave.mul(foliage).mul(cover.oneMinus()).mul(daylight.mul(sunshine).add(.22));
     land = land.mul(sheen.mul(vec3(.42,.38,.14)).add(1));
-    land = mix(land,vec3(.125,.071,.031).mul(variation),cover.mul(.58));
+    land = mix(land,(basin ? vec3(.125,.071,.031) : vec3(.088,.079,.041)).mul(variation),cover.mul(basin ? .58 : .5));
     const edge = integrated ? smoothstep(0.445, 0.5, border.x.max(border.y)).oneMinus() : float(1);
     land = land.mul(site.g.mul(edge).mul(-.66).add(1)).mul(site.r.mul(edge).mul(-.37).add(1));
     bounce = land.mul(basin ? vec3(.16,.075,.043) : vec3(.046,.063,.080))
@@ -471,9 +485,9 @@ export function groundRvtBake(
 }
 
 // Shading only. The surface used for picking and flow stays at the simulated height.
-export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">, sheet: THREE.DataTexture | undefined = filmSheet) {
+export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">, sheet: THREE.DataTexture | undefined = filmSheet, besideCache = false) {
   const { base, pigment, incident, normalWorld, roughness, pores, bounce, saturation, mapped } =
-    evalGroundSurface(wet, shore, beyond, contact, sheet, false);
+    evalGroundSurface(wet, shore, beyond, contact, sheet, false, besideCache);
   const viewNormal = transformNormalToView(normalWorld);
   const kind = beyond ? "ranges" : "terrain";
   if(mapped || (integrated && beyond)){

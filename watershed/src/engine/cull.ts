@@ -206,18 +206,12 @@ export class CompactedMeshIndex {
       }
     }
 
-    let maskChanged = this.showingFull;
-    if (!maskChanged) {
-      for (let i = 0; i < curMask.length; i++) {
-        if (
-          curMask[i] !== this.lastMask[i] ||
-          curNearMask[i] !== this.lastNearMask[i] ||
-          curShadowMask[i] !== this.lastShadowMask[i]
-        ) {
-          maskChanged = true;
-          break;
-        }
-      }
+    // Each list is rewritten and uploaded only when its own sectors change.
+    let nearChanged = this.showingFull, farChanged = this.showingFull, plainChanged = this.showingFull;
+    for (let i = 0; i < curMask.length; i++) {
+      if (curNearMask[i] !== this.lastNearMask[i]) nearChanged = true;
+      if (curShadowMask[i] !== this.lastShadowMask[i]) farChanged = true;
+      if ((curMask[i] & ~curNearMask[i] & ~curShadowMask[i]) !== (this.lastMask[i] & ~this.lastNearMask[i] & ~this.lastShadowMask[i])) plainChanged = true;
     }
     const camShiftSq =
       (camX - this.lastSortCamX) ** 2 +
@@ -225,7 +219,8 @@ export class CompactedMeshIndex {
       (camZ - this.lastSortCamZ) ** 2;
     const needSort = this.frontToBack && camShiftSq > 576;
 
-    if (!maskChanged && !needSort) {
+    if (needSort) nearChanged = farChanged = plainChanged = true;
+    if (!nearChanged && !farChanged && !plainChanged) {
       return {
         nearIndices: nearGeo.drawRange.count,
         farIndices: farGeo.drawRange.count,
@@ -236,44 +231,51 @@ export class CompactedMeshIndex {
     }
 
     if (this.frontToBack) {
-      if (nearOrder.length > 1) nearOrder.sort((a, b) => distSq[a] - distSq[b]);
-      if (farOrder.length > 1) farOrder.sort((a, b) => distSq[a] - distSq[b]);
-      if (farNoShadowOrder.length > 1) farNoShadowOrder.sort((a, b) => distSq[a] - distSq[b]);
-      this.lastSortCamX = camX;
-      this.lastSortCamY = camY;
-      this.lastSortCamZ = camZ;
+      if (nearChanged && nearOrder.length > 1) nearOrder.sort((a, b) => distSq[a] - distSq[b]);
+      if (farChanged && farOrder.length > 1) farOrder.sort((a, b) => distSq[a] - distSq[b]);
+      if (plainChanged && farNoShadowOrder.length > 1) farNoShadowOrder.sort((a, b) => distSq[a] - distSq[b]);
+      if (needSort || this.showingFull) {
+        this.lastSortCamX = camX;
+        this.lastSortCamY = camY;
+        this.lastSortCamZ = camZ;
+      }
     }
 
     const src = this.sourceIndices;
     const nearDst = this.liveIndices;
-    let nearOut = 0;
-    for (let i = 0; i < nearOrder.length; i++) {
-      const bk = this.buckets[nearOrder[i]];
-      nearDst.set(src.subarray(bk.start, bk.start + bk.count), nearOut);
-      nearOut += bk.count;
+    let nearOut = nearGeo.drawRange.count, farOut = farGeo.drawRange.count;
+    if (nearChanged) {
+      nearOut = 0;
+      for (let i = 0; i < nearOrder.length; i++) {
+        const bk = this.buckets[nearOrder[i]];
+        nearDst.set(src.subarray(bk.start, bk.start + bk.count), nearOut);
+        nearOut += bk.count;
+      }
+      nearGeo.setDrawRange(0, nearOut);
+      if (nearOut > 0) {
+        this.indexAttr.clearUpdateRanges();
+        this.indexAttr.addUpdateRange(0, nearOut);
+        this.indexAttr.needsUpdate = true;
+      }
     }
-    nearGeo.setDrawRange(0, nearOut);
-    if (nearOut > 0) {
-      this.indexAttr.clearUpdateRanges();
-      this.indexAttr.addUpdateRange(0, nearOut);
-      this.indexAttr.needsUpdate = true;
+    if (farChanged) {
+      farOut = 0;
+      for (let i = 0; i < farOrder.length; i++) {
+        const bk = this.buckets[farOrder[i]];
+        farLive.set(src.subarray(bk.start, bk.start + bk.count), farOut);
+        farOut += bk.count;
+      }
+      farGeo.setDrawRange(0, farOut);
+      if (farOut > 0) {
+        farIndexAttr.clearUpdateRanges();
+        farIndexAttr.addUpdateRange(0, farOut);
+        farIndexAttr.needsUpdate = true;
+      }
     }
 
-    let farOut = 0;
-    for (let i = 0; i < farOrder.length; i++) {
-      const bk = this.buckets[farOrder[i]];
-      farLive.set(src.subarray(bk.start, bk.start + bk.count), farOut);
-      farOut += bk.count;
-    }
-    farGeo.setDrawRange(0, farOut);
-    if (farOut > 0) {
-      farIndexAttr.clearUpdateRanges();
-      farIndexAttr.addUpdateRange(0, farOut);
-      farIndexAttr.needsUpdate = true;
-    }
-
-    let farNoShadowOut = 0;
-    if (unshadowedFar) {
+    let farNoShadowOut = unshadowedFar ? unshadowedFar.geo.drawRange.count : 0;
+    if (unshadowedFar && plainChanged) {
+      farNoShadowOut = 0;
       for (let i = 0; i < farNoShadowOrder.length; i++) {
         const bk = this.buckets[farNoShadowOrder[i]];
         unshadowedFar.live.set(src.subarray(bk.start, bk.start + bk.count), farNoShadowOut);

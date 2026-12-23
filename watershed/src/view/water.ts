@@ -8,6 +8,9 @@ import { lightPalette, optics } from "./materials.ts";
 import { basin } from "./place.ts";
 import * as THREE from "three/webgpu";
 import { extendWater } from "./downstream.ts";
+import { plungeMist } from "./mist.ts";
+import { surveyed } from "./threads.ts";
+import { pad } from "../reach/domain.ts";
 import { attribute, clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, mix, normalize, positionLocal, positionWorld, pow, reflect, select, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
 import { treeCover } from "./reflection.ts";
 import { gridGeometry } from "./land.ts";
@@ -40,7 +43,6 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   const width = int(n + 2 * apron);
   const [x, y] = clampXY(i.mod(width).sub(apron), i.div(width).sub(apron));
   const outside = positionLocal.x.abs().max(positionLocal.z.abs()).sub((n - 1) * cell / 2).max(0);
-  const reach = varying(source ? source.y : outside.div(Math.max(1, apron) * cell));
   const d = depthAt(x, y);
   const ground = textureLoad(terrainTex, ivec2(x, y)).r;
   const center = ground.add(d);
@@ -78,7 +80,41 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   const offset = select(d.greaterThan(0.06), corrected, bankLevel);
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true });
   material.positionNode = vec3(positionLocal.x, ground.add(offset).add(positionLocal.y), positionLocal.z);
-  const vDepth = varying(offset);
+  // Past the map the solver spreads each river thinly over a receiving floor,
+  // while the drawn bed stays a channel. Deepen only its optics, gradually,
+  // so the river does not change colour along a straight line.
+  const beyondMap = outlets
+    ? smoothstep((n - 1) / 2 - 40, (n - 1) / 2 + 14, positionLocal.x.abs().max(positionLocal.z.abs()).div(cell))
+    : float(0);
+  const deepen = (h: THREE.Node<"float">) => h.add(beyondMap.mul(smoothstep(0.06, 0.4, h)).mul(0.7));
+  const body = deepen(offset);
+  // The solver pools even a trickle as soon as it has left the map. Start
+  // from the depth that crosses the last playable row, and gather from there.
+  const arriving = outlets ? Fn(() => {
+    const out = positionLocal.x.abs().max(positionLocal.z.abs()).div(cell).sub((n - 1) / 2 - pad).toVar();
+    const seen = body.toVar(), fed = float(1).toVar();
+    If(out.greaterThan(0).and(out.lessThan(30)), () => {
+      const near = clampI(x, int(pad), int(n - 1 - pad)), far = clampI(y, int(pad), int(n - 1 - pad));
+      const across = x.notEqual(near);
+      const most = float(0).toVar();
+      // The channel can bend on its way out, so look a little to each side.
+      for (const k of [-9, -6, -3, 0, 3, 6, 9]) {
+        const [u, v] = clampXY(select(across, near, near.add(int(k))) as IntNode, select(across, far.add(int(k)), far) as IntNode);
+        most.assign(most.max(depthAt(u, v)));
+      }
+      // At the edge itself follow the river's own shape, shoals included.
+      most.assign(mix(depthAt(near, far), most, smoothstep(0, 7, out)));
+      seen.assign(seen.min(deepen(most).add(0.02).add(smoothstep(0, 30, out).mul(2.6))));
+      // Rain also pools on the solver's floor out there. Draw only water that
+      // has come from the valley.
+      fed.assign(mix(1, smoothstep(0.05, 0.3, most), smoothstep(0, 4, out).mul(smoothstep(18, 30, out).oneMinus())));
+    });
+    return vec2(seen, fed);
+  })().toVar() : vec2(body, 1);
+  const vDepth = varying(arriving.x);
+  // One where the sheet has soaked away. Below zero it is a river's own bed.
+  const reach = varying(source ? source.y.max(source.y.add(1).clamp(0, 1).mul(arriving.y.oneMinus()))
+    : outside.div(Math.max(1, apron) * cell));
   const currentVector = textureLoad(current, ivec2(x, y)).rg.mul(255 / 127).sub(128 / 127);
   const flow = varying(currentVector);
   const fall = varying(vec2(left.delta.sub(right.delta), back.delta.sub(front.delta))
@@ -125,7 +161,8 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   })());
 
   const layer = (output: "live" | "wave" | "optics" | "incident") => Fn(() => {
-    If(vDepth.lessThanEqual(bankCutoff), () => { Discard(); });
+    // A hidden strip still writes depth, and would blank out the river below it.
+    If(vDepth.lessThanEqual(bankCutoff).or(reach.greaterThan(0.995)), () => { Discard(); });
     const view = normalize(cameraPosition.sub(positionWorld));
     const speed = fall.length();
     const energy = flow.length();
@@ -275,7 +312,10 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     // Transmission through the water column. The real gravel below the
     // transparent mesh supplies the bed colour where the path is short.
     // Refract the view direction into the water column (1 / 1.33²).
-    const path = vDepth.div(cosine.mul(cosine).mul(optics.indexSquared).add(1 - optics.indexSquared).sqrt());
+    // Rivers here run ankle deep. Give a shallow reach enough body to read
+    // as water from the valley's viewpoint, and leave its margin clear.
+    const column = vDepth.add(smoothstep(0.05, 0.36, vDepth).mul(0.4));
+    const path = column.div(cosine.mul(cosine).mul(optics.indexSquared).add(1 - optics.indexSquared).sqrt());
     const deep = smoothstep(optics.shallow, optics.deep, path.add(wave.r.mul(0.55)));
     const shoal = vec3(...palette.shoal);
     const pool = vec3(...palette.pool);
@@ -313,8 +353,29 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     const riffle = smoothstep(0.22, 0.68, energy).mul(smoothstep(0.003, 0.048, breakover));
     const bubbles = smoothstep(0.19, 0.37, sheet).mul(riffle.mul(0.72).add(rim.mul(0.49)));
     const flecks = smoothstep(0.24, 0.39, wave.a.add(crest.mul(0.78))).mul(energy).mul(0.39);
-    const foam = rapid.mul(0.12).add(lace.mul(rapid.mul(0.78).add(rim.mul(0.32))))
+    // On a real drop the pattern belongs to the falling sheet. Hang threads
+    // down the face and let them fall, rather than projecting from above.
+    const plunge = smoothstep(0.55, 1.5, speed);
+    const veil = float(0).toVar();
+    If(plunge.greaterThan(0.004), () => {
+      // Read the face along x and along z, whichever lies across the fall.
+      // A coordinate turned to the local current swirls where it bends.
+      const share = smoothstep(0.25, 0.75, fall.y.mul(fall.y).div(speed.mul(speed).max(0.001)));
+      const drop = positionWorld.y;
+      const hang = (rate: number, stretch: number, pace: number, shift: number) => {
+        const v = drop.mul(stretch).add(clock.mul(pace));
+        const read = (u: THREE.Node<"float">) => texture(field, vec2(u.mul(rate).add(shift), v)).level(lod.mul(0.6));
+        return mix(read(positionWorld.z), read(positionWorld.x), share);
+      };
+      const threads = hang(0.118, 0.0115, 0.115, 0).a;
+      const curtain = hang(0.043, 0.021, 0.163, 0.37).r;
+      const strands = threads.sub(0.5).mul(1.15).add(curtain.sub(0.5).mul(1.3));
+      // Thin water at the sides tears first.
+      veil.assign(smoothstep(-0.2, 0.3, strands.add(smoothstep(0.03, 0.42, vDepth).mul(0.26)).sub(0.1)).mul(0.86).add(0.08));
+    });
+    const churned = rapid.mul(0.12).add(lace.mul(rapid.mul(0.78).add(rim.mul(0.32))))
       .add(bubbles).add(flecks).add(splash.mul(0.21)).min(1);
+    const foam = mix(churned, veil, plunge);
     // The wet edge comes from the simulated depth. Fade fine perturbations
     // to zero where the surface meets the bank so dry triangles stay dry.
     const edgeDepth=raking ? vDepth.add(runup.sub(vDepth).add(wave.r.mul(.06)).mul(smoothstep(.045,.36,vDepth))) : runup.add(wave.r.mul(.088));
@@ -382,6 +443,15 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   material.colorNode = layer("live");
   surfaces.set(material, { kind: "water", depth: vDepth, offset, current: currentVector, layer });
   const geometry = gridGeometry(n + 2 * apron, cell);
-  const updateOutlets = outlets && extendWater(geometry, outlets);
-  return Object.assign(new THREE.Mesh(geometry, material), { updateOutlets });
+  const extend = outlets && extendWater(geometry, outlets);
+  const mesh = new THREE.Mesh(geometry, material);
+  let landed = false;
+  const updateOutlets = extend && ((depth: Float32Array, recorded?: Uint32Array) => {
+    extend(depth, recorded);
+    const bed = landed ? undefined : surveyed(outlets)?.bed;
+    landed = true;
+    const spray = bed && plungeMist(n, bed, depth, terrainTex, depthAt);
+    if (spray) mesh.add(spray);
+  });
+  return Object.assign(mesh, { updateOutlets });
 }

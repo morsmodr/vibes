@@ -135,9 +135,9 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       refreshLight(all);
       yield;
       if (surveySampler) yield* surveySampler.build();
-      yield* ranges.build();
+      yield* ranges.build(!study);
     } else {
-      // Offload outer mountain range geometry & 384-bucket spatial indexing to ranges.worker.ts
+      // Offload outer mountain range geometry & spatial indexing to ranges.worker.ts
       // immediately after the 256² inner color grid is populated, without blocking finish().
       scene.userData.rangesReady = ranges.startWorker();
       yield;
@@ -245,7 +245,10 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       // while using 8 ms on fast 60 fps devices so cold load stays both fast and jank-free.
       const budget = dt > 22 ? 2.5 : 8;
       const until = now + budget;
-      while (!work.next().done) {
+      for (let step = work.next(); !step.done; step = work.next()) {
+        // Give the worker's first water a turn. Continuations of a yield
+        // can run ahead of its message.
+        if (step.value === "wait") { setTimeout(advance, 2); return; }
         if (!study && performance.now() >= until) {
           if (typeof document !== "undefined" && document.hidden) setTimeout(advance, 0);
           else requestAnimationFrame(advance);

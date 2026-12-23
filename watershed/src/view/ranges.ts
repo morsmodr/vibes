@@ -4,12 +4,14 @@ import type { Outlet } from "../reach/outfalls.ts";
 import { balance, bearing, pitch, warmth } from "./light.ts";
 import { basin, key } from "./place.ts";
 import { attribute, float, positionWorld, smoothstep, texture } from "three/tsl";
-import { ground, groundRvtBake, sampleSubmerged } from "./ground.ts";
+import { ground, groundRvtBake, sampleSubmerged, soaked } from "./ground.ts";
+import { grit } from "./strata.ts";
+import { riversOf, settled, settleMouths, surveyed, surveyMouths } from "./threads.ts";
 import type { Allocation } from "./allocate.ts";
 import { CompactedMeshIndex, FastFrustum, type CompactedBucketData } from "../engine/cull.ts";
-import { RANGES_RADIAL, RANGES_SECTORS } from "../engine/buckets.ts";
+import { RANGES_BUCKETS, RANGES_STEEP } from "../engine/buckets.ts";
 import { createRangesRvtMaterial, createTerrainRvtCache, makeRvtBakeMaterial, type TerrainRvtCache } from "../engine/rvt.ts";
-import { buildRangesGeometryGen, computeOuterHalf, type RangesBuildInput, type RangesBuildOutput, type RangesPalette } from "./ranges.build.ts";
+import { buildRangesGeometryGen, layRings, type RangesBuildInput, type RangesBuildOutput, type RangesPalette, type Ring } from "./ranges.build.ts";
 import type { RangesWorkerResult } from "./ranges.worker.ts";
 import * as THREE from "three/webgpu";
 
@@ -37,6 +39,11 @@ export function createRanges(
   for (let i = n - 1; i > 0; i--) edge.push(i * n);
   const width = edge.length;
 
+  const { rings, outerHalf } = layRings(n, cell, !!outerBed);
+  if (outerBed && outlets) surveyMouths(outlets, outerBed);
+  // The same array the water is drawn from, filled by its first frame.
+  const river = (sheet ?? filmSheet)?.image.data as Float32Array | undefined;
+
   const geometry = new THREE.BufferGeometry();
   geometry.userData.horizon = true;
 
@@ -44,11 +51,15 @@ export function createRanges(
   const rock = new THREE.Color(basin ? "#a95f45" : "#586e6c");
   const ice = new THREE.Color(basin ? "#fdba64" : "#fff8ed");
   const slate = new THREE.Color(basin ? "#b96332" : "#465d67");
+  const dry = new THREE.Color(basin ? "#c5a17f" : "#c6ae61");
+  const moss = new THREE.Color(basin ? "#826128" : "#11644a");
   const palette: RangesPalette = {
     grass: [grass.r, grass.g, grass.b],
     rock: [rock.r, rock.g, rock.b],
     ice: [ice.r, ice.g, ice.b],
     slate: [slate.r, slate.g, slate.b],
+    dry: [dry.r, dry.g, dry.b],
+    moss: [moss.r, moss.g, moss.b],
   };
 
   let built = false;
@@ -67,10 +78,10 @@ export function createRanges(
       balance,
       warmth,
       heights: cloneBuffers ? heights.slice() : heights,
-      inner: cloneBuffers ? inner.slice() : inner,
       outerBed: outerBed ? (cloneBuffers ? outerBed.slice() : outerBed) : undefined,
       original: original ? (cloneBuffers ? original.slice() : original) : undefined,
       outlets,
+      rivers: cloneBuffers && outlets ? riversOf(outlets) : undefined,
       rim: rim
         ? {
             signals: [
@@ -96,83 +107,79 @@ export function createRanges(
     geometry.setAttribute("riverbed", new THREE.BufferAttribute(result.riverbed, 1));
     geometry.setAttribute("exposure", new THREE.BufferAttribute(result.exposure, 1));
     geometry.setIndex(new THREE.BufferAttribute(result.indices, 1));
+    const survey = outlets && surveyed(outlets);
+    if (survey && result.banks && result.washes) {
+      survey.banks = result.banks;
+      survey.washes = result.washes;
+    }
     built = true;
     patch();
     initCullingAndRvt(result.bucketData);
   }
 
-  function* build() {
-    const result = yield* buildRangesGeometryGen(makeBuildInput(false));
-    applyBuilt(result);
+  // The land follows the rivers as they first cross the map's edge.
+  function* trace(wait: boolean): Generator<"wait" | void> {
+    if (!outerBed || !outlets) return;
+    // The first water follows the ground within a task or two.
+    const until = performance.now() + 2000;
+    const flowing = () => !!river?.some((d) => d > 0.06);
+    while (wait && !settled(outlets) && !flowing() && performance.now() < until) yield "wait";
+    settleMouths(outlets, flowing() ? river : undefined);
   }
 
-  let readyPromise: Promise<void> | undefined;
-  function startWorker(): Promise<void> {
-    if (readyPromise) return readyPromise;
-    if (built) return (readyPromise = Promise.resolve());
-    if (typeof Worker === "undefined") {
-      readyPromise = new Promise<void>((resolve) => {
-        const gen = build();
-        const step = () => {
+  // Lay the water over the finished land, now or with its first frame.
+  function* drape(): Generator<void> {
+    const survey = outlets && surveyed(outlets);
+    if (!survey) return;
+    survey.drawn = drawnAt;
+    if (survey.finished) yield* survey.finished();
+  }
+
+  function* build(wait: boolean) {
+    yield* trace(wait);
+    applyBuilt(yield* buildRangesGeometryGen(makeBuildInput(false)));
+    yield* drape();
+  }
+
+  function inSlices<T>(work: Generator<"wait" | void, T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const step = () => {
+        try {
           const until = performance.now() + 7;
-          while (!gen.next().done) {
-            if (performance.now() >= until) {
-              if (typeof document !== "undefined" && document.hidden) setTimeout(step, 0);
-              else requestAnimationFrame(step);
-              return;
-            }
+          for (;;) {
+            const next = work.next();
+            if (next.done) return resolve(next.value);
+            // Give the solver's message a turn.
+            if (next.value === "wait") return void setTimeout(step, 2);
+            if (performance.now() >= until) break;
           }
-          resolve();
-        };
-        step();
-      });
-      return readyPromise;
-    }
-    readyPromise = new Promise<void>((resolve) => {
-      const begun = performance.now();
-      let worker: Worker | undefined;
-      let settled = false;
-      const fallback = () => {
-        if (settled) return;
-        settled = true;
-        if (worker) {
-          worker.onerror = null;
-          worker.onmessageerror = null;
-          worker.terminate();
+        } catch (error) {
+          return reject(error);
         }
-        const gen = build();
-        const step = () => {
-          const until = performance.now() + 7;
-          while (!gen.next().done) {
-            if (performance.now() >= until) {
-              if (typeof document !== "undefined" && document.hidden) setTimeout(step, 0);
-              else requestAnimationFrame(step);
-              return;
-            }
-          }
-          resolve();
-        };
-        step();
+        if (typeof document !== "undefined" && document.hidden) setTimeout(step, 0);
+        else requestAnimationFrame(step);
       };
+      step();
+    });
+  }
+
+  // Resolves to nothing wherever a worker cannot be had.
+  function inWorker(worker: Worker): Promise<RangesBuildOutput | undefined> {
+    return new Promise((resolve) => {
+      const begun = performance.now();
+      const settle = (result?: RangesBuildOutput) => {
+        // Worker stays alive briefly to finish deferred IndexedDB persistence; detach
+        // error hooks so a late background failure can never trigger a duplicate rebuild.
+        worker.onerror = worker.onmessageerror = worker.onmessage = null;
+        if (result) performance.measure("ranges worker", { start: begun });
+        else worker.terminate();
+        resolve(result);
+      };
+      worker.onerror = worker.onmessageerror = () => settle();
+      worker.onmessage = ({ data }: MessageEvent<RangesWorkerResult>) => settle(data);
       try {
-        worker = new Worker(new URL("./ranges.worker.ts", import.meta.url), { type: "module" });
-        worker.onerror = fallback;
-        worker.onmessageerror = fallback;
-        worker.onmessage = ({ data }: MessageEvent<RangesWorkerResult>) => {
-          if (settled) return;
-          settled = true;
-          // Worker stays alive briefly to finish deferred IndexedDB persistence; detach
-          // error hooks so a late background failure can never trigger a duplicate rebuild.
-          if (worker) {
-            worker.onerror = null;
-            worker.onmessageerror = null;
-          }
-          applyBuilt(data);
-          performance.measure("ranges worker", { start: begun });
-          resolve();
-        };
         const job = makeBuildInput(true);
-        const transfers: Transferable[] = [job.heights.buffer, job.inner.buffer];
+        const transfers: Transferable[] = [job.heights.buffer];
         if (job.outerBed) transfers.push(job.outerBed.buffer);
         if (job.original) transfers.push(job.original.buffer);
         if (job.rim) {
@@ -180,10 +187,41 @@ export function createRanges(
         }
         worker.postMessage(job, transfers);
       } catch {
-        fallback();
+        settle();
       }
     });
-    return readyPromise;
+  }
+
+  let readyPromise: Promise<void> | undefined;
+  function startWorker(): Promise<void> {
+    return (readyPromise ??= start());
+  }
+  async function start() {
+    if (built) return;
+    let worker: Worker | undefined;
+    try {
+      // Fetch its code while the first water is on the way.
+      worker = new Worker(new URL("./ranges.worker.ts", import.meta.url), { type: "module" });
+    } catch { /* build it here */ }
+    await inSlices(trace(true));
+    const result = worker && await inWorker(worker);
+    applyBuilt(result ?? await inSlices(buildRangesGeometryGen(makeBuildInput(false))));
+    await inSlices(drape());
+  }
+
+  // Height of the finished surface near the map, read from its rings.
+  function drawnAt(x: number, z: number) {
+    const pos = posAttr!;
+    const d = Math.max(Math.abs(x), Math.abs(z)) - half, scale = 1 / (half + d);
+    let k = 0;
+    while (k < rings.length - 2 && rings[k + 1].d <= d) k++;
+    const on = ({ start, side }: Ring) => {
+      const right = x * scale, down = z * scale;
+      const a = down <= -1 + 1e-9 ? right : right >= 1 - 1e-9 ? 2 + down : down >= 1 - 1e-9 ? 4 - right : 6 - down;
+      const j = (a + 1) / 2 * side, i = Math.floor(j + 1e-6), t = Math.max(0, j - i);
+      return THREE.MathUtils.lerp(pos.getY(start + i % (4 * side)), pos.getY(start + (i + 1) % (4 * side)), t);
+    };
+    return THREE.MathUtils.lerp(on(rings[k]), on(rings[k + 1]), THREE.MathUtils.clamp((d - rings[k].d) / (rings[k + 1].d - rings[k].d), 0, 1));
   }
 
   // Only the shared row follows editing. Copy its normals too so grazing
@@ -208,7 +246,7 @@ export function createRanges(
   const p = positionWorld.xz;
   const beyond = p.x.abs().max(p.y.abs()).sub(half);
   const damp = texture(soil, p.div(n * cell).add(0.5)).rg.mul(smoothstep(0, 9, beyond).oneMinus());
-  const mesh = new THREE.Mesh(geometry, ground(damp.r, damp.g, beyond, undefined, sheet));
+  const mesh = new THREE.Mesh(geometry, ground(damp.r, damp.g, beyond, undefined, sheet, !!allocation));
   const surface = surfaces.get(mesh.material);
   if (surface?.kind === "ranges") surface.moisture = soil.image.data as Uint8Array;
   mesh.receiveShadow = !!outerBed;
@@ -218,7 +256,6 @@ export function createRanges(
   let rangesRvtMat: THREE.MeshStandardNodeMaterial | undefined;
   let rangesCulleBoundsDirty = false;
   if (allocation) {
-    const outerHalf = computeOuterHalf(n, cell, !!outerBed);
     rangesRvt = createTerrainRvtCache([
       { halfExtent: 512, resolution: 2048 },
       { halfExtent: outerHalf, resolution: 1024 },
@@ -226,8 +263,8 @@ export function createRanges(
     // The cache holds gravel pigment. Apply the same live darkening on
     // both sides of the culling split without rebaking during play.
     const submerged = sampleSubmerged(sheet ?? filmSheet, attribute("riverbed", "float"));
-    const liveWet = damp.r.max(submerged.mul(0.82));
-    rangesRvtMat = createRangesRvtMaterial(rangesRvt, liveWet);
+    const liveWet = soaked(damp.r, submerged, beyond);
+    rangesRvtMat = createRangesRvtMaterial(rangesRvt, liveWet, grit());
     rangeBakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), damp.g, beyond, undefined, sheet));
     allocation.onDispose(() => {
       rangesRvt?.dispose();
@@ -235,22 +272,14 @@ export function createRanges(
     });
   }
 
-  function initCullingAndRvt(prebuiltBuckets?: CompactedBucketData) {
-    if (!allocation || !rangesRvt || !rangeBakeMat || !rangesRvtMat) return;
+  function initCullingAndRvt(sorted?: CompactedBucketData) {
+    if (!sorted || !allocation || !rangesRvt || !rangeBakeMat || !rangesRvtMat) return;
     const culler = new CompactedMeshIndex(
       geometry,
-      RANGES_RADIAL * RANGES_SECTORS,
-      (a, b, c, posAttr) => {
-        const cx = (posAttr.getX(a) + posAttr.getX(b) + posAttr.getX(c)) / 3;
-        const cz = (posAttr.getZ(a) + posAttr.getZ(b) + posAttr.getZ(c)) / 3;
-        const d = Math.max(Math.abs(cx), Math.abs(cz)) - half;
-        const rb = Math.min(RANGES_RADIAL - 1, Math.max(0, Math.floor((Math.sqrt(Math.max(0, d)) / Math.sqrt(1260)) * RANGES_RADIAL)));
-        const angle = Math.atan2(cz, cx) + Math.PI;
-        const sb = Math.min(RANGES_SECTORS - 1, Math.floor((angle / (Math.PI * 2)) * RANGES_SECTORS));
-        return rb * RANGES_SECTORS + sb;
-      },
+      RANGES_BUCKETS,
+      () => 0, // sorted already, by buildRangesBuckets
       true,
-      prebuiltBuckets,
+      sorted,
     );
     const rvtLive = new Uint32Array(culler.totalIndices);
     const rvtIndexAttr = new THREE.BufferAttribute(rvtLive, 1);
@@ -280,6 +309,9 @@ export function createRanges(
 
     mesh.frustumCulled = false;
     mesh.add(rvtMesh, rvtFarMesh);
+    // Shade the costly faces last, once everything that hides them is drawn.
+    rvtMesh.renderOrder = rvtFarMesh.renderOrder = 1;
+    mesh.renderOrder = 2;
 
     const frustum = new FastFrustum();
     const camPos = new THREE.Vector3();
@@ -318,9 +350,9 @@ export function createRanges(
       }
       frustum.update(camera);
       camPos.setFromMatrixPosition(camera.matrixWorld);
-      const nearSq = lossless ? 220 * 220 : 195 * 195;
+      const nearSq = lossless ? 220 * 220 : 150 * 150;
       const cliffMaxSq = lossless ? 340 * 340 : 250 * 250;
-      const cliffCut = lossless ? 0.52 : 0.42;
+      const cliffCut = 0.52;
       culler.cullAndSplit(
         geometry,
         rvtGeo,
@@ -330,7 +362,7 @@ export function createRanges(
         camPos.x,
         camPos.y,
         camPos.z,
-        (bk, d2) => d2 < nearSq || (d2 < cliffMaxSq && bk.minNormalY < cliffCut),
+        (bk, d2) => d2 < nearSq || (d2 < cliffMaxSq && (lossless ? bk.minNormalY < cliffCut : bk.id >= RANGES_STEEP)),
         6,
         unshadowedFar,
       );

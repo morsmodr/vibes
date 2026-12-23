@@ -102,23 +102,35 @@ export function buildCompactedBuckets(
 
 export const RANGES_RADIAL = 32;
 export const RANGES_SECTORS = 12;
+// The surface cache is baked from above, so a steep face smears in it.
+// Sort each sector's steep faces apart: they keep full shading at any
+// distance without holding the gentle ground around them to it.
+export const RANGES_STEEP = RANGES_RADIAL * RANGES_SECTORS;
+export const RANGES_BUCKETS = 2 * RANGES_STEEP;
 
 export function buildRangesBuckets(
   position: Float32Array,
   normal: Float32Array,
   indices: Uint16Array | Uint32Array,
   half: number,
+  basin: boolean,
 ): CompactedBucketData {
   const invSqrtMax = RANGES_RADIAL / Math.sqrt(1260);
   const invTwoPi = RANGES_SECTORS / (Math.PI * 2);
-  return buildCompactedBuckets(position, normal, indices, RANGES_RADIAL * RANGES_SECTORS, (a, b, c, pa) => {
-    const a3 = a * 3, b3 = b * 3, c3 = c * 3;
-    const cx = (pa[a3] + pa[b3] + pa[c3]) / 3;
-    const cz = (pa[a3 + 2] + pa[b3 + 2] + pa[c3 + 2]) / 3;
+  const limit = basin ? 0.62 : 0.72;
+  return buildCompactedBuckets(position, normal, indices, RANGES_BUCKETS, (a, b, c, p) => {
+    const ax = p[3 * a], ay = p[3 * a + 1], az = p[3 * a + 2];
+    const ux = p[3 * b] - ax, uy = p[3 * b + 1] - ay, uz = p[3 * b + 2] - az;
+    const vx = p[3 * c] - ax, vy = p[3 * c + 1] - ay, vz = p[3 * c + 2] - az;
+    const cx = ax + (ux + vx) / 3, cz = az + (uz + vz) / 3;
     const d = Math.max(Math.abs(cx), Math.abs(cz)) - half;
     const rb = Math.min(RANGES_RADIAL - 1, Math.max(0, Math.floor(Math.sqrt(Math.max(0, d)) * invSqrtMax)));
     const angle = Math.atan2(cz, cx) + Math.PI;
     const sb = Math.min(RANGES_SECTORS - 1, Math.floor(angle * invTwoPi));
-    return rb * RANGES_SECTORS + sb;
+    const nx = uy * vz - uz * vy, ny = Math.abs(uz * vx - ux * vz), nz = ux * vy - uy * vx;
+    const steep = ny < limit * Math.sqrt(nx * nx + ny * ny + nz * nz);
+    // Cached ground is cheap to draw in any order, so wider rings will do.
+    const ring = steep || rb < 14 ? rb : rb - (rb % 3);
+    return ring * RANGES_SECTORS + sb + (steep ? RANGES_STEEP : 0);
   });
 }

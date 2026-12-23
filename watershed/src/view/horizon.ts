@@ -1,5 +1,6 @@
 import * as math from "three/src/math/MathUtils.js";
 import { seededRandom } from "../random.ts";
+import { landform, MAX_HEIGHT } from "../terrain.ts";
 import type { Valley } from "./approach.ts";
 
 export function rangeNoise(key: number) {
@@ -13,8 +14,48 @@ export function rangeNoise(key: number) {
   };
 }
 
+// The country around the map is the same landform, evaluated past its edge.
+// What runoff added at the rim is averaged over a widening stretch of the
+// rim and fades with distance, so no single cell is ever drawn outwards.
+export function surroundings(key: number, basin: boolean, edge: Float32Array, n: number) {
+  const land = landform(key), half = (n - 1) / 2;
+  let min = Infinity, max = -Infinity;
+  for (let j = 0; j < 128; j++) for (let i = 0; i < 128; i++) {
+    const v = land(i / 128, j / 128);
+    min = Math.min(min, v);
+    max = Math.max(max, v);
+  }
+  const base = (x: number, z: number) => {
+    const t = Math.max(0, (land((x + half) / n, (z + half) / n) - min) / (max - min));
+    return Math.pow(t, 1.4) * MAX_HEIGHT + (basin ? 2 : 0);
+  };
+  // Walk the rim once clockwise from the back left corner.
+  const last = n - 1, length = 4 * last;
+  const sums = new Float64Array(3 * length + 1);
+  for (let k = 0; k < 3 * length; k++) {
+    const side = Math.floor((k % length) / last), t = k % last;
+    const x = side === 0 ? t : side === 1 ? last : side === 2 ? last - t : 0;
+    const z = side === 0 ? 0 : side === 1 ? t : side === 2 ? last : last - t;
+    sums[k + 1] = sums[k] + edge[z * n + x] - base(x - half, z - half);
+  }
+  const upTo = (k: number) => {
+    const i = Math.floor(k);
+    return sums[i] + (sums[i + 1] - sums[i]) * (k - i);
+  };
+  return (x: number, z: number, d: number) => {
+    const u = math.clamp(x, -half, half) + half, v = math.clamp(z, -half, half) + half;
+    const back = v, front = last - v, left = u, right = last - u, near = Math.min(back, front, left, right);
+    const k = near === back ? u : near === right ? last + v : near === front ? 3 * last - u : 4 * last - v;
+    const reach = 0.5 + 0.62 * d;
+    const middle = length + k + 0.5;
+    const rim = (upTo(middle + reach) - upTo(middle - reach)) / (2 * reach);
+    return base(x, z) + rim * Math.exp(-d / 46);
+  };
+}
+
 // Both resolutions sample the same folds, without loading the renderer in the worker.
-export function horizon({ key, basin, bearing, balance, warmth }: Omit<Valley, "pitch">, heights: Float32Array, n: number) {
+export function horizon({ key, basin, bearing, balance, warmth }: Omit<Valley, "pitch">, heights: Float32Array, n: number, edge = heights) {
+  const near = surroundings(key, basin, edge, n);
   const saddle = bearing * 585;
   const noise = rangeNoise(key);
   // The relief under the headwaters gives each catchment its own skyline.
@@ -25,7 +66,7 @@ export function horizon({ key, basin, bearing, balance, warmth }: Omit<Valley, "
   const left = saddle - 162 + 44 * shift, right = saddle + 176 + 33 * Math.cos(phase);
 
   // Broken ridgelines rise in successive folds, well behind the playable foothills.
-  function ridgeHeight(x: number, z: number, distance: number) {
+  function distantHeight(x: number, z: number, distance: number) {
     const range = math.smoothstep(distance, 35, 670);
     const fold = 0.5 + 0.5 * noise(x * 0.0051, z * 0.0069);
     // The main divide splits around a low, sunlit pass. Offset the subsidiary
@@ -130,6 +171,14 @@ export function horizon({ key, basin, bearing, balance, warmth }: Omit<Valley, "
     // Ease the tallest summits back into the opening frame without a flat cap.
     const excess = Math.max(0, h - 127);
     return h - 0.8 * excess * excess / (excess + 20);
+  }
+  function ridgeHeight(x: number, z: number, distance: number) {
+    // Hand over to the ranges at an uneven distance, never along a ring.
+    const drift = noise(x * 0.011 + 5, z * 0.012 - 9) * 34;
+    const t = math.smoothstep(distance + drift * math.smoothstep(distance, 0, 60), 34, 236);
+    if (t === 1) return distantHeight(x, z, distance);
+    const land = near(x, z, distance);
+    return t === 0 ? land : math.lerp(land, distantHeight(x, z, distance), t);
   }
   return { noise, ridgeHeight };
 }

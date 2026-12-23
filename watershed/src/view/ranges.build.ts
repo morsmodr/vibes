@@ -1,20 +1,24 @@
 // Pure TypedArray builder for outer mountain ranges (zero Three.js WebGPU dependency).
 // Runs in ranges.worker.ts during live cold load, or inline via generator in study mode.
-import { clamp, lerp, smoothstep } from "three/src/math/MathUtils.js";
-import { at, pad } from "../reach/domain.ts";
+import { clamp, smoothstep } from "three/src/math/MathUtils.js";
+import { pad } from "../reach/domain.ts";
 import type { Outlet } from "../reach/outfalls.ts";
 import { buildRangesBuckets, type CompactedBucketData } from "../engine/buckets.ts";
 import { basinRim, type Rim } from "./basinRim.ts";
-import { riverbedMask, valleyFloor } from "./downstreamFloor.ts";
+import { riverbedMask, throat, valleyFloor } from "./downstreamFloor.ts";
 import { horizon } from "./horizon.ts";
+import { soilPalette } from "./materials.ts";
 import { secureRim } from "./rimSafety.ts";
 import { subdivide } from "./subdivide.ts";
+import { adoptRivers, coverAt, surveyed, surveyMouths, type Rivers } from "./threads.ts";
 
 export interface RangesPalette {
   grass: readonly [number, number, number];
   rock: readonly [number, number, number];
   ice: readonly [number, number, number];
   slate: readonly [number, number, number];
+  dry: readonly [number, number, number];
+  moss: readonly [number, number, number];
 }
 
 export interface RangesBuildInput {
@@ -26,10 +30,11 @@ export interface RangesBuildInput {
   balance: number;
   warmth: number;
   heights: Float32Array;
-  inner: Float32Array;
   outerBed?: Float32Array;
   original?: Float32Array;
   outlets?: Outlet[];
+  // The traced rivers, when the outlets have crossed to another thread.
+  rivers?: Rivers;
   rim?: Rim;
   palette: RangesPalette;
   withBuckets: boolean;
@@ -43,6 +48,9 @@ export interface RangesBuildOutput {
   exposure: Float32Array;
   indices: Uint16Array | Uint32Array;
   bucketData?: CompactedBucketData;
+  // For the water: how far each margin cell lies from a river, and which rivers are dry.
+  banks?: Float32Array;
+  washes?: Uint8Array;
 }
 
 function computeIndexedVertexNormals(pos: Float32Array, indices: Uint16Array | Uint32Array, vertexCount: number): Float32Array {
@@ -77,33 +85,40 @@ function computeIndexedVertexNormals(pos: Float32Array, indices: Uint16Array | U
   return normals;
 }
 
-export function computeOuterHalf(n: number, cell: number, hasOuterBed: boolean): number {
+export interface Ring { d: number; side: number; start: number }
+
+// Square rings share the exact vertex spacing of the outermost playable row.
+// As a ring widens, keep its perimeter spacing close to its radial
+// step. This avoids long spokes at high zoom and saves distant vertices.
+export function layRings(n: number, cell: number, hasOuterBed: boolean) {
   const half = (n - 1) * cell / 2;
   const step = (d: number) => hasOuterBed && d <= pad ? cell : cell + 0.052 * d;
-  let lastD = 0;
-  for (let d = 0; ; d += step(d)) {
-    lastD = d;
-    if (d >= 1250) break;
-  }
-  return half + lastD;
-}
-
-export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void, RangesBuildOutput, void> {
-  const { n, cell, key, basin, bearing, balance, warmth, heights, inner, outerBed, original, outlets, rim, palette, withBuckets } = input;
-  const half = (n - 1) * cell / 2;
-  const width = 4 * (n - 1);
-
-  const rings: { d: number; side: number; start: number }[] = [];
+  const rings: Ring[] = [];
   let count = 0;
-  const step = (d: number) => outerBed && d <= pad ? cell : cell + 0.052 * d;
   for (let d = 0; ; d += step(d)) {
     const side = Math.round(2 * (half + d) / step(d));
     rings.push({ d, side, start: count });
     count += 4 * side;
     if (d >= 1250) break;
   }
+  return { rings, count, outerHalf: half + rings.at(-1)!.d };
+}
 
-  const { noise, ridgeHeight } = horizon({ key, basin, bearing, balance, warmth }, original ?? heights, n);
+export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void, RangesBuildOutput, void> {
+  const { n, cell, key, basin, bearing, balance, warmth, heights, outerBed, original, outlets, rivers, rim, palette, withBuckets } = input;
+  const half = (n - 1) * cell / 2;
+  const width = 4 * (n - 1);
+
+  const laid = layRings(n, cell, !!outerBed), { rings } = laid;
+  let count = laid.count;
+  if (outerBed && outlets) {
+    if (rivers) adoptRivers(outlets, outerBed, rivers);
+    else if (!surveyed(outlets)) surveyMouths(outlets, outerBed);
+  }
+  const survey = outlets && surveyed(outlets);
+  const margin = outerBed && outlets ? throat(outlets, outerBed) : undefined;
+
+  const { noise, ridgeHeight } = horizon({ key, basin, bearing, balance, warmth }, original ?? heights, n, heights);
   const model = rim ? basinRim(half, noise, bearing, rim) : undefined;
   const budget = Math.max(count, 96000);
   const capacity = model ? budget + 32000 : budget;
@@ -111,99 +126,27 @@ export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void
   const banks = new Uint8Array(capacity);
   const riverbed = new Float32Array(capacity).fill(-Infinity);
   const pos = new Float32Array(capacity * 3);
-  const colors = new Float32Array(capacity * 3);
   const IndexArray = capacity <= 65535 ? Uint16Array : Uint32Array;
   const indices = new IndexArray(3 * (2 * capacity - width - 4 * rings.at(-1)!.side));
 
-  const [gr, gg, gb] = palette.grass;
-  const [rr, rg, rb] = palette.rock;
-  const [ir, ig, ib] = palette.ice;
-  const [sr, sg, sb] = palette.slate;
-
-  function read(data: Float32Array, stride: number, channel: number, x: number, z: number) {
-    const u = Math.min(n - 2, Math.floor(x)), v = Math.min(n - 2, Math.floor(z));
-    const a = (v * n + u) * stride + channel, b = a + n * stride;
-    return lerp(lerp(data[a], data[a + stride], x - u), lerp(data[b], data[b + stride], x - u), z - v);
-  }
-
-  function cornerHeight(i: number, j: number) {
-    const bed = outerBed![at(i, j)];
-    const x = clamp(i, 0, n - 1);
-    const z = clamp(j, 0, n - 1);
-    const a = Math.abs(i - x), b = Math.abs(j - z);
-    if (!a || !b) return bed;
-    const distance = Math.min(a, b);
-    const bank = lerp(outerBed![at(x, j)], outerBed![at(i, z)], a * a / (a * a + b * b));
-    const flank = bank + 0.18 * distance;
-    return lerp(Math.min(flank, bed), bed, smoothstep(distance, 0, pad));
-  }
-
   function sample(index: number, x: number, z: number, d: number) {
-    const warp = noise(x * 0.029, z * 0.029);
-    const scale = Math.max(0, half - d * (0.73 + 0.34 * warp)) / (half + d);
-    const px = clamp((x * scale + half) / cell, 0, n - 1);
-    const pz = clamp((z * scale + half) / cell, 0, n - 1);
-    const blend = smoothstep(d, 0, 38 + 18 * warp);
-    const far = ridgeHeight(x, z, d);
-    let h = blend === 1 ? far : lerp(read(heights, 1, 0, px, pz), far, blend);
-    if (outerBed && d <= pad + 68) {
-      const i = Math.round(clamp(x + half, -pad, n - 1 + pad));
-      const j = Math.round(clamp(z + half, -pad, n - 1 + pad));
-      const bed = cornerHeight(i, j);
-      if (d <= pad) {
-        h = bed;
-      } else {
-        const u = d - pad;
-        const fold = noise(x * 0.013 + 17, z * 0.011 - 26);
-        const swale = smoothstep(0.63 * warp + 0.61 * fold + 0.25 * noise(x * 0.067, z * 0.067), -0.69, 0.74);
-        const t = smoothstep(u, 1 + 12 * swale, 26 + 42 * swale);
-        const spur = (0.5 + 0.5 * noise(x * 0.043 + 3 * fold, z * 0.037 + warp)) ** 2;
-        const rise = (1 - t) * smoothstep(u, 0, 15);
-        const side = Math.abs(x) > Math.abs(z);
-        const cross = side ? z : x;
-        const sampleBank = (v: number) => {
-          const q = clamp(v + half, -pad, n - 1 + pad);
-          const a = Math.min(n - 2 + pad, Math.floor(q));
-          const left = side ? cornerHeight(i, a) : cornerHeight(a, j);
-          const right = side ? cornerHeight(i, a + 1) : cornerHeight(a + 1, j);
-          return lerp(left, right, q - a);
-        };
-        const spread = Math.min(7, u * 0.32);
-        const bank = 0.4 * sampleBank(cross) + 0.3 * (sampleBank(cross - spread) + sampleBank(cross + spread));
-        h = lerp(bank, h, t) + rise * (1.4 + 9 * spur) * (1 - swale);
-      }
+    let h = ridgeHeight(x, z, d);
+    if (margin && d <= pad) {
+      const { height, channel } = margin(x, z, h);
+      h = height;
+      // Classified against the finished bed below: one is a channel.
+      riverbed[index] = h - 0.12 + 0.27 * channel + (channel - 0.5);
     }
+    if (outlets && d > pad && d < 2 * pad + 90) h = Math.max(h, coverAt(survey, x + half, z + half));
     if (outlets && d > pad) h = valleyFloor(outlets, x, z, h, banks, index, riverbed);
     const p3 = index * 3;
     pos[p3] = x; pos[p3 + 1] = h; pos[p3 + 2] = z;
     if (model && proposal) proposal[index] = model(x, z, pos[p3 + 1], banks[index]) - pos[p3 + 1];
-
-    const tRock = smoothstep(d, 0, 220);
-    let cr = gr + (rr - gr) * tRock;
-    let cg = gg + (rg - gg) * tRock;
-    let cb = gb + (rb - gb) * tRock;
-    const high = smoothstep(h, 48, 92);
-    cr += (sr - cr) * high;
-    cg += (sg - cg) * high;
-    cb += (sb - cb) * high;
-    const snowLine = 88 + 11 * warp + 5 * noise(x * 0.081, z * 0.072);
-    const tIce = smoothstep(h, snowLine - 10, snowLine + 12);
-    cr += (ir - cr) * tIce;
-    cg += (ig - cg) * tIce;
-    cb += (ib - cb) * tIce;
-
-    if (blend === 1) {
-      colors[p3] = cr; colors[p3 + 1] = cg; colors[p3 + 2] = cb;
-      return;
-    }
-    colors[p3] = lerp(read(inner, 3, 0, px, pz), cr, blend);
-    colors[p3 + 1] = lerp(read(inner, 3, 1, px, pz), cg, blend);
-    colors[p3 + 2] = lerp(read(inner, 3, 2, px, pz), cb, blend);
   }
 
   let idxAt = 0;
   for (const [k, { d, side, start }] of rings.entries()) {
-    if (k % 4 === 0) yield;
+    if (k % 4 === 0 || d <= pad) yield;
     const extent = half + d;
     for (let j = 0; j < 4 * side; j++) {
       const index = start + j;
@@ -282,7 +225,9 @@ export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void
     pos[i3 + 1] += amount * offset;
   }
   yield;
+  // Classify the finished bed, including vertices added during refinement.
   for (let i = 0; i < count; i++) riverbed[i] = riverbedMask(riverbed[i], pos[i * 3 + 1]);
+  // Vertices still to be added on the Basin rim start with no channel.
   riverbed.fill(0, count);
 
   if (model && proposal) {
@@ -344,9 +289,6 @@ export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void
         pos[i3] = x; pos[i3 + 1] = model(x, z, h, 0); pos[i3 + 2] = z;
         proposal[i] = pos[i3 + 1] - h;
         source[i3] = x; source[i3 + 1] = h; source[i3 + 2] = z;
-        colors[i3] = (colors[a3] + colors[b3]) * 0.5;
-        colors[i3 + 1] = (colors[a3 + 1] + colors[b3 + 1]) * 0.5;
-        colors[i3 + 2] = (colors[a3 + 2] + colors[b3 + 2]) * 0.5;
         exposure[i] = (exposure[a] + exposure[b]) * 0.5;
         return i;
       });
@@ -358,7 +300,6 @@ export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void
 
   // Trim output buffers tightly to the exact active vertex/index counts.
   const finalPos = pos.length === count * 3 ? pos : pos.slice(0, count * 3);
-  const finalColor = colors.length === count * 3 ? colors : colors.slice(0, count * 3);
   const finalRiverbed = riverbed.length === count ? riverbed : riverbed.slice(0, count);
   const finalExposure = exposure.length === count ? exposure : exposure.slice(0, count);
   const finalIndices = indices.length === idxAt ? indices : indices.slice(0, idxAt);
@@ -366,18 +307,52 @@ export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void
   const finalNormal = computeIndexedVertexNormals(finalPos, finalIndices, count);
   yield;
 
+  // Colour the finished surface with the playable valley's own soils, and
+  // let the paler tones of the ranges take over with distance.
+  const color = new Float32Array(count * 3);
+  const soils = soilPalette(basin), c = { r: 0, g: 0, b: 0 }, tone = { r: 0, g: 0, b: 0 };
+  const mix = (to: typeof c, [r, g, b]: readonly [number, number, number], t: number) => {
+    to.r += (r - to.r) * t;
+    to.g += (g - to.g) * t;
+    to.b += (b - to.b) * t;
+  };
+  for (let i = 0; i < count; i++) {
+    if (i % 16384 === 16383) yield;
+    const i3 = i * 3, x = finalPos[i3], h = finalPos[i3 + 1], z = finalPos[i3 + 2];
+    const d = Math.max(Math.abs(x), Math.abs(z)) - half;
+    const up = Math.max(0.08, finalNormal[i3 + 1]), dx = finalNormal[i3] / up;
+    const hollow = -0.4 * finalExposure[i];
+    soils(c, h, Math.hypot(dx, finalNormal[i3 + 2] / up), hollow);
+    const relief = clamp(-hollow + dx * 0.33, -1, 1);
+    mix(c, relief > 0 ? palette.dry : palette.moss, Math.abs(relief) * (1 - smoothstep(h, 13, 25)) * 0.6);
+    const t = smoothstep(d, 60, 260);
+    if (t) {
+      const warp = noise(x * 0.029, z * 0.029);
+      [tone.r, tone.g, tone.b] = palette.grass;
+      mix(tone, palette.rock, smoothstep(d, 0, 220));
+      mix(tone, palette.slate, smoothstep(h, 48, 92));
+      const snowLine = 88 + 11 * warp + 5 * noise(x * 0.081, z * 0.072);
+      mix(tone, palette.ice, smoothstep(h, snowLine - 10, snowLine + 12));
+      mix(c, [tone.r, tone.g, tone.b], t);
+    }
+    color[i3] = c.r; color[i3 + 1] = c.g; color[i3 + 2] = c.b;
+  }
+  yield;
+
   const bucketData = withBuckets
-    ? buildRangesBuckets(finalPos, finalNormal, finalIndices, half)
+    ? buildRangesBuckets(finalPos, finalNormal, finalIndices, half, basin)
     : undefined;
 
   return {
     position: finalPos,
     normal: finalNormal,
-    color: finalColor,
+    color,
     riverbed: finalRiverbed,
     exposure: finalExposure,
     indices: finalIndices,
     bucketData,
+    banks: survey?.banks,
+    washes: survey?.washes,
   };
 }
 

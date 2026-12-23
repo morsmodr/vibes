@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import { dFdx, dFdy, dot, mix, normalWorldGeometry, positionWorld, texture, uniform, vec2, vec3 } from "three/tsl";
+import { cameraPosition, dFdx, dFdy, dot, length, mix, normalWorldGeometry, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
 import { seededRandom } from "../random.ts";
 import { basin, key } from "./place.ts";
 import { surfaces } from "./startup.ts";
@@ -159,6 +159,17 @@ export function rockSurface(drift: THREE.Node<"vec2">) {
     slope: mix(face, vec3(plane.r, 0, plane.g), top).mul(basin ? 2.65 : 1.46),
     tone: mix(wall.b, plane.b, top),
   };
+}
+
+// The surface cache outside the map stores two texels to the unit. One read
+// of the soil tile gives back the finer grit between them, until the
+// distance hides it. The slope and tone are centred on zero.
+export function grit() {
+  const p = positionWorld.xz, rate = basin ? 0.112 : 0.088;
+  const near = smoothstep(170, 460, length(positionWorld.sub(cameraPosition))).oneMinus();
+  const t = texture(soil, vec2(p.x.mul(0.83).add(p.y.mul(0.56)), p.y.mul(0.83).sub(p.x.mul(0.56))).mul(rate)).rgb.sub(0.5);
+  const slope = vec2(t.x.mul(0.83).sub(t.y.mul(0.56)), t.y.mul(0.83).add(t.x.mul(0.56)));
+  return vec3(slope.mul(1.1), t.b.mul(1.5).clamp(-0.45, 0.6)).mul(near);
 }
 
 // Paint smaller patches than a source tile. Neighbouring triangles use

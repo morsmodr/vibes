@@ -114,39 +114,46 @@ export function generateTerrain(n: number, seed: number): Float32Array {
   return h;
 }
 
-/** The same broad landforms at postcard and simulation resolution, before runoff. */
-export function relief(n: number, seed: number): Float32Array {
+/**
+ * The unscaled landform at any point. The map covers 0 to 1 in both directions.
+ * The function carries on past it, so the surrounding country can be the same land.
+ */
+export function landform(seed: number) {
   const basin = landscapeOf(seed) === "basin";
   const warpX = new Field(seed, 3), warpY = new Field(seed + 7, 3);
   const ridge = new Field(seed + 13, 5, true), hill = new Field(seed + 29, 5);
+  return (u: number, v: number) => {
+    const wx = u + 0.18 * warpX.sample(u * 2 + 5.2, v * 2 + 1.3);
+    const wy = v + 0.18 * warpY.sample(u * 2 + 8.7, v * 2 + 2.8);
+    const back = 1 - wy; // high at the back (row 0), low at the front
+    const mountains = ridge.sample(wx * 3, wy * 3) * smoothstep(0.2, 0.9, back);
+    const hills = hill.sample(wx * 5, wy * 5);
+    let value = back * 0.45 + mountains * 0.5 + hills * 0.22;
+    if (basin) {
+      // Resistant sandstone benches above a gently tilted trunk wash.
+      // Tributaries run between the outcrops into a much wider plain.
+      const wash = Math.abs(wx - 0.5 - 0.115 * Math.sin(7 * wy + seed % 11));
+      const shelf = smoothstep(0.09, 0.29, wash) * smoothstep(0.06, 0.52, back);
+      const rock = hills + mountains * 0.25 + shelf * 0.42 + back * 0.12;
+      const mesa = 0.18 * smoothstep(0.2, 0.31, rock) + 0.19 * smoothstep(0.4, 0.52, rock)
+        + 0.13 * smoothstep(0.59, 0.69, rock);
+      const flat = 1 - smoothstep(0.32, 0.69, back);
+      value = (0.3 + 0.08 * flat) * (1 - v) + 0.105 * (1 - 0.8 * flat) * hills
+        + 0.055 * mountains + mesa * smoothstep(0.13, 0.33, back) + 0.08 * wash;
+    }
+    return value;
+  };
+}
+
+/** The same broad landforms at postcard and simulation resolution, before runoff. */
+export function relief(n: number, seed: number): Float32Array {
+  const basin = landscapeOf(seed) === "basin", land = landform(seed);
   const h = new Float32Array(n * n);
   let min = Infinity, max = -Infinity;
-  const seedMod11 = seed % 11;
   for (let y = 0; y < n; y++) {
-    const v = y / n;
-    const row = y * n;
-    const vy1 = v * 2 + 1.3;
-    const vy2 = v * 2 + 2.8;
+    const v = y / n, row = y * n;
     for (let x = 0; x < n; x++) {
-      const u = x / n;
-      const wx = u + 0.18 * warpX.sample(u * 2 + 5.2, vy1);
-      const wy = v + 0.18 * warpY.sample(u * 2 + 8.7, vy2);
-      const back = 1 - wy; // high at the back (row 0), low at the front
-      const mountains = ridge.sample(wx * 3, wy * 3) * smoothstep(0.2, 0.9, back);
-      const hills = hill.sample(wx * 5, wy * 5);
-      let value = back * 0.45 + mountains * 0.5 + hills * 0.22;
-      if (basin) {
-        // Resistant sandstone benches above a gently tilted trunk wash.
-        // Tributaries run between the outcrops into a much wider plain.
-        const wash = Math.abs(wx - 0.5 - 0.115 * Math.sin(7 * wy + seedMod11));
-        const shelf = smoothstep(0.09, 0.29, wash) * smoothstep(0.06, 0.52, back);
-        const rock = hills + mountains * 0.25 + shelf * 0.42 + back * 0.12;
-        const mesa = 0.18 * smoothstep(0.2, 0.31, rock) + 0.19 * smoothstep(0.4, 0.52, rock)
-          + 0.13 * smoothstep(0.59, 0.69, rock);
-        const flat = 1 - smoothstep(0.32, 0.69, back);
-        value = (0.3 + 0.08 * flat) * (1 - v) + 0.105 * (1 - 0.8 * flat) * hills
-          + 0.055 * mountains + mesa * smoothstep(0.13, 0.33, back) + 0.08 * wash;
-      }
+      const value = land(x / n, v);
       h[row + x] = value;
       if (value < min) min = value;
       if (value > max) max = value;

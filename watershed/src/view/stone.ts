@@ -2,8 +2,8 @@ import { surfaces } from "./scene.ts";
 import { tiles } from "./tiles.ts";
 import * as THREE from "three/webgpu";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-import { positionWorld, texture } from "three/tsl";
-import { groundLight, storm } from "./atmosphere.ts";
+import { normalWorld, positionWorld, texture, vec3 } from "three/tsl";
+import { daylight, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { basin } from "./place.ts";
 import type { Rect } from "../terrain.ts";
 
@@ -37,7 +37,12 @@ export function* talusAsync(n: number, cell: number, heights: Float32Array, dept
   const material = new THREE.MeshLambertNodeMaterial();
   material.userData.fastShadow = true;
   const fleck = texture(fractures, positionWorld.xz.add(positionWorld.y.mul(0.48)).mul(0.18));
-  material.colorNode = groundLight.mul(storm.mul(-0.43).add(1)).mul(fleck.b.mul(1.24).add(0.17));
+  const grain = fleck.b.mul(1.24).add(0.17);
+  material.colorNode = groundLight.mul(storm.mul(-0.43).add(1)).mul(grain);
+  // The faces turned from the sun still see lit ground and open sky. Without
+  // that return a boulder in a cloud's shade went nearly black.
+  material.emissiveNode = vec3(...(basin ? [0.066, 0.024, 0.013] as const : [0.034, 0.038, 0.036] as const))
+    .mul(grain).mul(normalWorld.y.mul(0.45).add(0.6)).mul(daylight.mul(sunshine).mul(0.5).add(0.62)).mul(storm.mul(-0.4).add(1));
   // Weather the twenty distinct corners once. Sharing them also keeps
   // the expanded shingle beds cheaper than the old unindexed boulders.
   const geometry = mergeVertices(new THREE.DodecahedronGeometry(1)

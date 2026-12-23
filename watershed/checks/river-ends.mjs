@@ -6,13 +6,129 @@ import { kernel } from "../src/reach/kernel.ts";
 import { outfalls } from "../src/reach/outfalls.ts";
 import { couple } from "../src/reach/year.ts";
 import { withSurveyKernel } from "../src/sim.ts";
-import { extendWater, riverbedMask, valleyFloor } from "../src/view/downstream.ts";
+import { extendWater, riverbedMask, throat, valleyFloor } from "../src/view/downstream.ts";
+import { coverAt, mouthsOf, settleMouths, stride, surveyed, surveyMouths } from "../src/view/threads.ts";
+import { horizon } from "../src/view/horizon.ts";
+import { seededRandom } from "../src/random.ts";
 import { gridGeometry } from "../src/view/grid.ts";
 import { landscapeSeed } from "../src/view/landscape.ts";
 import { wetTiles } from "../src/view/wetTiles.ts";
 import { createYear } from "../src/year.ts";
 
 const wasm = new WebAssembly.Module(readFileSync(new URL("../src/reach/pipes.wasm", import.meta.url)));
+function unfolded(id, position, index, count) {
+  for (let i = 0; i < count; i += 3) {
+    const a = index[i], b = index[i + 1], c = index[i + 2];
+    const dx = position.getX(b) - position.getX(a), dz = position.getZ(b) - position.getZ(a);
+    const area = dz * (position.getX(c) - position.getX(a)) - dx * (position.getZ(c) - position.getZ(a));
+    assert(area > 0, id + " folded water triangle " + i);
+  }
+}
+
+// The sixteen cells between the last playable row and the outer controls. The
+// land drawn there is not the solver's floor, so hold the two together.
+function margin(id, seed, sim, outlets) {
+  const bed = sim.terrain, half = 127.5, basin = id.startsWith("b");
+  const random = seededRandom(seed ^ 0x82af99);
+  random();
+  const balance = random() * 2 - 1, bearing = -0.166 + 0.25 * random();
+  random();
+  const inner = new Float32Array(256 * 256);
+  for (let j = 0; j < 256; j++) inner.set(bed.subarray(at(0, j), at(0, j) + 256), 256 * j);
+  const { ridgeHeight } = horizon({ key: seed, basin, bearing, balance, warmth: random() }, inner, 256, inner);
+  // The game builds the sheet before it knows the rivers, then moves it.
+  surveyMouths(outlets, bed);
+  const grid = gridGeometry(width, 1), early = extendWater(grid, outlets);
+  early(sim.depth);
+  const survey = surveyed(outlets), carve = throat(outlets, bed);
+  const land = new Float32Array(width ** 2), drawn = new Float32Array(width ** 2);
+  for (let v = -pad; v < 256 + pad; v++) for (let u = -pad; u < 256 + pad; u++) {
+    const d = Math.max(Math.abs(u - half), Math.abs(v - half)) - half, i = at(u, v);
+    land[i] = d <= 0 ? bed[i] : ridgeHeight(u - half, v - half, d);
+    drawn[i] = d <= 0 ? bed[i] : carve(u - half, v - half, land[i]).height;
+  }
+  assert(drawn.every(Number.isFinite), id + " broken margin");
+  survey.drawn = (x, z) => drawn[at(Math.min(255 + pad, Math.max(-pad, Math.round(x + half))), Math.min(255 + pad, Math.max(-pad, Math.round(z + half))))];
+  early(sim.depth);
+  if (survey.finished) for (const _ of survey.finished());
+  const { position } = grid.attributes;
+  assert(position.array.every(Number.isFinite), id + " broken sheet");
+  unfolded(id, position, grid.index.array, grid.index.count - 6 * (width - 1) ** 2);
+  // Every river keeps an open bed all the way out.
+  for (const { path } of survey.threads) {
+    for (let k = 0; k < path.length; k += stride) {
+      const [x, z, level, , deep] = path.subarray(k, k + stride);
+      assert(Number.isFinite(level), id + " broken river");
+      // The land is read at the nearest cell, so allow for the fall across one.
+      if (deep > 0 && k > 2 * stride) assert(drawn[at(Math.round(x), Math.round(z))] < level + 0.1 + 0.5 * Math.max(0, path[k - stride + 2] - level), id + " blocked river at " + [x, z]);
+    }
+  }
+  for (const o of outlets) for (const m of mouthsOf(o)) {
+    let wet = 0;
+    for (let j = Math.floor(m.center - m.radius - 1); j <= m.center + m.radius + 1; j++)
+      if (j >= 0 && j < 256) wet = Math.max(wet, sim.depth[face(o.side, j, pad)]);
+    assert(m.depth < 0 || wet > 0.06, id + " mouth away from its water at " + m.center);
+    // The sheet opens to the whole channel, even through a narrower gap.
+    let from = Infinity, to = -Infinity;
+    for (let i = width ** 2; i < position.count; i++) {
+      const [across, along] = o.side < 2 ? [position.getZ(i), position.getX(i)] : [position.getX(i), position.getZ(i)];
+      if (along * (o.side % 2 ? 1 : -1) !== (width - 1) / 2 + 4) continue;
+      const cell = grid.attributes.sourceCell.getX(i);
+      if (cell < face(o.side, o.first, pad) || cell > face(o.side, o.last, pad)) continue;
+      from = Math.min(from, across + half); to = Math.max(to, across + half);
+    }
+    assert(from <= m.center - m.radius && to >= m.center + m.radius, id + " sheet narrower than its river at " + m.center);
+  }
+  // Dry land far from any water is not raised to hide it.
+  let hidden = 0, open = 0, wall = 0;
+  const near = (u, v) => {
+    for (let b = -8; b <= 8; b++) for (let a = -8; a <= 8; a++) {
+      const x = u + a, z = v + b;
+      if (x >= -pad && z >= -pad && x < 256 + pad && z < 256 + pad && sim.depth[at(x, z)] > 0.02) return true;
+    }
+  };
+  for (const side of sides) for (let r = 1; r <= pad; r++) {
+    let run = 0;
+    for (let j = 0; j < 256; j++) {
+      const i = face(side, j, r), u = i % width - pad, v = Math.floor(i / width) - pad;
+      const back = face(side, j, r - 1), before = face(side, j, Math.max(0, r - 2));
+      if (drawn[i] > Math.max(land[i], bed[i]) + 6) assert(near(u, v), id + " raised dry land at " + [u, v]);
+      // A cliff that keeps to one row for long is the map's edge showing.
+      const step = Math.abs(drawn[i] - drawn[back]) - Math.max(Math.abs(drawn[back] - drawn[before]), Math.abs(land[i] - land[back]), Math.abs(bed[i] - bed[back]));
+      run = step > 3 ? run + 1 : 0;
+      wall = Math.max(wall, run);
+      // A flood crossing low ground must still find low ground outside.
+      if (r === 3 && land[i] > bed[i]) {
+        open++;
+        if (drawn[i] > bed[i] + 1.4 && !near(u, v)) hidden++;
+      }
+    }
+  }
+  // Low ground carries a flood on past the map, and the hills that stop it
+  // must not rise along one line.
+  let line = 0;
+  for (const side of sides) {
+    let rises = [];
+    for (let j = 0; j < 256; j++) {
+      let rise = 0;
+      for (let r = 1; r < 30 && !rise; r++) {
+        const i = face(side, j, Math.min(r, pad)), axis = (half + r) * (side % 2 ? 1 : -1);
+        const [x, z] = side < 2 ? [axis, j - half] : [j - half, axis];
+        const top = r <= pad ? drawn[i] : valleyFloor(outlets, x, z, Math.max(ridgeHeight(x, z, r), coverAt(survey, x + half, z + half)), new Uint8Array(1), 0);
+        if (top > bed[i] + 0.7) rise = r;
+      }
+      rises = rise > 2 ? [...rises, rise] : [];
+      while (rises.length && Math.max(...rises) - Math.min(...rises) > 1) rises.shift();
+      line = Math.max(line, rises.length);
+    }
+  }
+  assert(line < 40, id + " floods stop along a line of " + line + " cells");
+  assert(wall < 12, id + " straight wall of " + wall + " cells");
+  assert(hidden <= open * 0.12, id + " floods meet a hillside at " + hidden + " of " + open);
+  // The sheet lies on the land. It may dip to it, but never rises.
+  for (let i = 0; i < width ** 2; i++) assert(position.getY(i) <= 1e-6, id + " raised sheet");
+  return { wall, hidden: +(hidden / Math.max(1, open)).toFixed(3) };
+}
 function check(id) {
   const seed = landscapeSeed(+id.slice(1), id.startsWith("b") ? "basin" : "alpine");
   const year = withSurveyKernel(kernel(wasm, true), () => createYear(seed));
@@ -20,6 +136,8 @@ function check(id) {
   const { sim: { reach } } = couple(year, undefined, kernel(wasm));
   const { sim } = reach;
   const outlets = outfalls(reach);
+  surveyMouths(outlets, sim.terrain);
+  settleMouths(outlets, sim.depth);
   const pools = [];
   for (const { index } of sim.springs) {
     const x = index % width, z = Math.floor(index / width);
@@ -45,12 +163,7 @@ function check(id) {
     assert.deepEqual(grid.index.array.subarray(0, prefix), fixed);
   }
   for (const i of fixed) assert(i < position.count && sourceCell.getX(i) < width ** 2);
-  for (let i = 0; i < prefix; i += 3) {
-    const a = fixed[i], b = fixed[i + 1], c = fixed[i + 2];
-    const dx = position.getX(b) - position.getX(a), dz = position.getZ(b) - position.getZ(a);
-    const area = dz * (position.getX(c) - position.getX(a)) - dx * (position.getZ(c) - position.getZ(a));
-    assert(area > 0, id + " folded water triangle " + i);
-  }
+  unfolded(id, position, fixed, prefix);
   assert.equal(position.count, sourceCell.count);
   assert(position.array.every(Number.isFinite));
   for (const o of outlets) {
@@ -67,7 +180,8 @@ function check(id) {
     assert(Math.max(...row) > Math.min(...row), id + " straight transition to shared depth");
     // Each permanent mouth must carry its gravel through the six-unit
     // fade of the simulated sheet, even with a dry divide or a tall hill.
-    for (const { center } of o.mouths) {
+    for (const { center, depth } of mouthsOf(o)) {
+      if (depth < 0) continue; // a dry wash
       const bank = new Uint8Array(1);
       const level = new Float32Array(1);
       for (const distance of [0, 2, 3, 4, 6]) {
@@ -77,7 +191,9 @@ function check(id) {
         level[0] = -Infinity;
         const floor = valleyFloor(outlets, x, z, 22, bank, 0, level);
         assert.equal(floor, valleyFloor(outlets, x, z, 22, bank, 0), "material changed the bed");
-        assert.equal(riverbedMask(level[0], floor), distance ? 1 : 0, id + " discontinuous bed at " + distance);
+        // A narrow brook has a shallow bed, so its gravel may fall just short of full.
+        const gravel = riverbedMask(level[0], floor);
+        assert(distance ? gravel > 0.95 : gravel === 0, id + " discontinuous bed at " + distance);
         assert.equal(riverbedMask(level[0], o.level + 1), 0, "wet hill above outlet");
       }
     }
@@ -88,18 +204,23 @@ function check(id) {
     const group = outlets.find(o => o.side === 3 && o.mouths.length >= 3);
     assert(group, "missing common receiving lake");
     assert(!outlets.some(o => o.mouths.some(m => m.center > 240)), "isolated fringe pool carved a distant river");
-    // The two divides should reach different distances into open water.
-    // Check a low base plane so that the channel model must form the banks.
-    const tips = [];
-    for (let i = 1; i < group.mouths.length; i++) {
-      const x = (group.mouths[i - 1].center + group.mouths[i].center) / 2 - 127.5;
-      const bank = new Uint8Array(1);
-      let d = 12;
-      while (d <= 36 && valleyFloor(outlets, x, 143.5 + d, 1, bank, 0) > group.level - 0.024 * 12) d++;
-      assert(d >= 16 && d <= 36, "missing headland or disconnected lake");
-      tips.push(d);
-    }
-    assert(Math.max(...tips) - Math.min(...tips) >= 3, "straight lake edge between mouths");
+    // The rivers leave apart, with dry land between them, and share one bed
+    // farther down the valley.
+    const rivers = mouthsOf(group);
+    assert(rivers.length >= 3, "rivers merged before leaving the valley");
+    const running = rivers.filter((m) => m.depth > 0);
+    const openAt = (d) => {
+      let count = 0, wet = false;
+      for (let x = -110; x <= 110; x++) {
+        const open = valleyFloor(outlets, x, 143.5 + d, 1, new Uint8Array(1), 0) < group.level - 0.024 * Math.min(d, 60);
+        if (open && !wet) count++;
+        wet = open;
+      }
+      return count;
+    };
+    assert(running.length >= 2, "rivers merged before leaving the valley");
+    assert.equal(openAt(4), running.length, "missing dry land between the mouths");
+    assert.equal(openAt(240), 1, "rivers never join");
     // Recession can dry the initially strongest branch while another
     // control still feeds the lake. Only downstream source IDs can move.
     const other = group.controls.find(i => i !== group.control);
@@ -118,7 +239,7 @@ function check(id) {
       changed++;
     }
     assert(changed > 0);
-    for (const mouth of group.mouths) {
+    for (const mouth of running) {
       const bank = new Uint8Array(1);
       let path = new Set([Math.round(mouth.center - 127.5)]);
       for (let d = 2; d <= 38; d++) {
@@ -145,7 +266,8 @@ function check(id) {
       assert(open, "closed river at distance " + d);
     }
   }
-  console.log(id, "wet cells near springs", pools, "outlet sides", outlets.map(o => o.side));
+  console.log(id, "wet cells near springs", pools, "outlet sides", outlets.map(o => o.side), "margin", margin(id, seed, sim, outlets));
 }
 for (const id of process.argv.length > 2 ? process.argv.slice(2) :
-  ["b42", "a42", "b3", "a9", "b5", "a5", "b777", "a777", "b913", "a913"]) check(id);
+  ["b42", "a42", "b3", "a9", "b5", "a5", "b777", "a777", "b913", "a913",
+  "b7668520166", "a20280203", "a20280422", "a20280125"]) check(id);

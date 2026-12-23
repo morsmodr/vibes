@@ -65,8 +65,16 @@ function cloudUV(point: THREE.Node<"vec3">) {
   const projected = point.xz.add(lowSun.xz.mul(float(cloudHeight).sub(point.y).div(pitch)));
   return projected.div(360).add(cloudOrigin);
 }
-const cover = cloud(cloudUV(positionWorld), true);
-export const daylight = smoothstep(0.403, 0.538, cover).oneMinus();
+// The noise tile's cells follow the map's axes, so a thresholded shadow had
+// straight sides and square corners. Bend the lookup in two crossing swells,
+// and give the shade the wide soft edge of a cloud far overhead.
+const straight = cloudUV(positionWorld);
+const turned = vec2(straight.x.mul(0.8).sub(straight.y.mul(0.6)), straight.x.mul(0.6).add(straight.y.mul(0.8)));
+const bent = straight.add(vec2(
+  turned.y.mul(14.3).sin().mul(0.045).add(turned.x.mul(31.7).add(1.3).sin().mul(0.017)),
+  turned.x.mul(16.9).add(2.1).sin().mul(0.045).add(turned.y.mul(27.1).sin().mul(0.017))));
+const cover = cloud(bent, true);
+export const daylight = smoothstep(0.375, 0.572, cover).oneMinus();
 // Under full cloud, only diffuse light varies. Let the thicker parts
 // of the bank still cast a soft moving shade after direct sun is gone.
 const skylight = smoothstep(0.45, 0.83, cover).oneMinus().mul(storm);

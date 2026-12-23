@@ -11,11 +11,11 @@ export const optics = {
 export function lightPalette(basin: boolean) {
   const select = (dry: RGB, green: RGB) => basin ? dry : green;
   return {
-    shade: select([.143,.21,.49], [.094,.205,.389]),
+    shade: select([.182,.212,.372], [.094,.205,.389]),
     sun: select([2.13,1.138,.685], [1.87,1.49,1.04]),
     cliff: select([.26,.084,.037], [.022,.056,.047]),
-    shoal: select([.184,.235,.123], [.046,.327,.252]),
-    pool: select([.008,.067,.064], [.003,.054,.079]),
+    shoal: select([.214,.222,.131], [.046,.327,.252]),
+    pool: select([.021,.066,.058], [.003,.054,.079]),
     foliage: select([.026,.037,.014], [.006,.026,.019]),
     extinction: basin ? 1.52 : 1.26,
   };

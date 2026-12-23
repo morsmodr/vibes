@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { RANGES_BUCKETS } from "../src/engine/buckets.ts";
 import { buildSvtTileIndex, SVT_TILE_COUNT } from "../src/engine/svtIndex.ts";
 import { readCache, writeCache } from "../src/engine/valleyCache.ts";
 import { generateTerrain } from "../src/terrain.ts";
 import { buildRangesGeometry } from "../src/view/ranges.build.ts";
 
-test("ranges.build produces valid geometry, unit normals, and complete 384-bucket spatial partition", () => {
+test("ranges.build produces valid geometry, unit normals, and complete spatial partition", () => {
   const n = 256;
   const heights = generateTerrain(n, 42);
-  const inner = new Float32Array(n * n * 3).fill(0.5);
   const out = buildRangesGeometry({
     n,
     cell: 1,
@@ -18,12 +18,13 @@ test("ranges.build produces valid geometry, unit normals, and complete 384-bucke
     balance: 0,
     warmth: 0.5,
     heights,
-    inner,
     palette: {
       grass: [0.2, 0.3, 0.1],
       rock: [0.1, 0.1, 0.1],
       ice: [1, 1, 1],
       slate: [0.1, 0.1, 0.2],
+      dry: [0.5, 0.4, 0.1],
+      moss: [0, 0.1, 0.1],
     },
     withBuckets: true,
   });
@@ -36,7 +37,7 @@ test("ranges.build produces valid geometry, unit normals, and complete 384-bucke
   assert.equal(out.exposure.length, vertCount);
   assert.equal(out.indices.length % 3, 0);
   assert.ok(out.bucketData, "expected prebuilt bucketData");
-  assert.equal(out.bucketData.buckets.length, 384);
+  assert.equal(out.bucketData.buckets.length, RANGES_BUCKETS);
   assert.equal(out.bucketData.sourceIndices.length, out.indices.length);
 
   let bucketIndexSum = 0;
