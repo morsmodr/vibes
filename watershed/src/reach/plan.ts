@@ -78,25 +78,19 @@ export function outlook(level: Level, p: Plan, kind: "home" | "field", id: numbe
   if (p.raised.includes(id)) return h.standing >= 5 ? 1 : 0;
   return water.houses.includes(id) ? 2 : h.mark ? 1 : 0;
 }
-/** What a dam does to the fields, against the same valley with no dam. */
-export function effect(level: Level, p: Plan) {
-  const { fields } = forecast(level, p);
-  const count = (better: (now: Forecast["fields"][0], before: Forecast["fields"][0]) => boolean) =>
-    fields.filter((f, i) => better(f, level.alone.fields[i])).length;
-  const some = (n: number) => n + (n === 1 ? " field" : " fields");
-  const eased = count((f, b) => f.dry < b.dry),
-    drier = count((f, b) => f.dry > b.dry),
-    drained = count((f, b) => f.flood < b.flood),
-    wetter = count((f, b) => f.flood > b.flood),
-    better = count((f, b) => f.dry < b.dry || f.flood < b.flood),
-    worse = count((f, b) => f.dry > b.dry || f.flood > b.flood);
-  // At most two lines: what gets better, then what gets worse.
-  return (
-    [
-      better && (!drained ? "Eases drought" : !eased ? "Less flooding" : "Less drought or flooding") + " at " + some(better),
-      worse && (!wetter ? "More drought" : !drier ? "More flooding" : "More drought or flooding") + " at " + some(worse),
-    ].filter(Boolean).join("\n") || "Changes little at the fields"
-  );
+const fates = ["likely lost", "at risk", "raised", "no trouble forecast"] as const;
+export type Fate = (typeof fates)[number];
+/** What to expect at every home and field under this plan, worst first. A raised home is yellow, as on the map. */
+export function tally(level: Level, p: Plan): { homes: Fate[]; fields: Fate[] } {
+  const fate = (kind: "home" | "field", id: number): Fate =>
+    kind === "home" && p.raised.includes(id)
+      ? "raised"
+      : (["no trouble forecast", "at risk", "likely lost"] as const)[outlook(level, p, kind, id)];
+  const worst = (a: Fate, b: Fate) => fates.indexOf(a) - fates.indexOf(b);
+  return {
+    homes: level.homes.map((h) => fate("home", h.id)).sort(worst),
+    fields: level.farms.map((_, i) => fate("field", i)).sort(worst),
+  };
 }
 export function change(level: Level, p: Plan, kind: "home" | "site", id: number): Plan {
   if (kind === "site") return level.sites.some((s) => s.id === id) ? { ...p, site: p.site === id ? null : id } : p;

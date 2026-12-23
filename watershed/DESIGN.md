@@ -459,7 +459,7 @@ The wording was chosen on the 24 published valleys, then tested on 42 it had nev
 | Field, strong flood badge | 92 of 94 | 123 of 127 |
 | Field, other badge | 56 of 92 | 121 of 159 |
 
-A field without a badge therefore says "No trouble forecast", not that it will survive. Placing a dam says what it does to the fields compared with no dam, then how many homes and fields are likely lost.
+A field without a badge therefore says "No trouble forecast", not that it will survive. The bottom of the screen shows the same states as a row of small icons, worst first.
 
 The first release counted only strong flooding as likely lost. That count is the same for every dam in all 28 pairs of dams in the published 24, so it could not help anyone choose. Strong drought now counts too. How often each count points to the dam with the better harvest (right, tied, wrong):
 
@@ -480,6 +480,10 @@ Fields really lost, for each state on the map:
 **Result.** Ten new AI players on seven valleys matched all 45 of their losses to the right place and cause. The wording changed between rounds, and only the last two saw the three states. Two blind judges preferred the new screens for clarity in all six pairs, before the three states were added.
 
 **Second release.** Four new AI players tried the dam message. All four compared the dams and built the one with the higher harvest, keeping 4, 5, 5 and 4 homes against 2, 4, 3 and 1 with the valley left alone. The first two met the sandbags only mid-year and the last two tried to place them by hand, so the planning line now says "3 auto sandbags". No player has seen that line yet. A blind judge found the new screens more informative than the live ones in all 12 pairs, four of them narrowly, and the live ones calmer in 6, mostly at the opening, where they hide the danger.
+
+**Icons instead of text (2026-12-23).** The dam message had grown to five short lines: what the dam eased, what it worsened, likely lost, at risk, and the supplies left. Jugal found it crowded and hard to parse. The bottom now has one instruction in words and a tally of five homes and five fields in the map's colours (`tally` in `src/reach/plan.ts`). It is there from the opening and does not time out, so two dams can be compared by switching between them. Counting only likely losses had also misled: on Basin 5126274832 with no home raised it said 1 home and 4 flooded.
+
+Two new AI players used it, on 91943 and 5126274832. Both compared the dams by the colours that changed and built the one with the higher harvest, keeping 4 and 3 homes against 1 with the valley left alone. Both worked out that the row counts the map's signs. Neither saw "Ready. Sandbags place themselves", and a fresh critic read it as a puzzle, so it now says "Ready to start". Sandbags are explained only when the first ones are laid. Both were surprised to lose a green field, and one lost a home that carried no warning: the signs still read as a promise that everything else is safe.
 
 **The daily valley is a placeholder.** There is no committed calendar, and the order can change at any time. Once the rules and design are settled, the idea is to playtest a fixed set of valleys on frozen rules, perhaps a month at a time. How that works is still open.
 

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { challengeAt } from "../../src/daily.ts";
 import { comparison, historyFor, levels, resolve, save, share } from "../../src/reach/calendar.ts";
-import { action, change, centre, compare, index, point, valid } from "../../src/reach/plan.ts";
+import { action, change, centre, compare, index, point, tally, valid } from "../../src/reach/plan.ts";
 import { advance, control, exposure, prepare, protect, replay, start } from "../../src/reach/season.ts";
 import { at, Catchment } from "../../src/reach/domain.ts";
 import { updateFarms } from "../../src/farms.ts";
@@ -50,6 +50,13 @@ test("the grown calendar keeps past days and repeats nothing until every valley 
   // Among the new valleys, Basin turns up at least every fourth day.
   const kinds = levels.slice(24).map((l) => (l.seed >= 2 ** 32 ? "b" : "a")).join("");
   assert(kinds.includes("b") && !kinds.includes("aaaa"));
+});
+test("the tally shows every home and field once, worst first", () => {
+  const level = levels.find((l) => l.seed === 5126274832), site = level.sites[0].id;
+  const lost = "likely lost", risk = "at risk", fine = "no trouble forecast";
+  assert.deepEqual(tally(level, { site, raised: [] }), { homes: [lost, risk, risk, risk, fine], fields: [lost, risk, risk, fine, fine] });
+  const [id] = level.sites[0].houses;
+  assert.deepEqual(tally(level, { site, raised: [id] }).homes, [risk, risk, risk, "raised", fine]);
 });
 test("undo, replace, cap, bad IDs, versions and missing site", () => {
   let p = change(level, blank, "home", 0);

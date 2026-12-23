@@ -3,7 +3,7 @@ import { liveDetail } from "./view/liveDetail.ts";
 import { contacts } from "./view/high-water/contact.ts";
 import { createLand } from "./view/filmLand.ts";
 import { returnLight, surfaceRecipe } from "./view/sunbreak.ts";
-import { action, change, effect, forecast, outlook, valid, type Start, type Plan } from "./reach/plan.ts";
+import { action, change, forecast, outlook, valid, type Start, type Plan } from "./reach/plan.ts";
 import type { State } from "./reach/season.ts";
 import { historyFor, save } from "./reach/calendar.ts";
 import { buildDam } from "./view/dam.ts";
@@ -205,12 +205,6 @@ const targets = createTargets(
       hud.notice(
         raised ? "Raised 1 m · " + ["Should stay dry", "A long flood could still reach it"][state]
           : "Back on the ground · " + ["Should stay dry", "Might flood", "Likely to flood"][state],
-      );
-    } else if (plan.site !== null) {
-      const homes = level.homes.filter((h) => outlook(level, plan, "home", h.id) === 2).length;
-      const fields = level.farms.filter((_, i) => outlook(level, plan, "field", i) === 2).length;
-      hud.notice(
-        `${effect(level, plan)}\nLikely lost: ${homes} home${homes === 1 ? "" : "s"}, ${fields} field${fields === 1 ? "" : "s"}`,
       );
     }
   },

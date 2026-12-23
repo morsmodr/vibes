@@ -1,11 +1,10 @@
-import { SANDBAGS } from "../tuning.ts";
 import { preference, type Quality } from "../view/quality.ts";
 import { createValleyPicker } from "./valley.ts";
 import { icon } from "./icons.ts";
 import { yearPaths } from "./year.ts";
 import { phaseAt, SEASONS, type Phase } from "../weather.ts";
 import { comparison, share } from "../reach/calendar.ts";
-import { outlook, type Match, type Plan } from "../reach/plan.ts";
+import { tally, type Fate, type Match, type Plan } from "../reach/plan.ts";
 import type { State } from "../reach/season.ts";
 import type { Comparison } from "../comparison.worker.ts";
 
@@ -30,7 +29,7 @@ export function riverHud(
     <section class="bank" id="bank">
 
       <div id="commands">
-        <div id="guide"><div id="prompt" role="status"></div><div id="supply"></div></div>
+        <div id="guide"><div id="prompt" role="status"></div><div id="tally" role="img"><span></span><span></span></div></div>
         <button id="begin" class="go" disabled>${icon("play")}Start year</button>
       </div>
       <div id="event" role="status" hidden></div>
@@ -134,12 +133,24 @@ export function riverHud(
     const left = m.level.allowance - p.raised.length;
     active = p.site !== null || left !== m.level.allowance;
     start.disabled = p.site === null || locked;
-    el("supply").innerHTML =
-      `<span aria-hidden="true">${Array.from({ length: m.level.allowance }, (_, i) => (i < left ? "▰" : "▱")).join(" ")}</span> ` +
-      (left ? `Raise ${p.raised.length ? "1 more" : left} home${left === 1 ? "" : "s"}` : "No raises left") + ` · ${SANDBAGS.count} auto sandbags`;
-    const red = m.level.homes.some((h) => outlook(m.level, p, "home", h.id) === 2);
+    const { homes, fields } = tally(m.level, p);
+    // Icons stay in place, so only the ones this choice changed move.
+    for (const [row, glyph, fates] of [[0, "home", homes], [1, "plant", fields]] as const) {
+      const box = el("tally").children[row];
+      if (!box.children.length) box.innerHTML = fates.map(() => `<i>${icon(glyph)}</i>`).join("");
+      fates.forEach((fate, i) => {
+        const dot = box.children[i] as HTMLElement, before = dot.dataset.fate;
+        if (before === fate) return;
+        dot.dataset.fate = fate;
+        if (before) dot.animate({ scale: [1, 1.25, 1] }, matchMedia("(prefers-reduced-motion:reduce)").matches ? 0 : 280);
+      });
+    }
+    const read = (what: string, fates: Fate[]) =>
+      what + ": " + [...new Set(fates)].map((f) => fates.filter((x) => x === f).length + " " + f).join(", ");
+    el("tally").title = read("Homes", homes) + ". " + read("Fields", fields);
+    el("tally").setAttribute("aria-label", el("tally").title);
     clearTimeout(timer);
-    guide = p.site === null ? "" : left ? `Tap a ${red ? "red " : ""}home to raise it` : "Ready. Sandbags go where needed";
+    guide = p.site === null ? "" : left ? `Raise ${p.raised.length ? "1 more" : left} home${left === 1 ? "" : "s"}` : "Ready to start";
     showGuide();
   }
   /** One row for each cause. The numbers match the ones on the map and lead there. */
