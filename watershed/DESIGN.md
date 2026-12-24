@@ -416,6 +416,9 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
   - **Colour follows the land.** In `ground.ts` hollows stay lush, crests ripen to straw, damp flats carry sedge and flowers come in drifts. The old meadow mask began at height 1.8 to 4, so the valley floor never counted as meadow. It goes into the ground caches, and the soil tint and silt traces it replaces are gone. Against `4cab9d9` (RTX 2080 SUPER, `frame-ab.mjs`) performance mode measured level to +1.4%, about 0.01 ms, and cinematic level to +1.1%. `exposure` stays out of the colour: it tapers at the rim and drew the map's edge. No grass instances were added.
   - **Puddles are bog.** Rain leaves dozens of pools about 10 cm deep, and each drew a gravel margin three cells wide. `bogs.ts` finds the small shallow pools that touch no channel and keeps them green. Only the drawing changes; the water does not.
   - **Fields sit in the grass.** Rounded, wandering edges, a verge in the colour of the meadow, and quieter hay and rye.
+- **Desert floor (24 Dec 2026).** Basin had the same fault, pale mottling over an even beige floor.
+  - **Floods draw the ground.** Pale sand lies in narrow washes, taken from the contour lines of a field stretched down the valley. Dark varnished stone paves the benches between them, sagebrush keeps to the banks, and the rest is iron-red sand. The washes are paint: they do not follow the solver or mark where it will flood.
+  - **Paid for by what it covers.** A first version cost up to 4% in the corner view. The washes now share the `blades` read, and the silt meanders and soil tints under them are gone. Basin measures level with `4cab9d9` in both modes.
 
 ### Stream 3: interface
 

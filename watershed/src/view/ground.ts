@@ -165,12 +165,14 @@ function evalGroundSurface(
   const gritColor = mix(basin ? vec3(0.117, 0.072, 0.038) : vec3(0.102, 0.086, 0.066),
     basin ? vec3(0.53, 0.44, 0.35) : vec3(0.73, 0.68, 0.53),
     smoothstep(0.03, 0.92, chip.a.mul(0.54).add(noise).add(grain).add(deposit.mul(0.33)))).mul(chip.b.mul(1.78).sub(0.06).max(0.21));
-  // Alpine turf takes its colour from the land's shape further down.
-  const tint = basin ? mix(vec3(0.49, 0.698, 0.9), vec3(1.04, 0.944, 0.89),
-    smoothstep(-0.17, 0.17, noise.add(wash).add(spur.mul(0.56)).add(n.x.mul(0.18)))) : vec3(0.8, 0.84, 0.88);
+  // Meadow and desert floor take their colour from the land further down.
+  const tint = vec3(0.8, 0.84, 0.88);
   // Let the finer texture follow soil exposure. Keep the cellular
   // pattern of the pebbles out of the continuous turf.
-  const blades = texture(field, axis.mul(vec2(0.036, 0.051)).add(valley.mul(0.53)).add(noise.mul(0.17)));
+  // In Basin the same read is stretched down the valley, to lay out its washes.
+  const blades = texture(field, basin
+    ? vec2(p.x.mul(0.0083), p.z.mul(0.0034)).add(valley.mul(0.16)).add(noise.mul(0.035))
+    : axis.mul(vec2(0.036, 0.051)).add(valley.mul(0.53)).add(noise.mul(0.17)));
   const flecks = blades.a.sub(0.5).mul(0.82).add(grain.mul(0.59)).add(blades.r.sub(0.5).mul(0.46)).sub(0.036);
   const sward = vec3(0.152, 0.261, 0.094).mul(shelter.mul(-0.37).add(1.05).max(0.51));
   const grass = mix(turf, sward, meadow.mul(0.68)).mul(mix(vec3(1), tint.mul(flecks.add(1)), close));
@@ -334,11 +336,6 @@ function evalGroundSurface(
   const quiet = basin ? hills.mul(smoothstep(0.72, 0.98, n.y)).mul(0.64) : meadow;
   const scatter = crust.mul(0.62).add(0.74).mul(quiet.mul(-0.57).add(1));
   const variation = dirt.b.mul(scatter).mul(2.08).add(1.02).clamp(0.28, 1.8);
-  if (basin) {
-    const silt = smoothstep(0.008, 0.073, trace.abs()).oneMinus().mul(0.14);
-    land = land.mul(mix(vec3(1), vec3(1.23, 1.14, 1.03), crust.oneMinus().mul(bare.oneMinus())))
-      .mul(silt.mul(bare.oneMinus()).add(1));
-  }
   const pebble = vec3(dirt.r, 0, dirt.g).mul(close.mul(1.95).mul(scatter));
   land = land.mul(mix(mix(float(1), variation, close), rugged, bare));
   const barRock = mix(basin ? vec3(0.081, 0.043, 0.032) : vec3(0.04, 0.057, 0.067),
@@ -373,23 +370,6 @@ function evalGroundSurface(
     land = mix(land, fresh.mul(oxide), wall);
     const groove = drip.g.sub(0.5).mul(1.5);
     detail = mix(detail, detail.mul(0.69).add(vec3(weight, 0, weight.oneMinus()).mul(groove)), wall);
-
-    // Pale silt meanders through the low fan, with darker coarse sand on
-    // its margins. Leave the wet edge and the tree line alone.
-    const flat = smoothstep(0.78, 0.98, n.y)
-      .mul(smoothstep(5, 13, p.y).oneMinus())
-      .mul(smoothstep(0.02, 0.28, shore.max(wet)).oneMinus());
-    const sheet = wash
-      .add(spur.mul(0.81))
-      .add(noise.mul(0.24))
-      .add(grain.mul(0.063))
-      .sub(p.y.mul(0.019))
-      .add(0.087)
-      .add(profile.mul(0.15));
-    const shoal = smoothstep(0.006, 0.062, sheet.abs()).oneMinus();
-    const sand = mix(vec3(0.39, 0.211, 0.109), vec3(0.78, 0.56, 0.38), shoal);
-    land = mix(land, sand.mul(variation).mul(stormFactor.mul(-0.39).add(1)), flat.mul(0.46));
-    detail = detail.mul(flat.mul(-0.54).add(1));
   }
   if (contact) {
     const yard = texture(yardMap, vec2(uv().x, uv().y.oneMinus()));
@@ -461,6 +441,31 @@ function evalGroundSurface(
       herbs = mix(herbs, petals, bloom);
     }
     land = mix(land, herbs.mul(stormFactor.mul(-0.2).add(1)), turfed.mul(0.92));
+  } else {
+    // Rare floods draw the desert floor. Pale sand lies in braided washes, the
+    // benches between them carry dark varnished stones, and brush follows
+    // whatever water there is. Everything else is iron-red sand.
+    const open = smoothstep(9, 17, p.y).oneMinus().mul(smoothstep(0.84, 0.97, n.y))
+      .mul(smoothstep(0.08, 0.5, shore.max(wet).max(stain).add(grain.mul(0.35))).oneMinus());
+    // The contour lines of a field stretched down the valley wind and part as
+    // washes do, and stay narrow. The second channel is the finer braid.
+    const course = blades.r.sub(0.5).add(grain.mul(0.03));
+    const braid = blades.a.sub(0.5).add(noise.mul(0.12)).add(grain.mul(0.05));
+    const bank = smoothstep(0.02, 0.085, course.abs()).oneMinus();
+    const bed = smoothstep(0.006, 0.038, course.abs()).oneMinus()
+      .max(smoothstep(0.002, 0.03, braid.abs()).oneMinus().mul(smoothstep(0.02, 0.2, wash.add(noise.mul(0.5)).add(0.08))).mul(0.5));
+    const paved = smoothstep(0.0, 0.17, noise.sub(spur.mul(0.6)).add(grain.mul(0.5))).mul(bank.oneMinus());
+    const sand = mix(vec3(0.33, 0.158, 0.082), vec3(0.47, 0.262, 0.146), smoothstep(-0.2, 0.22, spur.add(noise.mul(0.5)).add(grain.mul(0.3))));
+    const grains = fineGrain.b.mul(1.5).add(dirt.b.mul(0.9)).add(1).clamp(0.45, 1.6);
+    let ground = mix(mix(sand, vec3(0.185, 0.098, 0.068), paved.mul(0.66)), vec3(0.6, 0.43, 0.285), bed.mul(0.66)).mul(grains);
+    if (!beyond) {
+      // Sagebrush too small to plant thickens along the margins of a wash.
+      const speck = texture(fractures, axis.mul(0.53).add(noise.mul(0.7))).a;
+      const brush = smoothstep(0.56, 0.72, speck).mul(bank.sub(bed).max(0).add(0.03))
+        .mul(smoothstep(0.45, 0.495, border.x.max(border.y)).oneMinus());
+      ground = mix(ground, vec3(0.142, 0.15, 0.078), brush.mul(0.8));
+    }
+    land = mix(land, ground.mul(stormFactor.mul(-0.3).add(1)), open.mul(0.9));
   }
   let bounce: THREE.Node<"vec3"> = vec3(0);
   if (occlusion && !beyond) {
