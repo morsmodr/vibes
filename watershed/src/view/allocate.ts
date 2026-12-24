@@ -292,6 +292,20 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
         if (object instanceof THREE.InstancedMesh && !culled.has(object) && CULLED.has(object.name) &&
             !object.userData.blades && object.instanceMatrix.usage !== THREE.DynamicDrawUsage) cull(object);
     },
+    /** Paced version of scan() for startup so slow CPUs never stall slicing 20k+ instance arrays. */
+    async scanAsync(nextFrame: () => Promise<void>) {
+      let sliceStart = performance.now();
+      for (const object of scene.children) {
+        if (object instanceof THREE.InstancedMesh && !culled.has(object) && CULLED.has(object.name) &&
+            !object.userData.blades && object.instanceMatrix.usage !== THREE.DynamicDrawUsage) {
+          cull(object);
+          if (performance.now() - sliceStart >= 3.5) {
+            await nextFrame();
+            sliceStart = performance.now();
+          }
+        }
+      }
+    },
     /** Take over grass, whose blades thin by their radius on screen. */
     grass(mesh: THREE.InstancedMesh, radius: THREE.StorageBufferAttribute) {
       cull(mesh, radius);
@@ -302,19 +316,21 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
      */
     async warmBakes(camera: THREE.PerspectiveCamera, full: boolean, nextFrame: () => Promise<void>) {
       camera.updateMatrixWorld();
-      for (const bake of bakeHooks) {
+      for (let i = 0; i < bakeHooks.length; i++) {
+        const bake = bakeHooks[i];
         let guard = 0;
         let more = true;
         while (more && guard < 8) {
           more = !!bake(renderer, camera, full, true);
           guard++;
-          await nextFrame();
+          // Only yield when another bake step or hook follows, eliminating wasted trailing rAFs.
+          if (more || i + 1 < bakeHooks.length) await nextFrame();
         }
       }
     },
     /**
      * Step 2 of warmup (runs AFTER first hidden render creates indirect buffers):
-     * run spatial cull and pace GPU compute pipeline compiles across animation frames.
+     * compile GPU compute pipelines asynchronously, then execute initial spatial cull.
      */
     async warmCompute(camera: THREE.PerspectiveCamera, full: boolean, nextFrame: () => Promise<void>) {
       camera.updateMatrixWorld();
@@ -332,6 +348,12 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
         view.full.value = full ? 1 : 0;
         const e = camera.matrixWorldInverse.elements;
         view.depth.value.set(e[2], e[6], e[10], e[14]);
+        // Precompile all compute pipelines asynchronously off the main thread before dispatch.
+        const compileCompute = (renderer as unknown as { compileComputeAsync?: (nodes: THREE.ComputeNode[]) => Promise<void> }).compileComputeAsync;
+        if (compileCompute) {
+          await compileCompute.call(renderer, passes);
+          await nextFrame();
+        }
         let sliceStart = performance.now();
         for (const pass of passes) {
           renderer.compute([pass]);

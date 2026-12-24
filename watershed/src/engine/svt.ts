@@ -163,6 +163,7 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
   let fallbackDirtyRect: { minX: number; maxX: number; minZ: number; maxZ: number } | null = null;
   let physicalInitialized = false;
   let hasBakedAnyTier1 = false;
+  let hasStreamedDuringFlight = false;
   let hasLandedBurst = false;
   let lastTeleport = false;
   let frameCounter = 0;
@@ -262,6 +263,7 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
         if (slots[s].tileId >= 0) slots[s].dirty = true;
       }
       hasBakedAnyTier1 = false;
+      hasStreamedDuringFlight = false;
       hasLandedBurst = false;
       return;
     }
@@ -432,10 +434,12 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
     }
 
     // Progressive pacing: stream 2 micro-tiles/frame during live arrival descent or smooth orbit,
-    // and burst up to 32 micro-tiles (~110k tris total, ~2ms) on ?still/early-skip landings or teleports.
+    // burst up to 32 pages ONLY for ?still / instant teleports, and cap post-flight settle bursts
+    // to 4 pages/frame so landing never causes a 4x-CPU frame spike.
     const landed = typeof document !== "undefined" && document.documentElement.dataset.landed === "true";
     const needLandedBurst = landed && (!hasLandedBurst || lastTeleport);
-    const defaultBudget = options?.maxPages ?? (needLandedBurst ? 32 : 2);
+    const burstBudget = lastTeleport || !hasStreamedDuringFlight ? 32 : 4;
+    const defaultBudget = options?.maxPages ?? (needLandedBurst ? burstBudget : 2);
     const pagesToBake = skipTier1 ? 0 : Math.min(dirtySlots.length, defaultBudget);
     const needFallback = fallbackDirtyFull || fallbackDirtyRect !== null;
 
@@ -555,6 +559,7 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
         }
 
         hasBakedAnyTier1 = true;
+        if (options?.maxPages === undefined && !landed) hasStreamedDuringFlight = true;
         if (options?.maxPages === undefined && landed) hasLandedBurst = true;
       }
     } finally {

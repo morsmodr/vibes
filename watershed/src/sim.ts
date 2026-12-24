@@ -171,6 +171,28 @@ export class WaterSim {
     for (const sp of this.springs) d[sp.index] += sp.rate * dt;
   }
 
+  snapshotFluxes() {
+    return {
+      fluxL: this.fluxL.slice(),
+      fluxR: this.fluxR.slice(),
+      fluxT: this.fluxT.slice(),
+      fluxB: this.fluxB.slice(),
+    };
+  }
+
+  restoreFluxes(flux: { fluxL: Float32Array; fluxR: Float32Array; fluxT: Float32Array; fluxB: Float32Array }) {
+    this.fluxL.set(flux.fluxL);
+    this.fluxR.set(flux.fluxR);
+    this.fluxT.set(flux.fluxT);
+    this.fluxB.set(flux.fluxB);
+    const { n, terrain: b, depth: d, surface: s } = this;
+    const w = n + 2;
+    for (let y = 0; y < n; y++) {
+      const row = y * n, prow = (y + 1) * w + 1;
+      for (let x = 0; x < n; x++) s[prow + x] = b[row + x] + d[row + x];
+    }
+  }
+
   volume(): number {
     let v = 0;
     for (let i = 0; i < this.depth.length; i++) v += this.depth[i];

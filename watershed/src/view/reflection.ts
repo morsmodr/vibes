@@ -9,10 +9,12 @@ const size = 256;
 const data = new Uint8Array(size * size * 4);
 const canopy = new THREE.DataTexture(data, size, size);
 
-export function indexTrees(mesh: THREE.InstancedMesh) {
+export function* indexTreesAsync(mesh: THREE.InstancedMesh) {
   data.fill(0);
   const m = mesh.instanceMatrix.array;
-  for (let j = 0; j < mesh.count * 16; j += 16) {
+  const end = mesh.count * 16;
+  for (let j = 0; j < end; j += 16) {
+    if (j && j % 3200 === 0) yield;
     const x = m[j + 12] + (size - 1) / 2, z = m[j + 14] + (size - 1) / 2;
     const base = Math.round((m[j + 13] + 5) * 6);
     const height = Math.round(50 * Math.hypot(m[j + 4], m[j + 5], m[j + 6]));
@@ -29,6 +31,11 @@ export function indexTrees(mesh: THREE.InstancedMesh) {
     }
   }
   canopy.needsUpdate = true;
+}
+
+export function indexTrees(mesh: THREE.InstancedMesh) {
+  const gen = indexTreesAsync(mesh);
+  while (!gen.next().done) {}
 }
 
 type Scalar = THREE.Node<"float">;

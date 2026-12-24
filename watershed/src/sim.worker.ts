@@ -10,12 +10,24 @@ import { width } from "./reach/domain.ts";
 import type { Body } from "./view/high-water/wake.ts";
 import FineWorker from "./view/fine.worker.ts?worker&inline";
 import type { Match } from "./reach/plan.ts";
-import { advance, prepare, section, start, warmYear, type Run, type State } from "./reach/season.ts";
+import {
+  advance,
+  prepare,
+  restoreRun,
+  section,
+  snapshotRun,
+  start,
+  warmYear,
+  type Run,
+  type SpringSnapshot,
+  type State,
+} from "./reach/season.ts";
 import type { Start } from "./reach/plan.ts";
 import { outfalls, type Outlet } from "./reach/outfalls.ts";
 import { loadKernels } from "./reach/kernel.ts";
 import type { PlayableWater } from "./reach/year.ts";
-import type { Survey } from "./reach/survey.ts";
+import { prepareSurveyBase, type Survey } from "./reach/survey.ts";
+import { headwaters } from "./reach/headwaters.ts";
 import { reachFrame, packReach } from "./reach/frame.ts";
 import { readCache, writeCache } from "./engine/valleyCache.ts";
 
@@ -25,7 +37,8 @@ import type { Phase } from "./weather.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
 
 export type ToWorker =
-  | { type: "init"; match: Match }
+  | { type: "init"; key: number; match?: Match }
+  | { type: "match"; match: Match }
   | { type: "buffer"; buffer: ArrayBuffer }
   | { type: "commit"; action: Start; contacts?: Body[] }
   | { type: "detail"; contacts: Body[] | null }
@@ -247,8 +260,81 @@ function configureDetail(contacts: Body[] | null) {
   };
 }
 
-type CachedSurvey = { mesh: Survey; rim?: RimSignals };
+type CachedSurvey = {
+  mesh: Survey;
+  rim?: RimSignals;
+  ground?: Float32Array;
+  spring?: SpringSnapshot;
+};
 let pendingPersist: { cacheKey: string; snapshot: CachedSurvey } | null = null;
+let persistRequested = false;
+
+const VALID_CROPS = new Set(["rye", "hay", "vines", "maize", "chile", "alfalfa"]);
+
+function isValidSpringSnapshot(s: SpringSnapshot | undefined, ground: Float32Array | undefined): s is SpringSnapshot {
+  if (!s || !(ground instanceof Float32Array) || ground.length !== 256 * 256) return false;
+  const c = s.catchment;
+  const cells = width * width;
+  if (
+    !c ||
+    !(c.terrain instanceof Float32Array) ||
+    c.terrain.length !== cells ||
+    !(c.depth instanceof Float32Array) ||
+    c.depth.length !== cells ||
+    !(c.fluxL instanceof Float32Array) ||
+    c.fluxL.length !== (width + 2) * (width + 2) ||
+    !(c.fluxR instanceof Float32Array) ||
+    c.fluxR.length !== (width + 2) * (width + 2) ||
+    !(c.fluxT instanceof Float32Array) ||
+    c.fluxT.length !== (width + 2) * (width + 2) ||
+    !(c.fluxB instanceof Float32Array) ||
+    c.fluxB.length !== (width + 2) * (width + 2) ||
+    !(c.out instanceof Float64Array) ||
+    c.out.length !== 4 ||
+    !c.out.every(Number.isFinite) ||
+    !Number.isFinite(c.evaporationLoss) ||
+    !Number.isFinite(c.input) ||
+    !Number.isFinite(c.initial) ||
+    !Array.isArray(c.springs) ||
+    c.springs.length === 0 ||
+    !c.springs.every((sp) => sp && Number.isInteger(sp.index) && sp.index >= 0 && sp.index < cells && Number.isFinite(sp.rate)) ||
+    !Array.isArray(c.lips) ||
+    !c.lips.every(
+      (lip) =>
+        lip &&
+        Number.isInteger(lip.index) &&
+        lip.index >= 0 &&
+        lip.index < cells &&
+        Number.isFinite(lip.crest) &&
+        (lip.side === 0 || lip.side === 1 || lip.side === 2 || lip.side === 3),
+    ) ||
+    !Array.isArray(s.homes) ||
+    s.homes.length !== 5 ||
+    !s.homes.every(
+      (h) =>
+        h &&
+        Number.isInteger(h.id) &&
+        Number.isInteger(h.x) &&
+        Number.isInteger(h.y) &&
+        typeof h.name === "string",
+    ) ||
+    !Array.isArray(s.farms) ||
+    s.farms.length !== 5 ||
+    !s.farms.every(
+      (f, i) =>
+        f &&
+        f.id === i &&
+        f.cause === undefined &&
+        Number.isInteger(f.x) &&
+        Number.isInteger(f.y) &&
+        Number.isFinite(f.health) &&
+        (f.state === "damp" || f.state === "dry") &&
+        (f.fertility === undefined || Number.isFinite(f.fertility)) &&
+        (f.plot === undefined || (typeof f.plot.crop === "string" && VALID_CROPS.has(f.plot.crop) && Number.isFinite(f.plot.angle))),
+    )
+  ) return false;
+  return true;
+}
 
 function isValidCachedSurvey(v: CachedSurvey | null, basin: boolean): v is CachedSurvey {
   const m = v?.mesh;
@@ -288,7 +374,7 @@ function isValidCachedSurvey(v: CachedSurvey | null, basin: boolean): v is Cache
   return true;
 }
 
-function cloneSurveyForCache(mesh: Survey, rim?: RimSignals): CachedSurvey {
+function cloneSurveyForCache(mesh: Survey, rim: RimSignals | undefined, ground: Float32Array, spring: SpringSnapshot): CachedSurvey {
   return {
     mesh: {
       rows: mesh.rows.slice(),
@@ -300,17 +386,28 @@ function cloneSurveyForCache(mesh: Survey, rim?: RimSignals): CachedSurvey {
       shoulder: mesh.shoulder.slice(),
     },
     rim: rim ? [rim[0].slice(), rim[1].slice(), rim[2].slice()] : undefined,
+    ground: ground.slice(),
+    spring,
   };
 }
 
+let resolveMatch: ((m: Match) => void) | undefined;
+const matchReady = new Promise<Match>((resolve) => {
+  resolveMatch = resolve;
+});
+
 async function receive(e: MessageEvent<ToWorker>) {
   const msg = e.data;
+  if (msg.type === "match") {
+    resolveMatch?.(msg.match);
+    return;
+  }
   if (msg.type === "init") {
     if (initialized) return;
     initialized = true;
     const t0 = performance.now();
-    const m = msg.match;
-    const key = m.level.seed;
+    if (msg.match) resolveMatch?.(msg.match);
+    const key = msg.match?.level.seed ?? msg.key;
     const isBasin = landscapeOf(key) === "basin";
     const cacheKey = `survey:${key}`;
     // Start WASM kernel fetch/compile in parallel with the IndexedDB read; on a cache
@@ -318,19 +415,65 @@ async function receive(e: MessageEvent<ToWorker>) {
     const kernelsP = loadKernels();
     const cachedRaw = await readCache<CachedSurvey>(cacheKey);
     const cached = isValidCachedSurvey(cachedRaw, isBasin) ? cachedRaw : null;
-    const fine = cached ? Promise.resolve(undefined) : prepareRelief(key);
-    const kernels = await kernelsP;
-    const year = withTerrainSnapshot(
-      (heights) => {
-        post({ type: "ground", heights }, [heights.buffer]);
-      },
-      () => warmYear(key, kernels),
-    );
-    const { run, sim, mesh } = prepare(m, kernels, {
-      year,
-      fine: await fine,
-      mesh: cached?.mesh,
-    });
+    const hasSpring = !!(cached && isValidSpringSnapshot(cached.spring, cached.ground));
+
+    let run: Run;
+    let sim: PlayableWater;
+    let mesh: Survey;
+    let groundCopy: Float32Array | undefined;
+    let kernels: Awaited<typeof kernelsP>;
+    let restoredFromCache = false;
+
+    if (cached && hasSpring) {
+      // Repeat-visit fast path: emit preview relief immediately from cached ground and
+      // restore bit-exact post-warmup WASM state without running 1,200 warmup steps.
+      const groundBuf = cached.ground!.slice();
+      post({ type: "ground", heights: groundBuf }, [groundBuf.buffer]);
+      const [loadedKernels, m] = await Promise.all([kernelsP, msg.match ? Promise.resolve(msg.match) : matchReady]);
+      kernels = loadedKernels;
+      const homesMatch =
+        m.level.seed === key &&
+        m.level.homes.length === 5 &&
+        cached.spring!.homes.every((h, i) => h.id === m.level.homes[i]?.id && h.x === m.level.homes[i]?.x && h.y === m.level.homes[i]?.y);
+      const farmsMatch =
+        m.level.farms.length === 5 &&
+        cached.spring!.farms.every((f, i) => f.x === m.level.farms[i]?.x && f.y === m.level.farms[i]?.y);
+      if (homesMatch && farmsMatch) {
+        ({ run, sim } = restoreRun(m, cached.spring!, kernels?.live));
+        mesh = cached.mesh;
+        restoredFromCache = true;
+      } else {
+        const year = warmYear(key, kernels);
+        groundCopy = cached.ground!.slice();
+        ({ run, sim, mesh } = prepare(m, kernels, { year, mesh: cached.mesh }));
+      }
+    } else {
+      const fine = cached ? Promise.resolve(undefined) : prepareRelief(key);
+      kernels = await kernelsP;
+      const year = withTerrainSnapshot(
+        (heights) => {
+          groundCopy = heights.slice();
+          post({ type: "ground", heights }, [heights.buffer]);
+        },
+        () => warmYear(key, kernels),
+      );
+      // Overlap Survey Part 1 (headwaters + grid + relief + dryArea + refineRaw) with
+      // FineWorker while sim.worker would otherwise sit idle waiting on generateTerrain(1024).
+      const preparedSurvey = cached
+        ? undefined
+        : (() => {
+            const src = headwaters(year);
+            return prepareSurveyBase(key, src.bed, src.mask, year.game.homes);
+          })();
+      const m = msg.match ?? (await matchReady);
+      ({ run, sim, mesh } = prepare(m, kernels, {
+        year,
+        fine: await fine,
+        mesh: cached?.mesh,
+        preparedSurvey,
+      }));
+    }
+
     world = run;
     const kernel = kernels?.live;
     pack = kernel?.pack;
@@ -339,7 +482,18 @@ async function receive(e: MessageEvent<ToWorker>) {
     const outer = coupled.reach.sim.terrain.slice();
     const { n, terrain } = world.sim;
     const rim = isBasin ? (cached?.rim ?? surveyRim(terrain, n, 1, rangeNoise(key))) : undefined;
-    pendingPersist = cached ? null : { cacheKey, snapshot: cloneSurveyForCache(mesh, rim) };
+    pendingPersist =
+      restoredFromCache
+        ? null
+        : {
+            cacheKey,
+            snapshot: cloneSurveyForCache(mesh, rim, groundCopy ?? terrain, snapshotRun(world)),
+          };
+    if (persistRequested && pendingPersist) {
+      const job = pendingPersist;
+      pendingPersist = null;
+      void writeCache(job.cacheKey, job.snapshot);
+    }
     worldMs = performance.now() - t0;
     spare = reachFrame();
     post(
@@ -359,6 +513,7 @@ async function receive(e: MessageEvent<ToWorker>) {
     flush();
     publish();
   } else if (msg.type === "persist") {
+    persistRequested = true;
     const job = pendingPersist;
     pendingPersist = null;
     if (job) void writeCache(job.cacheKey, job.snapshot);

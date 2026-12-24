@@ -27,7 +27,7 @@ export function createLand(...args: Parameters<typeof original>) {
       const now = performance.now();
       const dt = lastStart ? now - lastStart : 16.7;
       lastStart = now;
-      const until = now + (dt > 22 ? 2.5 : 8);
+      const until = now + (dt > 22 ? 4 : 8);
       while (!work.next().done) {
         if (study || performance.now() < until) continue;
         if (typeof document !== "undefined" && document.hidden) setTimeout(resume, 0);
@@ -71,7 +71,7 @@ export function createLand(...args: Parameters<typeof original>) {
     if (occlusion) site = yield* bakeHabitat(heights, waterDepth, trees, stones);
     if (detailed) patches = yield* populate(scene, n, cell, heights, waterDepth, grid.geometry, site, land.sampleHeight);
     stones.push(...patches.filter((b) => b.mesh.castShadow).map((b) => b.mesh));
-    if (site) yield* site.stampContacts();
+    if (site && stones.length) yield* site.stampContacts(true);
     scene.userData.invalidateRvt?.();
     const clear = scene.userData.clearSites;
     let seen = 0;
@@ -104,8 +104,8 @@ export function createLand(...args: Parameters<typeof original>) {
   }
   return {
     ...land,
-    patch(rect: Parameters<typeof land.patch>[0]) {
-      land.patch(rect);
+    patch(rect: Parameters<typeof land.patch>[0], deferGlobal = false) {
+      land.patch(rect, deferGlobal);
       for (const patch of patches) patch.patch(rect);
       site?.horizon(rect);
       site?.contacts(rect);
@@ -147,16 +147,20 @@ function* populate(
     batches.push(b);
     return b;
   }
-  const blocks = (basin ? [] : [0, 1, 2]).map((k) => {
-    const b = batch(block(931 + k, false), rock, 1536);
-    if (useLod) {
-      b.mesh.userData.lodGeometry = block(931 + k, true);
-      b.mesh.userData.lodMaterial = rockLod;
-      b.mesh.userData.lodPx = 16;
-      b.mesh.userData.lodPxCinematic = 7;
+  const blocks: ReturnType<typeof batch>[] = [];
+  if (!basin) {
+    for (const k of [0, 1, 2]) {
+      const b = batch(block(931 + k, false), rock, 1536);
+      if (useLod) {
+        b.mesh.userData.lodGeometry = block(931 + k, true);
+        b.mesh.userData.lodMaterial = rockLod;
+        b.mesh.userData.lodPx = 16;
+        b.mesh.userData.lodPxCinematic = 7;
+      }
+      blocks.push(b);
+      yield;
     }
-    return b;
-  });
+  }
   const chips = batch(block(511, true), rock, 24000);
   if (useLod) {
     chips.mesh.userData.lodGeometry = blockLod(511);
@@ -164,6 +168,7 @@ function* populate(
     chips.mesh.userData.lodPx = 12;
     chips.mesh.userData.lodPxCinematic = 5;
   }
+  yield;
   surfaces.set(rock,{kind:"stone"});
   const cellIndex = (u: number, v: number) => Math.round(v) * n + Math.round(u);
   function height(u: number, v: number) {

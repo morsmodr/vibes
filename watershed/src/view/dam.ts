@@ -36,17 +36,35 @@ function cedar() {
   return (cedarMap = map);
 }
 
-// Share one stone joinery material across all static plinths, abutments, and flags
-// to cut ~20 redundant materials and speed up startup shader compilation.
+// Share static joinery, timber, foam, and hint materials across all plinths, dams,
+// and flags to eliminate redundant materials and speed up startup shader compilation.
 let stoneJoineryMat: THREE.MeshStandardMaterial | undefined;
+let woodJoineryMat: THREE.MeshStandardMaterial | undefined;
+let foamMat: THREE.MeshBasicMaterial | undefined;
+const hintMats = new Map<number, THREE.MeshBasicMaterial>();
 function sharedStoneMaterial() {
-  if (!stoneJoineryMat) {
-    stoneJoineryMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: raking ? 0.76 : 0.86,
-    });
+  return (stoneJoineryMat ??= new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: raking ? 0.76 : 0.86,
+  }));
+}
+function sharedWoodMaterial() {
+  return (woodJoineryMat ??= new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: raking ? 0.56 : 0.86,
+    map: raking ? cedar() : null,
+  }));
+}
+function sharedFoamMaterial() {
+  return (foamMat ??= new THREE.MeshBasicMaterial({ color: 0xe1eee4 }));
+}
+function sharedHintMaterial(color: number) {
+  let mat = hintMats.get(color);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({ color });
+    hintMats.set(color, mat);
   }
-  return stoneJoineryMat;
+  return mat;
 }
 
 // Bake joinery and stone courses into one vertex-coloured draw per moving part.
@@ -68,9 +86,7 @@ function joinery(wood=false) {
     parts.push(part);
   }
   function bake() {
-    const material = wood
-      ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: raking ? 0.56 : 0.86, map: raking ? cedar() : null })
-      : sharedStoneMaterial();
+    const material = wood ? sharedWoodMaterial() : sharedStoneMaterial();
     const mesh = new THREE.Mesh(mergeGeometries(parts), material);
     if(raking){
       const paint=mesh.geometry.attributes.color;
@@ -190,7 +206,7 @@ export function buildDam(
   scene.add(group);
   const foam = new THREE.InstancedMesh(
     new THREE.SphereGeometry(1, 6, 4),
-    new THREE.MeshBasicMaterial({ color: 0xe1eee4 }),
+    sharedFoamMaterial(),
     span,
   );
   foam.frustumCulled = false;
@@ -205,7 +221,7 @@ export function buildDam(
     if (!indices.length) continue;
     const mesh = new THREE.InstancedMesh(
       new THREE.BoxGeometry(1.25, 0.085, 0.24),
-      new THREE.MeshBasicMaterial({ color }),
+      sharedHintMaterial(color),
       indices.length,
     );
     indices.forEach((i, j) => {
@@ -281,7 +297,9 @@ export function buildDam(
     foam.count = bubbles;
     foam.visible = bubbles > 0;
     if (bubbles) foam.instanceMatrix.needsUpdate = true;
-    logs.material.color.setScalar(planning ? 1.25 : 1 - Math.min(raking?.33:.48, wet));
+    if (planning || selected) {
+      logs.material.color.setScalar(planning ? 1.25 : 1 - Math.min(raking ? .33 : .48, wet));
+    }
     return wet > 0.12 && step < 2 * SEASON_STEPS;
   }
   return { update };

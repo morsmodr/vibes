@@ -3,7 +3,7 @@ import { createValleyPicker } from "./valley.ts";
 import { icon } from "./icons.ts";
 import { yearPaths } from "./year.ts";
 import { phaseAt, SEASONS, type Phase } from "../weather.ts";
-import { comparison, share } from "../reach/calendar.ts";
+import { comparison, share } from "../reach/history.ts";
 import { tally, type Fate, type Match, type Plan } from "../reach/plan.ts";
 import type { State } from "../reach/season.ts";
 import type { Comparison } from "../comparison.worker.ts";

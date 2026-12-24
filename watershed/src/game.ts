@@ -36,11 +36,17 @@ export interface GameState {
   ended: boolean;
 }
 
+export interface CarvedRivers {
+  springs: number[];
+  water: Float32Array;
+}
+
 export interface World {
   sim: Water;
   phases: Phase[];
   game: GameState;
   stepsRun: number; // the run clock, so a throttled tab pauses the game
+  carved?: CarvedRivers;
 }
 
 export type MakeWater = (n: number, terrain: Float32Array, depth: Float32Array) => Water;
@@ -48,10 +54,13 @@ export type MakeWater = (n: number, terrain: Float32Array, depth: Float32Array) 
 export function createWorld(n: number, seed: number, make: MakeWater = (n, t, d) => new WaterSim(n, t, d)): World {
   const terrain = generateTerrain(n, seed);
   const { springs, water } = carveRivers(terrain, n, seed);
+  // Keep a pristine pre-warmup snapshot of carved rivers so coupled Catchment
+  // doesn't have to re-run generateTerrain(256) + carveRivers(256) a second time.
+  const carved: CarvedRivers = { springs: springs.slice(), water: water.slice() };
   const sim = make(n, terrain, water);
   const rate = SPRING_RATE * (n / 256) ** 2; // depth per sim second on one cell of area (256/n)²
   sim.springs = springs.map((index) => ({ index, rate: rate * WARMUP_BOOST }));
   sim.step(DT, WARMUP_STEPS);
   sim.springs = springs.map((index) => ({ index, rate }));
-  return { sim, phases: forecast(seed), game: { time: 0, harvest: 0, farms: [], ended: false }, stepsRun: 0 };
+  return { sim, phases: forecast(seed), game: { time: 0, harvest: 0, farms: [], ended: false }, stepsRun: 0, carved };
 }

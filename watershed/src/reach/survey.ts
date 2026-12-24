@@ -1,44 +1,65 @@
 // Run the same weathered D construction as look.html in the simulation
-// worker. Return only the buffers the live renderer needs. The lattice
-// vertices are the bed for the rules, picking, water and edits.
+// worker without pulling in Three.js (~110 kB stripped from workers).
+// Return only the buffers the live renderer needs. The lattice vertices
+// are the bed for the rules, picking, water and edits.
 import { generateTerrain } from "../terrain.ts";
 import { landscapeOf } from "../view/landscape.ts";
-import { variant, dryArea } from "../view/geology.ts";
-import { grade, gridGeometry } from "../view/grid.ts";
-import { relief } from "../view/relief.ts";
+import { grade, rawGrid } from "../view/gridData.ts";
+import { buildReliefRaw, dryAreaRaw, finishVariantRaw, refineRaw, type RawSurveyMesh } from "../view/surveyMesh.ts";
 import { size as n } from "./domain.ts";
-export function survey(
+
+export interface PreparedSurveyBase {
+  key: number;
+  terrain: Float32Array;
+  mask: Float32Array;
+  refined: RawSurveyMesh;
+}
+
+/**
+ * Survey Part 1: grid, relief, dryArea, home pad mask, and mesh refinement.
+ * Has zero dependency on fine (1024² terrain), so sim.worker can run it in
+ * parallel while FineWorker is still eroding the 1024² heightfield.
+ */
+export function prepareSurveyBase(
   key: number,
   terrain: Float32Array,
   depth: Float32Array,
   homes: { x: number; y: number }[],
-  fine?: Float32Array,
-) {
-  const source = gridGeometry(n, 1);
-  const { position, normal } = source.attributes;
+): PreparedSurveyBase {
+  const source = rawGrid(n, 1);
+  const { position, normal } = source;
   for (let i = 0; i < n * n; i++) {
     const { dx, dz } = grade(terrain, n, 1, i % n, i >> 8);
     const f = 1 / Math.hypot(dx, 1, dz);
-    normal.setXYZ(i, dx * f, f, dz * f);
-    position.setY(i, terrain[i]);
+    const i3 = i * 3;
+    normal[i3] = dx * f;
+    normal[i3 + 1] = f;
+    normal[i3 + 2] = dz * f;
+    position[i3 + 1] = terrain[i];
   }
-  const work = relief(source, n, depth, 1, key, landscapeOf(key) === "basin", true);
-  let part = work.next();
-  while (!part.done) part = work.next();
-  const mask = dryArea(terrain, depth);
+  const base = buildReliefRaw(source, n, depth, 1, key, landscapeOf(key) === "basin", true);
+  const mask = dryAreaRaw(terrain, depth);
   // Keep the seed's original house pads intact. A different list of
   // candidates also changes the bearing of the opening camera.
-  for (const { x, y } of homes)
-    for (let z = Math.max(0, y - 7); z <= Math.min(n - 1, y + 7); z++)
+  for (const { x, y } of homes) {
+    for (let z = Math.max(0, y - 7); z <= Math.min(n - 1, y + 7); z++) {
       for (let u = Math.max(0, x - 7); u <= Math.min(n - 1, x + 7); u++) {
         const k = z * n + u;
         mask[k] *= Math.max(0, Math.min(1, (Math.hypot(u - x, z - y) - 3) / 4));
       }
-  const rock = variant(key, part.value.geometry, terrain, mask, fine ?? generateTerrain(1024, key), true, true);
-  const { position: p, uv, normal: normals, exposure, shoulder } = rock.attributes;
-  const count = p.count;
-  const pa = p.array as Float32Array;
-  const uva = uv.array as Float32Array;
+    }
+  }
+  const refined = refineRaw(base, mask);
+  return { key, terrain, mask, refined };
+}
+
+/** Survey Part 2: apply 1024² geology, cuts, normals, row reordering, and Morton-style triangle binning. */
+export function finishSurvey(prepared: PreparedSurveyBase, fine?: Float32Array) {
+  const { key, terrain, mask, refined } = prepared;
+  const rock = finishVariantRaw(key, refined, terrain, mask, fine ?? generateTerrain(1024, key), true, true);
+  const pa = rock.position;
+  const uva = rock.uv;
+  const count = pa.length / 3;
   // Keep the hydraulic lattice rectilinear even at chipped edges.
   for (let i = 0; i < count; i++) {
     pa[i * 3] = Math.round(uva[i * 2] * 1020) / 4 - 127.5;
@@ -54,10 +75,8 @@ export function survey(
     to = new Uint32Array(count);
   for (let i = 0; i < n * n; i++) to[i] = i;
   for (let i = n * n; i < count; i++) to[i] = cursor[Math.floor(pa[i * 3 + 2] + 127.5)]++;
-  function reorder(attr: typeof p) {
-    const size = attr.itemSize,
-      src = attr.array as Float32Array,
-      data = new Float32Array(src.length);
+  function reorder(src: Float32Array, size: number) {
+    const data = new Float32Array(src.length);
     if (size === 3) {
       for (let i = 0; i < count; i++) {
         const dst = to[i] * 3, s = i * 3;
@@ -76,7 +95,7 @@ export function survey(
   // Subdivision appends child faces far from their siblings. Visit nearby
   // cells together so the GPU can reuse their transformed vertices. Keep
   // vertex IDs and the order within each picking cell exactly as before.
-  const faces = rock.index!.array;
+  const faces = rock.indices;
   const bins = new Uint32Array(n * n), keys = new Uint16Array(faces.length / 3);
   for (let i = 0; i < faces.length; i += 3) {
     const a = faces[i] * 3, b = faces[i + 1] * 3, c = faces[i + 2] * 3;
@@ -86,27 +105,37 @@ export function survey(
     keys[i / 3] = k;
     bins[k] += 3;
   }
-  for (let key = 0, start = 0; key < bins.length; key++) {
-    const length = bins[key];
-    bins[key] = start;
+  for (let k = 0, start = 0; k < bins.length; k++) {
+    const length = bins[k];
+    bins[k] = start;
     start += length;
   }
   const indices = new Uint32Array(faces.length);
   for (let i = 0; i < faces.length; i += 3) {
-    const key = keys[i / 3], j = bins[key];
+    const k = keys[i / 3], j = bins[k];
     indices[j] = to[faces[i]];
-    indices[j+1] = to[faces[i+1]];
-    indices[j+2] = to[faces[i+2]];
-    bins[key] += 3;
+    indices[j + 1] = to[faces[i + 1]];
+    indices[j + 2] = to[faces[i + 2]];
+    bins[k] += 3;
   }
   return {
     rows,
     indices,
-    position: reorder(p),
-    uv: reorder(uv),
-    normal: reorder(normals),
-    exposure: reorder(exposure),
-    shoulder: reorder(shoulder),
+    position: reorder(pa, 3),
+    uv: reorder(uva, 2),
+    normal: reorder(rock.normal, 3),
+    exposure: reorder(rock.exposure, 1),
+    shoulder: reorder(rock.shoulder, 1),
   };
+}
+
+export function survey(
+  key: number,
+  terrain: Float32Array,
+  depth: Float32Array,
+  homes: { x: number; y: number }[],
+  fine?: Float32Array,
+) {
+  return finishSurvey(prepareSurveyBase(key, terrain, depth, homes), fine);
 }
 export type Survey = ReturnType<typeof survey>;

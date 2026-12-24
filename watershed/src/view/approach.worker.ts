@@ -1,4 +1,4 @@
-import { valleyFocus } from "../terrain.ts";
+import { valleyFocus } from "../drainage.ts";
 import { vapor, linked } from "./vapor.ts";
 import { clouds } from "./cloudbank.ts";
 import type { eyeAt, Frame, Surface, Valley } from "./approach.ts";

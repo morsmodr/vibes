@@ -1,4 +1,4 @@
-import { nearestWater } from "../houses.ts";
+import { nearestWater } from "../nearestWater.ts";
 import type { Surface, Valley } from "./approach.ts";
 import { seededRandom } from "../random.ts";
 
@@ -9,7 +9,7 @@ export const treeLimit = (basin: boolean) => basin ? 415 : 1340;
 
 // Reproduce the same stands at both levels of detail. Return the generator
 // at the first shrub so later batches keep the original random sequence.
-export function woodland(key: number, basin: boolean, n: number, cell: number, heights: Float32Array,
+export function* woodlandAsync(key: number, basin: boolean, n: number, cell: number, heights: Float32Array,
     depth: Float32Array, distance: Float32Array, surface: Float32Array, place: Place) {
   const random = seededRandom(key ^ 0x523ec8);
   const half = (n - 1) / 2, limit = treeLimit(basin);
@@ -19,6 +19,7 @@ export function woodland(key: number, basin: boolean, n: number, cell: number, h
   // Start stands on the wet side of the divide, then let them thin out at
   // the treeline, on scree, and away from the water table in the dry basin.
   for (let j = 0; j < 800 && count < limit; j++) {
+    if (j && j % 100 === 0) yield;
     const x = 9 + Math.floor(random() * (n - 18)), y = 9 + Math.floor(random() * (n - 18));
     const center = y * n + x;
     if (!Number.isFinite(distance[center]) || heights[center] > (basin ? 29 : 28)) continue;
@@ -47,6 +48,14 @@ export function woodland(key: number, basin: boolean, n: number, cell: number, h
     }
   }
   return random;
+}
+
+export function woodland(key: number, basin: boolean, n: number, cell: number, heights: Float32Array,
+    depth: Float32Array, distance: Float32Array, surface: Float32Array, place: Place) {
+  const gen = woodlandAsync(key, basin, n, cell, heights, depth, distance, surface, place);
+  let step = gen.next();
+  while (!step.done) step = gen.next();
+  return step.value;
 }
 
 // The opening needs silhouettes at hillside scale, before the branch

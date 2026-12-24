@@ -52,7 +52,7 @@ export function* surveyedLandAsync(source: THREE.BufferGeometry, mesh: Survey, n
       [rows[first], rows[last], rows[shadowEnd]],
     ]) {
       for (let k = lo; k < lit; k++) {
-        if (!rect && processed > 0 && processed % 32768 === 0) yield;
+        if (!rect && processed > 0 && processed % 4096 === 0) yield;
         processed++;
         const z = position[3 * k + 2] + (n - 1) / 2;
         const x = position[3 * k] + (n - 1) / 2;

@@ -1,10 +1,25 @@
 // Receiving valley. Each of the playable grid's four edges is an
 // interior row of faces in the extended solve. The same flux leaves one
 // cell and enters the next, including when a downstream pool backs up.
-import { WaterSim } from "../sim.ts";
-import { DT } from "../game.ts";
+import { WaterSim, type Spring } from "../sim.ts";
+import { DT, type CarvedRivers } from "../game.ts";
 import { brush, carveRivers, generateTerrain } from "../terrain.ts";
 import { WEATHER, type PhaseKind } from "../weather.ts";
+
+export interface CatchmentSnapshot {
+  terrain: Float32Array;
+  depth: Float32Array;
+  fluxL: Float32Array;
+  fluxR: Float32Array;
+  fluxT: Float32Array;
+  fluxB: Float32Array;
+  evaporationLoss: number;
+  springs: Spring[];
+  lips: { index: number; crest: number; side: Side }[];
+  out: Float64Array;
+  input: number;
+  initial: number;
+}
 
 export const size = 256,
   pad = 16,
@@ -30,10 +45,36 @@ export class Catchment {
   readonly gates = new Float64Array(4);
   input = 0;
   initial: number;
-  constructor(seed: number, surveyed?: Float32Array, kernel?: import("./kernel.ts").Kernel) {
-    const inner = generateTerrain(size, seed);
-    const { springs, water } = carveRivers(inner, size, seed);
-    if (surveyed) inner.set(surveyed);
+  constructor(
+    seed: number,
+    surveyed?: Float32Array,
+    kernel?: import("./kernel.ts").Kernel,
+    carved?: CarvedRivers,
+    restored?: CatchmentSnapshot,
+  ) {
+    if (restored) {
+      this.sim = new WaterSim(width, restored.terrain.slice(), restored.depth.slice(), { span: width, sealed: true, kernel });
+      this.sim.restoreFluxes(restored);
+      this.sim.evaporationLoss = restored.evaporationLoss;
+      this.sim.springs = restored.springs.map((sp) => ({ index: sp.index, rate: sp.rate }));
+      for (const lip of restored.lips) this.lips.push({ index: lip.index, crest: lip.crest, side: lip.side });
+      this.out.set(restored.out);
+      this.input = restored.input;
+      this.initial = restored.initial;
+      return;
+    }
+    let inner: Float32Array;
+    let springs: number[];
+    let water: Float32Array;
+    if (surveyed && carved) {
+      inner = surveyed.slice();
+      springs = carved.springs;
+      water = carved.water;
+    } else {
+      inner = generateTerrain(size, seed);
+      ({ springs, water } = carveRivers(inner, size, seed));
+      if (surveyed) inner.set(surveyed);
+    }
     const bed = new Float32Array(width * width),
       depth = bed.slice();
     for (let j = 0; j < size; j++) {
@@ -119,6 +160,26 @@ export class Catchment {
     for (let j = 0; j < size; j++) inner.set(bed.subarray(at(0, j), at(0, j) + size), size * j);
     brush(inner, size, x, z, 4, amount);
     for (let j = 0; j < size; j++) bed.set(inner.subarray(j * size, j * size + size), at(0, j));
+  }
+  snapshot(): CatchmentSnapshot {
+    const flux = this.sim.snapshotFluxes();
+    return {
+      terrain: this.sim.terrain.slice(),
+      depth: this.sim.depth.slice(),
+      fluxL: flux.fluxL,
+      fluxR: flux.fluxR,
+      fluxT: flux.fluxT,
+      fluxB: flux.fluxB,
+      evaporationLoss: this.sim.evaporationLoss,
+      springs: this.sim.springs.map((sp) => ({ index: sp.index, rate: sp.rate })),
+      lips: this.lips.map((lip) => ({ index: lip.index, crest: lip.crest, side: lip.side })),
+      out: this.out.slice(),
+      input: this.input,
+      initial: this.initial,
+    };
+  }
+  static fromSnapshot(snap: CatchmentSnapshot, kernel?: import("./kernel.ts").Kernel) {
+    return new Catchment(0, undefined, kernel, undefined, snap);
   }
   balance() {
     const storage = this.sim.volume(),

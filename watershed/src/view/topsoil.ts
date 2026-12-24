@@ -184,22 +184,34 @@ export function* bakeHabitat(
     }
     habitat.needsUpdate = true;
   }
-  function* stampContacts() {
+  function* stampContacts(stonesOnly = false) {
     const total = trees.count + stones.reduce((n, m) => n + m.count, 0);
     if (count === total) return;
     count = total;
-    for (let i = 0; i < h.length; i++) field[4 * i + 1] = field[4 * i + 2] = 0;
-    for (const mesh of [trees, ...stones]) {
-      const end = mesh.count * 16;
-      for (let j = 0; j < end; j += 2048) {
-        stamp(mesh, j, Math.min(j + 2048, end));
-        yield;
+    if (stonesOnly) {
+      for (let i = 0; i < h.length; i++) field[4 * i + 1] = 0;
+      for (const mesh of stones) {
+        const end = mesh.count * 16;
+        for (let j = 0; j < end; j += 2048) {
+          stamp(mesh, j, Math.min(j + 2048, end));
+          yield;
+        }
+      }
+    } else {
+      for (let i = 0; i < h.length; i++) field[4 * i + 1] = field[4 * i + 2] = 0;
+      for (const mesh of [trees, ...stones]) {
+        const end = mesh.count * 16;
+        for (let j = 0; j < end; j += 2048) {
+          stamp(mesh, j, Math.min(j + 2048, end));
+          yield;
+        }
       }
     }
     habitat.needsUpdate = true;
   }
   yield;
-  yield* stampContacts();
+  // Always stamp tree footprints (channel B) before populate() reads canopy density.
+  yield* stampContacts(false);
   yield;
   return { contacts, stampContacts, horizon, field, moisture };
 }

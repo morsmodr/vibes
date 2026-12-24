@@ -5,13 +5,13 @@ import { createLand } from "./view/filmLand.ts";
 import { returnLight, surfaceRecipe } from "./view/sunbreak.ts";
 import { action, change, forecast, outlook, valid, type Start, type Plan } from "./reach/plan.ts";
 import type { State } from "./reach/season.ts";
-import { historyFor, save } from "./reach/calendar.ts";
+import { historyFor, save } from "./reach/history.ts";
 import { buildDam } from "./view/dam.ts";
 import { createTargets } from "./hud/targets.ts";
 import { riverHud } from "./hud/river.ts";
 import { width, at } from "./reach/domain.ts";
 import { reachFrame } from "./reach/frame.ts";
-import { landmarks, valleyMatch, integrated, key as SEED } from "./view/place.ts";
+import { landmarks, loadValleyMatch, integrated, key as SEED } from "./view/place.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
 import { STEPS_PER_RUN_SECOND } from "./year.ts";
 import * as THREE from "three/webgpu";
@@ -28,7 +28,6 @@ import { createStage, SIZE } from "./view/stage.ts";
 import { viewShiftPx } from "./view/framing.ts";
 import { floatTexture, type Land } from "./view/studyLand.ts";
 import { createWater, currentTexture } from "./view/water.ts";
-import { createBirds } from "./view/birds.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";
 import { createHomeFocus } from "./hud/focus.ts";
 
@@ -38,15 +37,18 @@ import { createHomeFocus } from "./hud/focus.ts";
 // ?cpu draws with WebGL2, as on a device without WebGPU. ?debug shows timings.
 const params = new URLSearchParams(location.search);
 const preferGPU = !params.has("cpu") && !!navigator.gpu;
-const match = valleyMatch!;
-const { level } = match;
 const N = 256;
 const CELL = SIZE / N; // world units per cell
 
 const valley = document.getElementById("valley")!;
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 
-const { scene, camera, controls, setRain, render, renderer, frameHomes, resolutionScale, setQuality } = await createStage(canvas, preferGPU);
+const [
+  { scene, camera, controls, setRain, render, renderer, frameHomes, resolutionScale, setQuality },
+  loadedMatch,
+] = await Promise.all([createStage(canvas, preferGPU), loadValleyMatch()]);
+const match = loadedMatch!;
+const { level } = match;
 // Three requests the adapter and falls back to WebGL2 if unavailable.
 const WEBGPU = "isWebGPUBackend" in renderer.backend;
 document.documentElement.dataset.backend = WEBGPU ? "webgpu" : "webgl2";
@@ -63,7 +65,9 @@ const half = (N - 1) / 2;
 let terrain: Float32Array | null = null; // for picking
 let depthData: Float32Array | null = null;
 let land: Land | null = null;
-let birds: ReturnType<typeof createBirds> | undefined;
+let birds: ((dt: number) => void) | undefined;
+let birdsLoading = false;
+let birdsLandedAt = 0;
 let markers: Markers | null = null;
 let phases: Phase[] = [];
 let stats: Stats | null = null;
@@ -108,16 +112,29 @@ const waitFrame = () => new Promise<void>((resolve) => scheduleFrame(resolve));
 async function gradeFarmsAsync() {
   if (graded || !terrain || !land || failed) return;
   graded = true;
-  for (const f of level.farms) {
+  let lastFrameAt = performance.now();
+  let sliceStart = lastFrameAt;
+  let budget = 7;
+  for (let i = 0; i < level.farms.length; i++) {
     if (failed) return;
-    applyPatch({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 });
-    await waitFrame();
+    const f = level.farms[i];
+    // Defer redundant full-grid SVT bounds refresh & shadow invalidation until the final farm.
+    applyPatch({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 }, i < level.farms.length - 1);
+    if (i + 1 < level.farms.length && performance.now() - sliceStart >= budget) {
+      await waitFrame();
+      const now = performance.now();
+      budget = now - lastFrameAt > 22 ? 4 : 7;
+      lastFrameAt = sliceStart = now;
+    }
   }
 }
 function gradeFarms() {
   if (graded || !terrain || !land || failed) return;
   graded = true;
-  for (const f of level.farms) applyPatch({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 });
+  for (let i = 0; i < level.farms.length; i++) {
+    const f = level.farms[i];
+    applyPatch({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 }, i < level.farms.length - 1);
+  }
 }
 scene.userData.beforeFirstFrame = async () => {
   while (!failed && dams.length < level.sites.length && terrain && depthData) {
@@ -138,10 +155,10 @@ scene.userData.beforeFirstFrame = async () => {
   }
 };
 
-function applyPatch(rect: Rect) {
+function applyPatch(rect: Rect, deferGlobal = false) {
   if (!terrain || !land) return;
   edits++;
-  land.patch(rect);
+  land.patch(rect, deferGlobal);
   markers?.reseat(rect);
 }
 
@@ -453,11 +470,18 @@ function workerSim() {
         const first = !pendingGame;
         pendingGame = msg.game;
         if (first) {
+          let lastMarkerAt = 0;
           const stepMarkers = () => {
             if (failed || !pendingGame || !markers) return;
-            if (markers.prepareOne(pendingGame)) {
-              scheduleFrame(stepMarkers);
-              return;
+            const now = performance.now();
+            const budget = lastMarkerAt && now - lastMarkerAt > 22 ? 4 : 7;
+            lastMarkerAt = now;
+            const until = now + budget;
+            while (markers.prepareOne(pendingGame)) {
+              if (performance.now() >= until) {
+                scheduleFrame(stepMarkers);
+                return;
+              }
             }
             const ready = pendingGame;
             pendingGame = null;
@@ -659,8 +683,27 @@ renderer.setAnimationLoop(() => {
     const rain = game.ended ? 0 : rainAt(phases, time) / MAX_RAIN;
     setRain(rain, dt);
     if (document.documentElement.dataset.landed === "true") {
-      birds ??= createBirds(scene, camera, controls.target, (x, z) => heightAt(x / CELL + half, z / CELL + half));
-      birds(dt);
+      if (!birds && !birdsLoading) {
+        if (!birdsLandedAt) birdsLandedAt = performance.now();
+        // Stagger dynamic birds chunk + async feather shader compile 300 ms after landing.
+        if (performance.now() - birdsLandedAt >= 300) {
+          birdsLoading = true;
+          void import("./view/birds.ts")
+            .then(({ createBirds }) => {
+              if (!failed) {
+                birds = createBirds(
+                  scene,
+                  camera,
+                  controls.target,
+                  (x, z) => heightAt(x / CELL + half, z / CELL + half),
+                  renderer,
+                );
+              }
+            })
+            .catch(() => {});
+        }
+      }
+      birds?.(dt);
     }
   } else if (game) {
     // Prime the wet banks and carry ripples and moving shadows through

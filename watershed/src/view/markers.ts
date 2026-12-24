@@ -168,18 +168,26 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   const lightMap = lamplight();
   let smoke: ReturnType<typeof chimneySmoke>;
   const reach = 6;
+  // Share one compiled MeshStandardNodeMaterial across all 5 homes (matching crops.ts)
+  // via per-object Vector4 state [highWater, damage, light, lamp] to eliminate 4 redundant compiles.
+  const homeMaterial = new THREE.MeshStandardNodeMaterial({ roughness: 0.86 });
+  const homeStateNode = uniform(new THREE.Vector4(-1, 0, 0, 0)).onObjectUpdate(({ object }) => object!.userData.homeState);
+  const homeDry = smoothstep(homeStateNode.x.sub(0.11), homeStateNode.x.add(0.07), positionLocal.y);
+  const homeGrain = texture(finishes, uv()).sub(.5).dot(attribute("finish", "vec4"));
+  const homeTint = attribute("color", "vec3").mul(homeGrain.add(1));
+  homeMaterial.colorNode = homeTint.mul(homeDry.mul(0.62).add(0.38)).mul(homeStateNode.y.mul(-0.53).add(1));
+  const homePane = attribute("pane", "vec2");
+  const homeWarning = vec3(2.5, 1.25, 0.25).mul(homePane.x).mul(homeStateNode.z);
+  homeMaterial.emissiveNode = homeWarning.add(vec3(.68, .285, .105).mul(homePane.y).mul(homeStateNode.w));
+
   function addHome(h: State["homes"][number]) {
     const group = new THREE.Group(), sign = locator();
-    const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.86 });
-    const highWater = uniform(-1), damage = uniform(0);
-    const dry = smoothstep(highWater.sub(0.11), highWater.add(0.07), positionLocal.y);
-    const grain = texture(finishes, uv()).sub(.5).dot(attribute("finish", "vec4"));
-    const tint = attribute("color", "vec3").mul(grain.add(1));
-    material.colorNode = tint.mul(dry.mul(0.62).add(0.38)).mul(damage.mul(-0.53).add(1));
-    const light = uniform(0), lamp = uniform(0);
-    const pane = attribute("pane", "vec2");
-    const warning = vec3(2.5, 1.25, 0.25).mul(pane.x).mul(light);
-    material.emissiveNode = warning.add(vec3(.68, .285, .105).mul(pane.y).mul(lamp));
+    const state = new THREE.Vector4(-1, 0, 0, 0);
+    const highWater = { get value() { return state.x; }, set value(v: number) { state.x = v; } };
+    const damage = { get value() { return state.y; }, set value(v: number) { state.y = v; } };
+    const light = { get value() { return state.z; }, set value(v: number) { state.z = v; } };
+    const lamp = { get value() { return state.w; }, set value(v: number) { state.w = v; } };
+    const material = homeMaterial;
     const reflection = new THREE.Mesh(gridGeometry(reach * 2 + 1, cell), new THREE.MeshBasicMaterial({
       map: lightMap, transparent: true, depthWrite: false, fog: false, toneMapped: false,
     }));
@@ -223,6 +231,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     yardGeometry.setDrawRange(site.yardStart, Infinity);
     site.shape.setDrawRange(0, site.yardStart);
     const yard = new THREE.Mesh(yardGeometry, material);
+    yard.userData.homeState = state;
     yard.rotation.y = yaw;
     yard.receiveShadow = true;
     const mark = valleyMatch!.level.homes[h.id];
@@ -234,8 +243,10 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     supports.rotation.y=yaw;
     group.add(yard,supports);
     const house = new THREE.Mesh(site.shape, material);
+    house.userData.homeState = state;
     house.userData.panes = { light, lamp };
     const wall = new THREE.Mesh(bags, material);
+    wall.userData.homeState = state;
     wall.visible = false;
     wall.receiveShadow = true;
     house.rotation.y = yaw;

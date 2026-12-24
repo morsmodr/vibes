@@ -1,5 +1,5 @@
-import { centre } from "../reach/plan.ts";
-import { resolve } from "../reach/calendar.ts";
+import { centre, type Match } from "../reach/plan.ts";
+import { resolveSeed } from "../reach/levelSeeds.ts";
 import { landscapeOf, landscapeSeed } from "./landscape.ts";
 
 const url = new URL(location.href);
@@ -15,9 +15,21 @@ const today = Number(new Date().toISOString().slice(0, 10).replaceAll("-", ""));
 const raw = Number(params.get("seed") ?? (study || practice ? 42 : today));
 export const requested = Number.isSafeInteger(raw) ? raw : 42;
 export const request = landscapeSeed(requested, landscape);
-export const valleyMatch = study ? null : resolve(request, practice);
-export const key = valleyMatch?.level.seed ?? request;
+// Resolve the valley seed synchronously from the 1 kB seed index so firstPaint(),
+// approach.worker, and sim.worker never wait behind the 203 kB levels.json bundle.
+export const key = study ? request : resolveSeed(request, practice);
 export const basin = landscapeOf(key) === "basin";
+
+export let valleyMatch: Match | null = null;
+let matchPromise: Promise<Match | null> | undefined;
+
+export function loadValleyMatch(): Promise<Match | null> {
+  if (study) return Promise.resolve(null);
+  return (matchPromise ??= import("../reach/catalog.ts").then(({ resolve }) => {
+    valleyMatch = resolve(request, practice);
+    return valleyMatch;
+  }));
+}
 
 // The existing game accepts practice links by seed. Resolve a landscape
 // shortcut once, before the game captures the URL, so sharing the resulting

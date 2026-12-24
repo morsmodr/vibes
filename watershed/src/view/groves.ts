@@ -1,7 +1,7 @@
 import { surfaces } from "./scene.ts";
 import { habitat } from "./topsoil.ts";
 import { detailed, mode } from "./studyMode.ts";
-import { woodland, treeLimit } from "./woodland.ts";
+import { woodlandAsync, treeLimit } from "./woodland.ts";
 import * as THREE from "three/webgpu";
 import { attribute, positionLocal, texture, varying, vec3, float } from "three/tsl";
 import type { Rect } from "../terrain.ts";
@@ -9,12 +9,12 @@ import { seededRandom } from "../random.ts";
 import { plantBreeze } from "./wind.ts";
 import { clock, daylight, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { basin, key } from "./place.ts";
-import { indexTrees } from "./reflection.ts";
+import { indexTrees, indexTreesAsync } from "./reflection.ts";
 import { scatter } from "./stone.ts";
 
 // Four cutouts for a spray of needles or a leafy branch. Mipmaps merge
 // the small gaps in the canopy before individual leaves become subpixel.
-function foliage() {
+function* foliageAsync() {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
   canvas.height = 128;
@@ -54,6 +54,7 @@ function foliage() {
   for (let i = 0; i < 4; i++) {
     ctx.setTransform(1, 0, 0, 1, i * 128, 0);
     branch();
+    yield;
   }
   ctx.resetTransform();
   ctx.fillStyle = "white";
@@ -147,8 +148,7 @@ export function* grovesAsync(n: number, cell: number, heights: Float32Array, dep
   const bend = air.mul(flex.x).mul(exposure.mul(2.65).add(.86));
   const movement = varying(bend.length().mul(5).min(1));
   material.positionNode = positionLocal.add(vec3(bend.x, 0, bend.y));
-  const leaves = foliage();
-  yield;
+  const leaves = yield* foliageAsync();
   surfaces.set(material, { kind: "tree", leaves: leaves.image });
   const spray = texture(leaves);
   material.opacityNode = spray.a;
@@ -172,7 +172,7 @@ export function* grovesAsync(n: number, cell: number, heights: Float32Array, dep
   const sunlit = new THREE.Color(basin ? "#91a758" : "#678855");
   const pose = new THREE.Object3D(), color = new THREE.Color();
   const half = (n - 1) / 2;
-  const random = woodland(key, basin, n, cell, heights, depth, distance, surface,
+  const random = yield* woodlandAsync(key, basin, n, cell, heights, depth, distance, surface,
     (i, x, y, z, width, height, length, rx, ry, rz, tint) => {
       pose.position.set(x, y, z);
       pose.scale.set(width, height, length);
@@ -220,7 +220,7 @@ export function* grovesAsync(n: number, cell: number, heights: Float32Array, dep
   const trees = scatter(mesh, indices, n), shrubs = scatter(brush, thickets, n);
   // Most shrubs cover only a few shadow texels. Keep their received shade.
   brush.castShadow = false;
-  indexTrees(mesh);
+  yield* indexTreesAsync(mesh);
   return {
     mesh, brush,
     patch(rect: Rect) {

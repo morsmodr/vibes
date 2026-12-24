@@ -140,6 +140,20 @@ export function startLandTiles(
           return cached;
         }
       }
+      // Slice the 21.6 MB survey buffers across animation frames when slow CPUs exceed 3.5 ms
+      // so starting the 4 land-tile workers never stalls the arrival preview.
+      let sliceStart = performance.now();
+      const posCopy = survey.position.slice();
+      if (performance.now() - sliceStart >= 3.5) {
+        await nextPersistFrame();
+        sliceStart = performance.now();
+      }
+      const normCopy = survey.normal.slice();
+      if (performance.now() - sliceStart >= 3.5) {
+        await nextPersistFrame();
+      }
+      const idxCopy = survey.indices.slice();
+      notifySnapshot();
       return await new Promise<Tiles | null>((resolve) => {
         // Cap worker count to half the cores (up to 4 performance cores) so tile simplification stays fast without starving the compositor.
         const parts = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
@@ -178,15 +192,14 @@ export function startLandTiles(
             // One copy, moved rather than cloned, so the workers read the mesh as surveyed while edits continue here.
             const ports = channels.map((c) => c.port1);
             const job = {
-              position: survey.position.slice(),
-              normal: survey.normal.slice(),
-              indices: survey.indices.slice(),
+              position: posCopy,
+              normal: normCopy,
+              indices: idxCopy,
               n,
               part,
               parts,
               ports,
             };
-            notifySnapshot();
             worker.postMessage(job, [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports]);
           }
         } catch {
@@ -252,13 +265,20 @@ export function landDetail(
     }
   });
 
-  return ready.then((tiles) => {
+  return ready.then(async (tiles) => {
     if (!tiles) return;
     if (tiles.svtIndex) onSvtIndex?.(tiles.svtIndex);
-    start(tiles, allocation);
+    await start(tiles, allocation);
   });
 
-  function start(tiles: Tiles, { view, add, counts, land }: Allocation) {
+  async function start(tiles: Tiles, { view, add, counts, land }: Allocation) {
+    let sliceStart = performance.now();
+    const maybeYield = async () => {
+      if (performance.now() - sliceStart >= 3.5) {
+        await nextPersistFrame();
+        sliceStart = performance.now();
+      }
+    };
     const { side, versions, indices, starts, lengths, steepLengths, errors, floor, ceiling } = tiles;
     const count = full.index!.count, tileCount = side * side;
     // Start from the whole land so nothing is missing before the first pick.
@@ -266,6 +286,7 @@ export function landDetail(
     const args = new THREE.IndirectStorageBufferAttribute(new Uint32Array([count, 1, 0, 0, 0]), 5);
     const geometry = new THREE.BufferGeometry().setIndex(drawn).setIndirect(args);
     for (const [name, attribute] of Object.entries(full.attributes)) geometry.setAttribute(name, attribute);
+    await maybeYield();
 
     const caster = new THREE.Mesh(full, mesh.material);
     caster.name = "Land shadow";
@@ -298,6 +319,7 @@ export function landDetail(
       rvtMesh.castShadow = false;
       rvtMesh.frustumCulled = false;
       mesh.add(rvtMesh);
+      await maybeYield();
     }
 
     const table = (array: Uint32Array | Float32Array) => new THREE.StorageBufferAttribute(array, 1);

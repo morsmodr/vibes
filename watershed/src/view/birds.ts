@@ -130,7 +130,13 @@ function shadowAt(shade: THREE.InstancedBufferAttribute, index: number, ground: 
   shade.setXYZW(index,x,h+.041,z,.32*fade);
 }
 
-export function createBirds(scene: THREE.Scene, camera: THREE.Camera, focus: THREE.Vector3, ground: Ground) {
+export function createBirds(
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  focus: THREE.Vector3,
+  ground: Ground,
+  renderer?: THREE.WebGPURenderer,
+) {
   const random = seededRandom(key ^ 0xad9279b1);
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const material = featherMaterial();
@@ -138,6 +144,7 @@ export function createBirds(scene: THREE.Scene, camera: THREE.Camera, focus: THR
   const pose = slot(), attitude = slot(), beat = slot(), shade = slot();
   const shapes = new Map(kinds.map(kind => {
     const geometry = plumage(kind);
+    geometry.instanceCount = 0;
     geometry.setAttribute("pose",pose);
     geometry.setAttribute("attitude",attitude);
     geometry.setAttribute("beat",beat);
@@ -150,7 +157,24 @@ export function createBirds(scene: THREE.Scene, camera: THREE.Camera, focus: THR
   mesh.layers.set(1); // omit from the overhead home map
   mesh.frustumCulled = false;
   mesh.visible = false;
-  scene.add(mesh);
+  // Precompile feather shader off-scene before attaching so renderer.render never
+  // encounters an uncompiled or uninitialized instanced geometry during play.
+  let compiled = !renderer || still.matches;
+  if (renderer && !still.matches) {
+    mesh.geometry.instanceCount = 1;
+    mesh.visible = true;
+    void renderer
+      .compileAsync(mesh, camera, scene)
+      .catch(() => {})
+      .finally(() => {
+        mesh.geometry.instanceCount = 0;
+        mesh.visible = false;
+        scene.add(mesh);
+        compiled = true;
+      });
+  } else {
+    scene.add(mesh);
+  }
   const x = focus.x, z = focus.z;
   const eye = camera.position.clone();
   const forward = focus.clone().sub(eye).setY(0);
@@ -160,6 +184,7 @@ export function createBirds(scene: THREE.Scene, camera: THREE.Camera, focus: THR
   const here = new THREE.Vector3(), before = here.clone(), after = here.clone();
   let pass: ReturnType<typeof route> | undefined, next = 0, age = -.75;
   return (dt: number) => {
+    if (!compiled) return;
     mesh.visible = false;
     if (still.matches) return;
     age += dt;

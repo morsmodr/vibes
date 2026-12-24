@@ -27,7 +27,7 @@ export function loadImageIntoTexture(
   const load = async () => {
     if (typeof createImageBitmap === "function") {
       try {
-        const res = await fetch(href);
+        const res = await fetch(href, { priority: "low" } as RequestInit);
         if (!res.ok) throw new Error(String(res.status));
         const blob = await res.blob();
         const bitmap = await createImageBitmap(blob, { imageOrientation: "flipY" });
@@ -96,11 +96,14 @@ function offsetMap() {
   map.needsUpdate = true;
   return map;
 }
-const offsets = offsetMap();
+let offsetsCache: THREE.DataTexture | undefined;
+function getOffsets() {
+  return (offsetsCache ??= offsetMap());
+}
 const patchSeed = uniform((key % 997) / 997);
 function projection(uv: THREE.Node<"vec2">) {
   const skew = vec2(uv.x.mul(0.84).sub(uv.y.mul(0.46)), uv.y.mul(0.84).add(uv.x.mul(0.46)));
-  const warped = uv.add(texture(offsets, skew.mul(0.052)).rg.sub(0.5).mul(0.53));
+  const warped = uv.add(texture(getOffsets(), skew.mul(0.052)).rg.sub(0.5).mul(0.53));
   return (map: THREE.Texture, centered = false) => {
     const value = texture(map, warped);
     return centered ? value.sub(0.5) : value;

@@ -41,7 +41,7 @@ export interface YearRun extends Year {
   natural: Float32Array; // the ground as the year began, which caps how high Fill can build
 }
 
-export function createYear(seed: number): YearRun {
+export function createYear(seed: number, options?: { skipFertility?: boolean }): YearRun {
   const world = createWorld(N, seed);
   const game: YearRun["game"] = {
     time: 0, harvest: 0, farms: [], ended: false,
@@ -50,7 +50,9 @@ export function createYear(seed: number): YearRun {
     homes: placeHomes(seed, N, world.sim.terrain, world.sim.depth),
     losses: [], result: null, sandbags: SANDBAGS.count,
   };
-  const fertility = fertilityMap(N, world.sim.terrain, world.sim.depth);
+  const fertility = options?.skipFertility
+    ? new Float32Array(0)
+    : fertilityMap(N, world.sim.terrain, world.sim.depth);
   return { ...world, game, seed, played: 0, record: { seed, actions: [] }, fertility, natural: world.sim.terrain.slice() };
 }
 

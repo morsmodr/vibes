@@ -14,7 +14,7 @@ import { createWater, currentTexture } from "../water.ts";
 import { buildDam } from "../dam.ts";
 import { clearing, clock, storm } from "../atmosphere.ts";
 import { fallingRain } from "../rain.ts";
-import { key, basin } from "../place.ts";
+import { key, basin, loadValleyMatch } from "../place.ts";
 import { bounds, forecastTime, stride } from "./time.ts";
 import { width } from "../../reach/domain.ts";
 import { reachFrame } from "../../reach/frame.ts";
@@ -59,7 +59,7 @@ worker.postMessage(key);
 async function open(){
   const canvas=document.querySelector("canvas")!;
   const gpu=!location.search.includes("cpu") && !!await navigator.gpu?.requestAdapter().catch(()=>null);
-  const {renderer,camera,scene,controls,setRain}=await createStage(canvas,gpu);
+  const [{renderer,camera,scene,controls,setRain}]=await Promise.all([createStage(canvas,gpu),loadValleyMatch()]);
   controls.dispose();
   delete scene.userData.frameValley;
   const sun=scene.children.find((o):o is T.DirectionalLight=>o instanceof T.DirectionalLight)!;

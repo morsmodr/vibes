@@ -3,11 +3,12 @@ import { updateFarms, type Farm } from "../farms.ts";
 import { DT } from "../game.ts";
 import type { Loss } from "../contract.ts";
 import { HOME, RULE_STEPS, SANDBAGS, SEASON_STEPS } from "../tuning.ts";
-import { phaseAt, rainAt, SEASON_SECONDS, SEASONS, WEATHER } from "../weather.ts";
+import { forecast, phaseAt, rainAt, SEASON_SECONDS, SEASONS, WEATHER } from "../weather.ts";
 import { withSurveyKernel } from "../sim.ts";
 import { act, createYear, N, STEPS_PER_RUN_SECOND, type YearRun } from "../year.ts";
-import { couple, type PlayableWater } from "./year.ts";
-import type { Survey } from "./survey.ts";
+import { couple, PlayableWater } from "./year.ts";
+import type { CatchmentSnapshot } from "./domain.ts";
+import type { PreparedSurveyBase, Survey } from "./survey.ts";
 import type { Kernel } from "./kernel.ts";
 import { action, index, point, valid, type Cell, type Match, type Score, type Site, type Start } from "./plan.ts";
 
@@ -27,13 +28,13 @@ export interface State {
 }
 export type Kernels = { survey: Kernel; live: Kernel };
 export function warmYear(seed: number, kernels?: Kernels) {
-  return withSurveyKernel(kernels?.survey, () => createYear(seed));
+  return withSurveyKernel(kernels?.survey, () => createYear(seed, { skipFertility: true }));
 }
-type Warmup = { year: YearRun; fine?: Float32Array; mesh?: Survey };
+type Warmup = { year: YearRun; fine?: Float32Array; mesh?: Survey; preparedSurvey?: PreparedSurveyBase };
 export function surveyYear(seed: number, kernels?: Kernels, warm?: Warmup) {
   const year = warm?.year ?? warmYear(seed, kernels);
   if (year.seed !== seed) throw Error("Valley seed mismatch");
-  const { sim, mesh } = couple(year, undefined, kernels?.live, undefined, warm?.fine, warm?.mesh);
+  const { sim, mesh } = couple(year, undefined, kernels?.live, undefined, warm?.fine, warm?.mesh, warm?.preparedSurvey);
   return { year, sim, mesh: mesh! };
 }
 export function plant(year: YearRun, cell: Cell) {
@@ -82,6 +83,52 @@ export function makeRun(match: Match, year: YearRun, sim: PlayableWater) {
     record: undefined as Start | undefined,
     site: undefined as Site | undefined,
   };
+}
+export interface SpringSnapshot {
+  catchment: CatchmentSnapshot;
+  homes: Cottage[];
+  farms: Field[];
+}
+
+export function snapshotRun(run: Run): SpringSnapshot {
+  if (run.game.mode !== "planning") throw new Error("Spring snapshot requires planning state");
+  return {
+    catchment: run.sim.reach.snapshot(),
+    homes: run.game.homes.map((h) => ({ ...h })),
+    farms: run.game.farms.map((f) => ({ ...f, plot: f.plot && { ...f.plot } })),
+  };
+}
+
+export function restoreRun(match: Match, snap: SpringSnapshot, kernel?: Kernel) {
+  const sim = PlayableWater.fromSnapshot(snap.catchment, kernel);
+  const game: State = {
+    homes: snap.homes.map(({ sandbag: _, ...h }) => ({ ...h, raised: false, light: 0, loss: null, wet: 0 })),
+    farms: snap.farms.map(({ cause: _, ...f }, id) => ({
+      ...f,
+      id,
+      grain: 0,
+      plot: f.plot && { ...f.plot, angle: Math.fround(f.plot.angle) },
+    })),
+    season: 0,
+    mode: "planning",
+    time: 0,
+    ended: false,
+    result: null,
+    harvest: 0,
+    losses: [],
+    sandbags: SANDBAGS.count,
+  };
+  const run: Run = {
+    match,
+    game,
+    sim,
+    phases: forecast(match.level.seed),
+    played: 0,
+    bed: sim.terrain.slice(),
+    record: undefined as Start | undefined,
+    site: undefined as Site | undefined,
+  };
+  return { run, sim };
 }
 export type Run = ReturnType<typeof makeRun>;
 export function section(s: Site) {

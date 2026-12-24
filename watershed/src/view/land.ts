@@ -241,9 +241,9 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       const now = performance.now();
       const dt = lastStart ? now - lastStart : 16.7;
       lastStart = now;
-      // Self-adaptive slice budget: stay tight on slow / 4x-throttled CPUs (2.5 ms)
+      // Self-adaptive slice budget: stay tight on slow / 4x-throttled CPUs (4 ms)
       // while using 8 ms on fast 60 fps devices so cold load stays both fast and jank-free.
-      const budget = dt > 22 ? 2.5 : 8;
+      const budget = dt > 22 ? 4 : 8;
       const until = now + budget;
       for (let step = work.next(); !step.done; step = work.next()) {
         // Give the worker's first water a turn. Continuations of a yield
@@ -457,20 +457,22 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const ranges = createRanges(n, cell, heights, colors, normal, wet, outerBed, original, outlets, undefined, allocation, landFiller);
   scene.userData.compileTerrainBakes = async (renderer: THREE.WebGPURenderer) => {
     await ranges.compileBake(renderer);
-    if (landSvt && bakeMesh && landBakeMat) {
+    // ranges.compileBake already compiles landFiller (landBakeMat) against an identical
+    // 2x RGBA8 depth-free MRT render target; only invoke landSvt.compileBake when absent.
+    if (landSvt && bakeMesh && landBakeMat && !landFiller) {
       await landSvt.compileBake(renderer, bakeMesh, landBakeMat);
     }
   };
   const texture = gridTexture(n, heights); // shares the array, so edits reach the water shader
   scene.add(mesh, ranges.mesh);
 
-  function refreshPatch(rect: Rect, preserve = false) {
+  function refreshPatch(rect: Rect, preserve = false, deferGlobal = false) {
     update(rect);
     bankLine(Math.max(0, rect.x0 - 1), Math.max(0, rect.y0 - 1),
       Math.min(n, rect.x0 + rect.w + 1), Math.min(n, rect.y0 + rect.h + 1));
     refreshLight(rect);
     slopeMesh?.patch(rect, preserve);
-    landSvt?.refreshBounds(n, cell, heights, normal);
+    if (!deferGlobal) landSvt?.refreshBounds(n, cell, heights, normal);
     landSvt?.invalidate({
       minX: (rect.x0 - 6 - half) * cell,
       maxX: (rect.x0 + rect.w + 6 - half) * cell,
@@ -483,14 +485,16 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     prepareGround, refreshGround, sampleHeight,
     /** Ground heights as a texture, for shaders. */
     texture,
-    /** Shows the cells of rect after their heights changed. */
-    patch(rect: Rect) {
-      refreshPatch(rect);
+    /** Shows the cells of rect after their heights changed. Set deferGlobal=true inside a multi-farm batch. */
+    patch(rect: Rect, deferGlobal = false) {
+      refreshPatch(rect, false, deferGlobal);
       stones?.patch(rect);
       trees?.patch(rect);
       if (trees && stones) footprints.patch(rect, trees.mesh, trees.brush, stones.mesh);
-      scene.userData.invalidateShadows?.();
-      texture.needsUpdate = true;
+      if (!deferGlobal) {
+        scene.userData.invalidateShadows?.();
+        texture.needsUpdate = true;
+      }
       if (rect.x0 <= 3 || rect.y0 <= 3 || rect.x0 + rect.w >= n - 3 || rect.y0 + rect.h >= n - 3) {
         ranges.patch();
       }

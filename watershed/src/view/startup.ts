@@ -1,6 +1,6 @@
 import { rimByBed } from "./approach.ts";
 import type { FromWorker, ToWorker } from "../sim.worker.ts";
-import { basin, valleyMatch } from "./place.ts";
+import { basin, key, loadValleyMatch } from "./place.ts";
 
 // The entry point and the renderer must request precisely the same assets.
 export const surfaces = [
@@ -34,6 +34,7 @@ function start() {
     // The preview takes a copy before the UI transfers this buffer back.
     if (data.type === "ground") {
       performance.mark("watershed-terrain");
+      if (typeof window !== "undefined") window.dispatchEvent(new Event("watershed-terrain"));
       try {
         surface?.(data.heights);
       } catch (error) {
@@ -64,8 +65,14 @@ function start() {
     }
     deliver(data);
   };
-  // The page passes its valley on, so the workers need no copy of the whole calendar.
-  worker.postMessage({ type: "init", match: valleyMatch! } satisfies ToWorker);
+  // Launch WASM kernel fetch, IndexedDB lookup, and terrain warmup immediately using
+  // the 8-byte seed while the full level definition loads in parallel.
+  worker.postMessage({ type: "init", key } satisfies ToWorker);
+  void loadValleyMatch()
+    .then((match) => {
+      if (match) worker.postMessage({ type: "match", match } satisfies ToWorker);
+    })
+    .catch(() => deliver({ type: "failed" }));
   return {
     worker,
     onSurface(show: Preview) { surface = show; },

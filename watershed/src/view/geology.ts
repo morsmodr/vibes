@@ -1,7 +1,7 @@
 // Opt-in dry catchment study. The source grids use the game's x/n convention,
 // so a sample at 4*x on the 1024 map coincides with x on the 256 map.
 import * as THREE from "three/webgpu";
-import { incision, supportedCuts } from "./cuts.ts";
+import { createIncision, supportedCuts } from "./cuts.ts";
 import { subdivide } from "./subdivide.ts";
 import { landscapeOf } from "./landscape.ts";
 
@@ -146,6 +146,7 @@ function geology(key: number, field: Float32Array, scale: number, cuts?: Float32
     mass = smooth(field, scale, 3, scratch, colSums),
     region = smooth(field, scale, 7, scratch, colSums);
   const basin = landscapeOf(key) === "basin";
+  const evalIncision = cuts ? createIncision(basin, key) : null;
   const phase = key % 239;
   const ax0i = Math.cos(0) * 3, ax0j = Math.sin(0) * 3;
   const ax1i = Math.cos(0.7854) * 3, ax1j = Math.sin(0.7854) * 3;
@@ -176,7 +177,7 @@ function geology(key: number, field: Float32Array, scale: number, cuts?: Float32
     const wx = x - 127.5,
       wz = z - 127.5;
     const weather = (height: number) => {
-      if (cuts) cuts[index] = incision(basin, key, wx, wz, height, bank, grade, u, v, orphan, short, body);
+      if (cuts && evalIncision) cuts[index] = evalIncision(wx, wz, height, bank, grade, u, v, orphan, short, body);
       return height;
     };
     if (basin) {

@@ -1,7 +1,7 @@
 import { surveyed, viewShiftPx } from "./framing.ts";
 import { tiles } from "./tiles.ts";
 import { simulation } from "./startup.ts";
-import { basin, key, study, landmarks } from "./place.ts";
+import { basin, key, study, landmarks, loadValleyMatch, valleyMatch } from "./place.ts";
 import { bearing, pitch, wind, balance, warmth, elevation } from "./light.ts";
 import { eyeAt, rimByBed, type Course } from "./approach.ts";
 import { clouds, opening } from "./cloudbank.ts";
@@ -11,6 +11,9 @@ let dismissed = new URLSearchParams(location.search).has("still");
 let revealing = false;
 let preview: ReturnType<typeof opening> | undefined;
 let stop = () => {};
+export function previewElapsed(): number | null {
+  return preview && !dismissed && !reduce.matches ? Math.max(0, timestamp() - preview.start) : null;
+}
 // During the dissolve follow the actual rendered eye, including eased
 // frame steps after a late frame. Do not run a second landing clock.
 type Eye = ReturnType<typeof eyeAt>;
@@ -144,7 +147,13 @@ export function firstPaint() {
           settled = heights;
           if (savedFocus) surveyed.set(heights, savedFocus);
         }
-        if (!dismissed && !revealing) worker.postMessage({ heights, depth, homes, rim: rimByBed.get(heights), landmarks: landmarks(heights), frame: frame() });
+        const sendSurface = () => {
+          if (!dismissed && !revealing) {
+            worker.postMessage({ heights, depth, homes, rim: rimByBed.get(heights), landmarks: landmarks(heights), frame: frame() });
+          }
+        };
+        if (depth && !valleyMatch) void loadValleyMatch().then(sendSurface).catch(() => {});
+        else sendSurface();
       });
     } catch { stop(); fallback(); }
     return;
@@ -154,8 +163,8 @@ export function firstPaint() {
   if (!study) simulation().onSurface((heights, depth, homes) => {
     if (!depth && basin) source = heights;
     if (dismissed || revealing || !depth) return;
-    const surface = { heights, depth, homes, rim: rimByBed.get(heights), landmarks: landmarks(heights) };
-    void Promise.all([import("./preview.ts"), import("../terrain.ts")]).then(([{ approach, survey }, { valleyFocus }]) => {
+    void Promise.all([import("./preview.ts"), import("../drainage.ts"), loadValleyMatch()]).then(([{ approach, survey }, { valleyFocus }]) => {
+      const surface = { heights, depth, homes, rim: rimByBed.get(heights), landmarks: landmarks(heights) };
       if (preview?.ground !== ground || revealing) return;
       // Match the worker's pre-settlement headwater phase in the fallback.
       const flight = approach(ground, frame(), valley, source ? { ...surface, heights: source } : surface);

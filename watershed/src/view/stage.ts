@@ -6,8 +6,8 @@ import { bearing, pitch, warmth } from "./light.ts";
 import { fallingRain } from "./rain.ts";
 import { landing } from "./landing.ts";
 import { passTitle } from "./title.ts";
-import { course } from "./approach.ts";
-import { descent, firstPaint, matchEye } from "./flyover.ts";
+import { course, eyeAt } from "./approach.ts";
+import { descent, firstPaint, matchEye, previewElapsed } from "./flyover.ts";
 import { frameBudget } from "./resolution.ts";
 import { allocation } from "./allocate.ts";
 import { allocationView } from "./allocationView.ts";
@@ -57,6 +57,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   const sky = CLEAR_SKY.clone();
   const scene = new THREE.Scene();
   scene.userData.quality = quality;
+  if (!study) await yieldTask();
   atmosphere(scene, sky);
   const still = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -70,6 +71,10 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   let fly: (() => void) | undefined;
   let refit: (() => void) | undefined;
   let groundAt: ((x: number, z: number) => number) | undefined;
+  let poseReveal: (() => void) | undefined;
+  let orbitEase = 0;
+  let shadowIntensity = 1;
+  let sunFactor = 1;
   scene.userData.frameValley = (x: number, z: number, sample: (x: number, z: number) => number) => {
     groundAt = sample;
     const river = new THREE.Vector3(x, 29, z);
@@ -109,12 +114,12 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       if (delta > 0) controls.target.lerp(camera.position, (29 - controls.target.y) / delta);
       controls.target.x = THREE.MathUtils.clamp(controls.target.x, -(SIZE - 1) / 2, (SIZE - 1) / 2);
       controls.target.z = THREE.MathUtils.clamp(controls.target.z, -(SIZE - 1) / 2, (SIZE - 1) / 2);
-      sun.intensity = weatherLight;
-      sun.shadow.intensity = 1;
+      // Ease remaining descent sun/shadow ramp over ~180 ms instead of snapping in 1 frame.
+      orbitEase = 1;
       fly = refit = undefined;
       controls.update();
     };
-    fly = descent(() => course(end.eye, end.target), remaining, takeOrbit, (t, eye, flight) => {
+    const applyDescentPose = (t: number, eye: ReturnType<typeof eyeAt>) => {
       controls.target.set(THREE.MathUtils.lerp(eye.cx, end.target.x, t), THREE.MathUtils.lerp(eye.cy, end.target.y, t),
         THREE.MathUtils.lerp(eye.cz, end.target.z, t));
       const dx = end.eye.x - end.target.x, dz = end.eye.z - end.target.z;
@@ -132,14 +137,28 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         controls.target.y + Math.sin(tilt) * distance, controls.target.z + Math.cos(angle) * radius);
       camera.lookAt(controls.target);
       camera.updateMatrixWorld();
+    };
+    poseReveal = () => {
+      const elapsed = previewElapsed();
+      if (elapsed === null) return;
+      applyDescentPose(0, eyeAt(elapsed, course(end.eye, end.target)));
+    };
+    fly = descent(() => course(end.eye, end.target), remaining, takeOrbit, (t, eye, flight) => {
+      applyDescentPose(t, eye);
       if (flight) passTitle(camera, end.eye, flight.start, flight.duration);
       const { x: cx, y: cy, z: cz } = controls.target;
       // Keep full geometry from first input. As the survey dissolves,
       // resolve the sunlit faces first and the shadows on the ground last.
-      sun.shadow.intensity = .69 + .31 * THREE.MathUtils.smoothstep(t, .06, .83);
-      sun.intensity = weatherLight * (.78 + .22 * THREE.MathUtils.smoothstep(t, .02, .65));
+      shadowIntensity = .69 + .31 * THREE.MathUtils.smoothstep(t, .06, .83);
+      sunFactor = .78 + .22 * THREE.MathUtils.smoothstep(t, .02, .65);
+      sun.shadow.intensity = shadowIntensity;
+      sun.intensity = weatherLight * sunFactor;
       matchEye({ x: camera.position.x - cx, y: camera.position.y, z: camera.position.z - cz, cx, cy, cz });
-      if (t === 1) fly = undefined;
+      if (t === 1) {
+        shadowIntensity = 1;
+        sunFactor = 1;
+        fly = undefined;
+      }
     });
     controls.update();
   };
@@ -256,13 +275,14 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   if (!quality.gameplay) await assetsReady;
 
   let startup: "idle" | "warming" | "ready" = quality.gameplay ? "idle" : "ready";
-  // Start compiling the output transform before the worker delivers the grid.
-  const output = quality.gameplay ? compileOutput(renderer).catch(() => undefined) : undefined;
   const nextFrame = () =>
     new Promise<void>((resolve) => {
       if (typeof document !== "undefined" && document.hidden) setTimeout(resolve, 0);
       else requestAnimationFrame(() => resolve());
     });
+  // Defer output transform compile by one frame so createStage() never stacks it onto
+  // module evaluation and WebGPU init during sky -> clouds on slow CPUs.
+  const output = quality.gameplay ? nextFrame().then(() => compileOutput(renderer)).catch(() => undefined) : undefined;
   async function prepare() {
     startup = "warming";
     // Keep the browser from waiting on an unfinished swap chain while
@@ -273,64 +293,132 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       await scene.userData.beforeFirstFrame?.();
       await Promise.all([scene.userData.landDetailReady, scene.userData.rangesReady]);
       scene.userData.clearSites?.();
-      allocated?.scan();
+      await allocated?.scanAsync?.(study ? yieldTask : nextFrame);
+      if (!allocated?.scanAsync) allocated?.scan();
       if (!study) await nextFrame();
       if (output) await output;
       // Ensure every valley surface map and procedural tile is decoded before compilation & bakes.
       await assetsReady;
       performance.mark("watershed-compiling");
+      const COMPILE_LAYER = 30;
+      const lights: THREE.Light[] = [];
+      let shadowProbe: THREE.Object3D | undefined;
+      let slowCpu = false;
       if (!study) {
-        // Compile unique-material meshes sequentially with a 6ms frame budget so
-        // JS node-graph construction stays under 16.7ms without overlapping compileAsync state.
+        // Isolate unique-material targets on an unused layer (30) using the REAL camera
+        // (never camera.clone(), because Three r187 keys RenderContext & RenderObjects by
+        // camera instance!) so:
+        // 1. 100% of compiled RenderObjects stay hot in cache for renderer.render(scene, camera).
+        // 2. Lightweight materials compile in adaptive parallel batches (5 on fast CPUs, 1 on slow CPUs).
+        // 3. Heavy terrain/water shaders compile individually WITHOUT secretly compiling child RVT meshes.
         const seenKeys = new Set<string>();
-        const targets: THREE.Object3D[] = [];
+        const lightTargets: THREE.Object3D[] = [];
+        const heavyTargets: THREE.Object3D[] = [];
         scene.traverseVisible((obj) => {
+          if (obj instanceof THREE.Light) {
+            lights.push(obj);
+            return;
+          }
           if (!(obj instanceof THREE.Mesh || obj instanceof THREE.Sprite || obj instanceof THREE.Line)) return;
           if (!obj.layers.test(camera.layers)) return;
           if (obj instanceof THREE.Mesh && !obj.geometry?.attributes?.position) return;
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          const fresh = mats.some((m) => m && !seenKeys.has(`${m.id}:${obj.receiveShadow ? 1 : 0}`));
-          if (fresh) {
-            for (const m of mats) if (m) seenKeys.add(`${m.id}:${obj.receiveShadow ? 1 : 0}`);
-            targets.push(obj);
+          const instKey = obj instanceof THREE.InstancedMesh ? (obj.instanceColor ? 2 : 1) : 0;
+          const fresh = mats.some((m) => m && !seenKeys.has(`${m.id}:${obj.receiveShadow ? 1 : 0}:${instKey}`));
+          if (!fresh) return;
+          for (const m of mats) if (m) seenKeys.add(`${m.id}:${obj.receiveShadow ? 1 : 0}:${instKey}`);
+          const isHeavy =
+            obj.name === "Land RVT" ||
+            obj.name === "Ranges RVT" ||
+            obj.name === "Ranges RVT Far" ||
+            (obj instanceof THREE.Mesh &&
+              (obj.geometry.hasAttribute("shoulder") ||
+                !!obj.geometry.userData?.horizon ||
+                obj.geometry.attributes.position.count >= 50000));
+          if (isHeavy) heavyTargets.push(obj);
+          else {
+            lightTargets.push(obj);
+            if (obj.receiveShadow && (!shadowProbe || (shadowProbe.frustumCulled && !obj.frustumCulled))) {
+              shadowProbe = obj;
+            }
           }
         });
-        let sliceStart = performance.now();
-        let lastFrameAt = sliceStart;
-        let slowCpu = false;
+
+        camera.updateMatrixWorld();
+        const prevCamMask = camera.layers.mask;
+        for (const l of lights) l.layers.enable(COMPILE_LAYER);
+        let lastFrameAt = performance.now();
         const yieldCompileFrame = async () => {
           await nextFrame();
           const now = performance.now();
-          slowCpu = now - lastFrameAt > 22;
-          lastFrameAt = sliceStart = now;
+          if (now - lastFrameAt > 24) slowCpu = true;
+          lastFrameAt = now;
         };
-        for (const obj of targets) {
-          // Give heavy terrain & water shaders a fresh frame start so slow CPUs never stack compiles.
-          const heavy = obj.name === "" || obj.name === "Land RVT" || obj.name === "Ranges RVT";
-          if (heavy && performance.now() - sliceStart >= (slowCpu ? 1.5 : 4)) {
-            await yieldCompileFrame();
+        const compileSubset = async (objs: THREE.Object3D[]) => {
+          const prevCulled = objs.map((o) => o.frustumCulled);
+          for (const o of objs) {
+            o.layers.enable(COMPILE_LAYER);
+            o.frustumCulled = false;
           }
-          await renderer.compileAsync(obj, camera, scene);
-          if (performance.now() - sliceStart >= (slowCpu ? 3.5 : 6.5)) {
-            await yieldCompileFrame();
+          camera.layers.set(COMPILE_LAYER);
+          try {
+            await renderer.compileAsync(scene, camera);
+          } finally {
+            camera.layers.mask = prevCamMask;
+            for (let i = 0; i < objs.length; i++) {
+              objs[i].layers.disable(COMPILE_LAYER);
+              objs[i].frustumCulled = prevCulled[i];
+            }
           }
+        };
+        try {
+          // Probe CPU/link speed with a 2-object batch: fast WebGPU CPUs ramp to 5 parallel
+          // pipelines; slow/throttled CPUs and WebGL2 drop to 1 per frame so builds stay < 16 ms.
+          let batchSize = 2;
+          for (let i = 0; i < lightTargets.length; ) {
+            const batchStart = performance.now();
+            const count = Math.min(batchSize, lightTargets.length - i);
+            await compileSubset(lightTargets.slice(i, i + count));
+            i += count;
+            const elapsed = performance.now() - batchStart;
+            if (elapsed >= 14) {
+              slowCpu = true;
+              batchSize = 1;
+            } else if (!slowCpu && batchSize < 5) {
+              batchSize = 5;
+            }
+            if (i < lightTargets.length || heavyTargets.length) {
+              await yieldCompileFrame();
+            }
+          }
+          // Compile heavy terrain & water meshes individually without child RVT coupling.
+          for (let i = 0; i < heavyTargets.length; i++) {
+            const heavyStart = performance.now();
+            await compileSubset([heavyTargets[i]]);
+            if (performance.now() - heavyStart >= 18) slowCpu = true;
+            if (i + 1 < heavyTargets.length || slowCpu) await yieldCompileFrame();
+          }
+        } finally {
+          camera.layers.mask = prevCamMask;
+          for (const l of lights) l.layers.disable(COMPILE_LAYER);
         }
-        // Final scene pass picks up sky background / fog nodes with object pipelines already cached.
-        await renderer.compileAsync(scene, camera);
       } else {
         await renderer.compileAsync(scene, camera);
       }
       if (!study) await nextFrame();
       performance.mark("watershed-shadows");
-      await compileShadows(renderer, scene, sun);
+      await compileShadows(renderer, scene, sun, study ? undefined : nextFrame);
       if (!study) await nextFrame();
       await scene.userData.compileTerrainBakes?.(renderer);
       performance.mark("watershed-compiled");
       if (!study) await nextFrame();
       else await yieldTask();
+      // Align camera to the opening descent pose before warming Sky LUT, SVT pages,
+      // and culling so Visible Frame 0 hits warm caches with zero teleport re-bakes.
+      if (!study && !still.matches) poseReveal?.();
       const context = renderer.getContext() as GPUCanvasContext | WebGL2RenderingContext;
       performance.mark("watershed-submitting");
-      // On WebGL2, always pace first-draw program specialization across animation frames
+      // On WebGL2, pace first-draw program specialization across animation frames
       // so neither cached nor cold draws lock the compositor during preview descent.
       if ("fenceSync" in context) {
         try {
@@ -361,11 +449,38 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         if (allocated) {
           await allocated.warmBakes(camera, !!scene.userData.fullDetail, study ? yieldTask : nextFrame);
         }
-        // Hidden warmup draw creates indirect buffers and renders the cached 4096² shadow map.
+        // On slow CPUs, split the 4096² cached shadow pass (Frame A) from the main indirect-buffer
+        // warmup draw (Frame B) using the REAL camera so RenderObjects stay cached across both frames.
+        if (!study && slowCpu && shadowProbe && lights.length) {
+          camera.updateMatrixWorld();
+          const prevCamMask = camera.layers.mask;
+          const prevShadowMask = sun.shadow.camera.layers.mask;
+          const prevProbeCulled = shadowProbe.frustumCulled;
+          // Ensure shadow camera has a non-layer-0 bit (SHADOW_LAYER=2) so Three's ShadowNode
+          // does not inherit COMPILE_LAYER from camera, without adding rain/birds layer 1.
+          if ((sun.shadow.camera.layers.mask & 0xfffffffe) === 0) {
+            sun.shadow.camera.layers.enable(2);
+          }
+          for (const l of lights) l.layers.enable(COMPILE_LAYER);
+          shadowProbe.layers.enable(COMPILE_LAYER);
+          shadowProbe.frustumCulled = false;
+          camera.layers.set(COMPILE_LAYER);
+          try {
+            renderer.render(scene, camera);
+          } finally {
+            camera.layers.mask = prevCamMask;
+            shadowProbe.frustumCulled = prevProbeCulled;
+            shadowProbe.layers.disable(COMPILE_LAYER);
+            for (const l of lights) l.layers.disable(COMPILE_LAYER);
+            sun.shadow.camera.layers.mask = prevShadowMask;
+          }
+          await nextFrame();
+        }
+        // Hidden warmup draw creates indirect buffers with the cached 4096² shadow map already warm.
         renderer.render(scene, camera);
         performance.mark("watershed-warm-render");
         if (!study) await nextFrame();
-        // Warm up GPU compute culling & LOD passes (1 slice/rAF) before Visible Frame 0.
+        // Compile & warm GPU compute culling/LOD passes before Visible Frame 0.
         if (allocated) {
           await allocated.warmCompute(camera, !!scene.userData.fullDetail, study ? yieldTask : nextFrame);
         }
@@ -389,6 +504,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   let showers: ReturnType<typeof fallingRain> | undefined;
   let lingeringCloud = 0;
   let settledFrames = 0;
+  let landedAt = 0;
   return {
     renderer,
     scene,
@@ -403,8 +519,16 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       const cover = Math.sqrt(THREE.MathUtils.clamp(rain, 0, 1));
       storm.value += (cover - storm.value) * (1 - Math.exp(-dt * 1.8));
       if (!still.matches && dt < 1) advanceAtmosphere(dt);
-      if (!showers && !still.matches && (study || document.documentElement.dataset.landed === "true")) {
-        showers = fallingRain(scene, camera, renderer);
+      if (!showers && !still.matches) {
+        if (study) {
+          showers = fallingRain(scene, camera, renderer);
+        } else if (document.documentElement.dataset.landed === "true") {
+          // Stagger fallingRain 150 ms after landing so it never collides with HUD reveal or SVT streaming.
+          if (!landedAt) landedAt = performance.now();
+          if (performance.now() - landedAt >= 150) {
+            showers = fallingRain(scene, camera, renderer);
+          }
+        }
       }
       showers?.(dt, still.matches);
       // The thin cover clears first. The difference between the two time
@@ -418,6 +542,19 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         daylight(renderer, sun, scene.userData.returnLight, storm.value, clearing.value);
         // Keep descent exposure ramp synced to exact photographic daylight (no +16.2% landing flash).
         weatherLight = sun.intensity;
+      }
+      if (orbitEase > 0) {
+        const k = 1 - Math.exp(-dt * 18);
+        orbitEase = Math.max(0, orbitEase - dt / 0.18);
+        shadowIntensity += (1 - shadowIntensity) * k;
+        sunFactor += (1 - sunFactor) * k;
+        const done = orbitEase <= 0.001;
+        if (done) {
+          shadowIntensity = 1;
+          sunFactor = 1;
+        }
+        sun.shadow.intensity = shadowIntensity;
+        sun.intensity = weatherLight * sunFactor;
       }
     },
     render() {

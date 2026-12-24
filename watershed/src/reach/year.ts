@@ -1,11 +1,11 @@
-import { DT } from "../game.ts";
+import { DT, type CarvedRivers } from "../game.ts";
 import { WaterSim } from "../sim.ts";
 import type { Kernel } from "./kernel.ts";
 import { fertilityMap } from "../fertility.ts";
 import { act, advanceYear, createYear, type YearRun, type YearRecord } from "../year.ts";
 import type { Rect } from "../terrain.ts";
-import { at, Catchment, pad, size as n } from "./domain.ts";
-import { survey, type Survey } from "./survey.ts";
+import { at, Catchment, pad, size as n, type CatchmentSnapshot } from "./domain.ts";
+import { finishSurvey, survey, type PreparedSurveyBase, type Survey } from "./survey.ts";
 import { headwaters } from "./headwaters.ts";
 
 const legacy = "weathered-reach-1";
@@ -16,11 +16,23 @@ export type ReachRecord = YearRecord & { physics: typeof version | typeof legacy
 // solver owns the fluxes, including those crossing the playable boundary.
 export class PlayableWater extends WaterSim {
   readonly reach: Catchment;
-  constructor(seed: number, bed: Float32Array, kernel?: Kernel) {
+  constructor(seed: number, bed: Float32Array, kernel?: Kernel, carved?: CarvedRivers, restored?: CatchmentSnapshot) {
     super(n, bed);
-    this.reach = new Catchment(seed, bed, kernel);
-    this.reach.warm();
+    if (restored) {
+      this.reach = Catchment.fromSnapshot(restored, kernel);
+    } else {
+      this.reach = new Catchment(seed, bed, kernel, carved);
+      this.reach.warm();
+    }
     this.readDepth();
+  }
+  static fromSnapshot(snap: CatchmentSnapshot, kernel?: Kernel) {
+    const bed = new Float32Array(n * n);
+    for (let y = 0; y < n; y++) {
+      const k = at(0, y);
+      bed.set(snap.terrain.subarray(k, k + n), y * n);
+    }
+    return new PlayableWater(0, bed, kernel, undefined, snap);
   }
   private readDepth() {
     const from = this.reach.sim.depth;
@@ -52,12 +64,18 @@ export function couple(
   physics: ReachRecord["physics"] = version,
   fine?: Float32Array,
   precomputedMesh?: Survey,
+  preparedSurvey?: PreparedSurveyBase,
 ) {
   const { seed } = year;
-  const source = !bed && !precomputedMesh && physics === version ? headwaters(year) : undefined;
-  const mesh = bed ? undefined : (precomputedMesh ?? survey(seed, source?.bed ?? year.natural, source?.mask ?? year.sim.depth, year.game.homes, fine));
+  const source = !bed && !precomputedMesh && !preparedSurvey && physics === version ? headwaters(year) : undefined;
+  const mesh = bed
+    ? undefined
+    : (precomputedMesh ??
+      (preparedSurvey
+        ? finishSurvey(preparedSurvey, fine)
+        : survey(seed, source?.bed ?? year.natural, source?.mask ?? year.sim.depth, year.game.homes, fine)));
   const terrain = bed ?? Float32Array.from(year.natural, (_, i) => mesh!.position[3 * i + 1]);
-  const sim = new PlayableWater(seed, terrain, kernel);
+  const sim = new PlayableWater(seed, terrain, kernel, year.carved);
   year.sim = sim;
   year.natural = terrain.slice();
 
