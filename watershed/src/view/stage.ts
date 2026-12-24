@@ -237,7 +237,6 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     }
     return painterly;
   }
-  if (quality.full) ensurePainterly();
 
   // The sun changes intensity but never direction. Keep the shadow map
   // until a caster appears, disappears, moves or is reshaped by the brush.
@@ -299,6 +298,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   }
   addEventListener("resize", resize);
   resize();
+  if (quality.full) ensurePainterly();
 
   if (!quality.gameplay) await assetsReady;
 
