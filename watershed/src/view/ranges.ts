@@ -257,7 +257,7 @@ export function createRanges(
   let rangesCulleBoundsDirty = false;
   if (allocation) {
     rangesRvt = createTerrainRvtCache([
-      { halfExtent: 512, resolution: 4096 },
+      { halfExtent: 512, resolution: 2048 },
       { halfExtent: outerHalf, resolution: 2048 },
     ]);
     // The cache holds gravel pigment. Apply the same live darkening on
@@ -328,6 +328,7 @@ export function createRanges(
         bk.maxZ >= -shadowExtentZ && bk.minZ <= shadowExtentZ,
     };
     allocation.onBake((renderer, _camera, _full, stepOnly) => {
+      if (!stepOnly && (mesh.parent as THREE.Scene | null)?.userData?.deferBakes) return false;
       if (rangesCulleBoundsDirty) {
         culler.refreshBounds(geometry);
         rangesCulleBoundsDirty = false;
@@ -338,7 +339,7 @@ export function createRanges(
         rangeBakeMat!,
         () => culler.showAll(geometry),
         landFiller,
-        stepOnly ? 1 : Infinity,
+        1,
       ) > 0;
     });
     allocation.onCull((camera, full, lossless) => {
@@ -350,8 +351,8 @@ export function createRanges(
       }
       frustum.update(camera);
       camPos.setFromMatrixPosition(camera.matrixWorld);
-      const nearSq = lossless ? 210 * 210 : 150 * 150;
-      const cliffMaxSq = lossless ? 340 * 340 : 250 * 250;
+      const nearSq = lossless ? 165 * 165 : 150 * 150;
+      const cliffMaxSq = lossless ? 260 * 260 : 250 * 250;
       const cliffCut = 0.52;
       culler.cullAndSplit(
         geometry,

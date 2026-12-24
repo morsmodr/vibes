@@ -404,6 +404,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
         landSvt.bakePending(renderer, camera, bakeMesh, bakeMat, { maxPages: 1 });
         return false;
       }
+      if (!stepOnly && scene.userData.deferBakes) return false;
       const maxPages = scene.userData.svtMaxPages as number | undefined;
       const skipTier1 = !!scene.userData.svtSkipTier1;
       landSvt.bakePending(renderer, camera, bakeMesh, bakeMat, {

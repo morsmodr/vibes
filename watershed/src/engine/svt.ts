@@ -33,7 +33,7 @@ const PAGE_SIZE = SVT_PAGE_SIZE;
 const ATLAS_SIZE = SLOTS_PER_AXIS * PAGE_SIZE; // 4096
 const GUTTER = SVT_GUTTER;
 const INNER = SVT_INNER; // 496 usable texels per tile (~31.1 texels/wu)
-const FALLBACK_RES = 4096;
+const FALLBACK_RES = 2048;
 const COPY_MIPS = 4; // mips 0 (512), 1 (256), 2 (128), 3 (64) — matches maxGrad = 4 / ATLAS_SIZE
 
 interface TileBounds {
@@ -433,15 +433,18 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
       if (dirtySlots.length > 1) dirtySlots.sort((a, b) => slots[b].priority - slots[a].priority);
     }
 
-    // Progressive pacing: stream 2 micro-tiles/frame during live arrival descent or smooth orbit,
-    // burst up to 32 pages ONLY for ?still / instant teleports, and cap post-flight settle bursts
-    // to 4 pages/frame so landing never causes a 4x-CPU frame spike.
+    // Strict zero-hitch streaming: live gameplay streams at most 1 Tier-1 micro-tile per frame
+    // (60 tiles/s fills the full 64-slot pool in ~1 s with < 0.4 ms/frame GPU cost) and never
+    // stacks Tier-0 fallback + Tier-1 bakes on the same frame. Only headless ?still / reduced-motion
+    // captures burst up to 32 pages in one shot.
     const landed = typeof document !== "undefined" && document.documentElement.dataset.landed === "true";
+    const allowBurst = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     const needLandedBurst = landed && (!hasLandedBurst || lastTeleport);
     const burstBudget = lastTeleport || !hasStreamedDuringFlight ? 32 : 4;
-    const defaultBudget = options?.maxPages ?? (needLandedBurst ? burstBudget : 2);
-    const pagesToBake = skipTier1 ? 0 : Math.min(dirtySlots.length, defaultBudget);
+    const defaultBudget = options?.maxPages ?? (allowBurst && needLandedBurst ? burstBudget : 1);
     const needFallback = fallbackDirtyFull || fallbackDirtyRect !== null;
+    const deferTier1ForFallback = needFallback && !allowBurst && options?.maxPages === undefined;
+    const pagesToBake = skipTier1 || deferTier1ForFallback ? 0 : Math.min(dirtySlots.length, defaultBudget);
 
     if (!needFallback && pagesToBake === 0) return 0;
 

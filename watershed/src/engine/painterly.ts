@@ -145,7 +145,7 @@ export interface PainterlyPipeline {
   readonly settings: PainterlySettings;
   syncUniforms(): void;
   setSize(width: number, height: number, dpr?: number): void;
-  compileAsync(renderer: THREE.WebGPURenderer): Promise<void>;
+  compileAsync(renderer: THREE.WebGPURenderer, yieldFrame?: () => Promise<void>): Promise<void>;
   render(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
   dispose(): void;
 }
@@ -314,15 +314,24 @@ export function createPainterlyPipeline(
 
   let width = Math.max(2, Math.round(initialWidth));
   let height = Math.max(2, Math.round(initialHeight));
+  let allocW = width;
+  let allocH = height;
   let { halfW, halfH, haloW, haloH } = computeAuxDims(width, height);
+  let allocHalfW = halfW;
+  let allocHalfH = halfH;
+  let allocHaloW = haloW;
+  let allocHaloH = haloH;
   let dprScale = 1.0;
+  let shrinkTimer: ReturnType<typeof setTimeout> | undefined;
 
   // --- Shared Uniforms ---
   const uSize = uniform(new THREE.Vector2(width, height));
   const uInvSize = uniform(new THREE.Vector2(1 / width, 1 / height));
+  const uColorUvScale = uniform(new THREE.Vector2(1, 1));
   const uHalfSize = uniform(new THREE.Vector2(halfW, halfH));
   const uHaloSize = uniform(new THREE.Vector2(haloW, haloH));
   const uInvHaloSize = uniform(new THREE.Vector2(1 / haloW, 1 / haloH));
+  const uHaloUvScale = uniform(new THREE.Vector2(1, 1));
   const uDpr = uniform(dprScale);
   const uTanHalfFov = uniform(new THREE.Vector2(1, 1));
   const uCamNearFar = uniform(new THREE.Vector2(0.5, 4000));
@@ -606,7 +615,8 @@ export function createPainterlyPipeline(
   // Replaces 4 separate Kawase RenderPasses & 4 RenderTargets (-5.5 MB VRAM, ZERO mid-frame
   // RenderPass<->ComputePass encoder flushes, smoother circular Gaussian glow, ~0.12 ms total!).
   const sampleBright = (uvP: THREE.Node<"vec2">) => {
-    const c = max(texture(colorTex, uvP).level(float(0)).rgb, vec3(0));
+    const safeUv = clamp(uvP, uInvSize.mul(0.5), vec2(1.0).sub(uInvSize.mul(0.5))).mul(uColorUvScale);
+    const c = max(texture(colorTex, safeUv).level(float(0)).rgb, vec3(0));
     const lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
     const threshold = float(0.68);
     const knee = float(0.16);
@@ -652,12 +662,16 @@ export function createPainterlyPipeline(
         Return();
       });
       const uvC = vec2(float(gx).add(0.5), float(gy).add(0.5)).mul(uInvHaloSize);
-      const acc = texture(haloATex, uvC).level(float(0)).rgb.mul(G_W0 * G_NORM).toVar();
+      const sampleHaloA = (u: THREE.Node<"vec2">) => {
+        const safeU = clamp(u, uInvHaloSize.mul(0.5), vec2(1.0).sub(uInvHaloSize.mul(0.5))).mul(uHaloUvScale);
+        return texture(haloATex, safeU).level(float(0)).rgb;
+      };
+      const acc = sampleHaloA(uvC).mul(G_W0 * G_NORM).toVar();
       for (let k = 0; k < G_OFFS.length; k++) {
         const dy = uInvHaloSize.y.mul(G_OFFS[k]);
         const w = G_WTS[k] * G_NORM;
-        const sP = texture(haloATex, uvC.add(vec2(0, dy))).level(float(0)).rgb;
-        const sM = texture(haloATex, uvC.sub(vec2(0, dy))).level(float(0)).rgb;
+        const sP = sampleHaloA(uvC.add(vec2(0, dy)));
+        const sM = sampleHaloA(uvC.sub(vec2(0, dy)));
         acc.addAssign(sP.add(sM).mul(w));
       }
       textureStore(haloBTex, ivec2(gx, gy), vec4(acc, 1.0));
@@ -888,7 +902,8 @@ export function createPainterlyPipeline(
       // Add Highlight-Only Sunlit Atmospheric Halation (1 bilinear textureSampleLevel fetch!)
       const uvC = vec2(float(gx).add(0.5), float(gy).add(0.5)).mul(uInvSize);
       If(uHalation.greaterThan(0.001), () => {
-        const glow = texture(halationTex, uvC).level(float(0)).rgb;
+        const glowUv = clamp(uvC, uInvHaloSize.mul(0.5), vec2(1.0).sub(uInvHaloSize.mul(0.5))).mul(uHaloUvScale);
+        const glow = texture(halationTex, glowUv).level(float(0)).rgb;
         hdr.addAssign(glow.mul(uHalation));
       });
 
@@ -924,7 +939,8 @@ export function createPainterlyPipeline(
 
     const outColor = vec3(0.0).toVar();
     If(useEffect.not(), () => {
-      const rawHdr = texture(colorTex, uvC).rgb;
+      const rawUv = clamp(uvC, uInvSize.mul(0.5), vec2(1.0).sub(uInvSize.mul(0.5))).mul(uColorUvScale);
+      const rawHdr = texture(colorTex, rawUv).rgb;
       const baseNeutral = (neutralToneMapping as unknown as (c: THREE.Node<"vec3">, e: THREE.Node<"float">) => THREE.Node<"vec3">)(
         max(rawHdr, vec3(0)),
         uExposure,
@@ -1010,6 +1026,39 @@ export function createPainterlyPipeline(
   })();
   const finalQuad = new THREE.QuadMesh(finalMat);
 
+  function reallocateTargets(nextAllocW: number, nextAllocH: number) {
+    const aux = computeAuxDims(nextAllocW, nextAllocH);
+    allocW = nextAllocW;
+    allocH = nextAllocH;
+    allocHalfW = Math.max(aux.halfW, halfW);
+    allocHalfH = Math.max(aux.halfH, halfH);
+    allocHaloW = Math.max(aux.haloW, haloW);
+    allocHaloH = Math.max(aux.haloH, haloH);
+
+    depthTex.image.width = allocW;
+    depthTex.image.height = allocH;
+    sceneTarget.setSize(allocW, allocH);
+    aoHalfTex.setSize(allocHalfW, allocHalfH, 1);
+    tensorHalfTex.setSize(allocHalfW, allocHalfH, 1);
+    haloATex.setSize(allocHaloW, allocHaloH, 1);
+    haloBTex.setSize(allocHaloW, allocHaloH, 1);
+    paintedTex.setSize(allocW, allocH, 1);
+  }
+
+  function applyActiveBounds() {
+    sceneTarget.viewport.set(0, 0, width, height);
+    sceneTarget.scissor.set(0, 0, width, height);
+    sceneTarget.scissorTest = width < allocW || height < allocH;
+
+    uSize.value.set(width, height);
+    uInvSize.value.set(1 / width, 1 / height);
+    uColorUvScale.value.set(width / allocW, height / allocH);
+    uHalfSize.value.set(halfW, halfH);
+    uHaloSize.value.set(haloW, haloH);
+    uInvHaloSize.value.set(1 / haloW, 1 / haloH);
+    uHaloUvScale.value.set(haloW / allocHaloW, haloH / allocHaloH);
+  }
+
   function setSize(nextW: number, nextH: number, nextDpr?: number) {
     if (nextDpr !== undefined && nextDpr > 0) {
       dprScale = nextDpr;
@@ -1026,23 +1075,53 @@ export function createPainterlyPipeline(
     haloW = aux.haloW;
     haloH = aux.haloH;
 
-    depthTex.image.width = w;
-    depthTex.image.height = h;
-    sceneTarget.setSize(w, h);
-    aoHalfTex.setSize(halfW, halfH, 1);
-    tensorHalfTex.setSize(halfW, halfH, 1);
-    haloATex.setSize(haloW, haloH, 1);
-    haloBTex.setSize(haloW, haloH, 1);
-    paintedTex.setSize(w, h, 1);
+    if (shrinkTimer !== undefined) {
+      clearTimeout(shrinkTimer);
+      shrinkTimer = undefined;
+    }
 
-    uSize.value.set(w, h);
-    uInvSize.value.set(1 / w, 1 / h);
-    uHalfSize.value.set(halfW, halfH);
-    uHaloSize.value.set(haloW, haloH);
-    uInvHaloSize.value.set(1 / haloW, 1 / haloH);
+    // High-water capacity pool: zero texture destruction or bind-group rebuilds when dragging
+    // inside allocated bounds; when expanding, quantize to 256 px buckets with headroom.
+    if (
+      w > allocW ||
+      h > allocH ||
+      halfW > allocHalfW ||
+      halfH > allocHalfH ||
+      haloW > allocHaloW ||
+      haloH > allocHaloH
+    ) {
+      const growW = Math.max(allocW, Math.ceil((w + 64) / 256) * 256);
+      const growH = Math.max(allocH, Math.ceil((h + 64) / 256) * 256);
+      reallocateTargets(growW, growH);
+    } else if (allocW > w + 384 || allocH > h + 384) {
+      // Reclaim excess VRAM once the user finishes shrinking the window.
+      shrinkTimer = setTimeout(() => {
+        shrinkTimer = undefined;
+        if (allocW > width + 384 || allocH > height + 384) {
+          reallocateTargets(width, height);
+          applyActiveBounds();
+        }
+      }, 750);
+    }
+
+    applyActiveBounds();
   }
 
-  async function compileAsync(renderer: THREE.WebGPURenderer) {
+  async function compileAsync(renderer: THREE.WebGPURenderer, yieldFrame?: () => Promise<void>) {
+    const compileCompute = (renderer as unknown as {
+      compileComputeAsync?: (nodes: THREE.ComputeNode[]) => Promise<void>;
+    }).compileComputeAsync;
+
+    if (compileCompute) {
+      const stages: THREE.ComputeNode[][] = yieldFrame
+        ? [[aoKernel], [tensorKernel], [haloHKernel, haloVKernel], [painterlyKernel]]
+        : [[aoKernel, tensorKernel, haloHKernel, haloVKernel, painterlyKernel]];
+      for (const batch of stages) {
+        await compileCompute.call(renderer, batch);
+        if (yieldFrame) await yieldFrame();
+      }
+    }
+
     const prevTarget = renderer.getRenderTarget();
     const prevTone = renderer.toneMapping;
     const prevSpace = renderer.outputColorSpace;
@@ -1051,12 +1130,6 @@ export function createPainterlyPipeline(
     try {
       renderer.shadowMap.enabled = false;
       renderer.autoClear = false;
-      const compileCompute = (renderer as unknown as {
-        compileComputeAsync?: (nodes: THREE.ComputeNode[]) => Promise<void>;
-      }).compileComputeAsync;
-      if (compileCompute) {
-        await compileCompute.call(renderer, [aoKernel, tensorKernel, haloHKernel, haloVKernel, painterlyKernel]);
-      }
       renderer.setRenderTarget(null);
       renderer.toneMapping = THREE.NoToneMapping;
       renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
@@ -1127,6 +1200,10 @@ export function createPainterlyPipeline(
   }
 
   function dispose() {
+    if (shrinkTimer !== undefined) {
+      clearTimeout(shrinkTimer);
+      shrinkTimer = undefined;
+    }
     depthTex.dispose();
     sceneTarget.dispose();
     aoHalfTex.dispose();

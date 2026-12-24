@@ -11,10 +11,10 @@ import { Fn, If, Return, atomicAdd, atomicStore, float, instanceIndex, mat4, max
 export const SHADOW_LAYER = 2;
 /** Largest terrain surface error allowed on screen, in canvas pixels. */
 export const PIXELS = 1;
-export const CINEMATIC_PIXELS = 0.28;
+export const CINEMATIC_PIXELS = 0.45;
 /** Near-camera distance within which playable land stays full procedural (outside uses 31 texels/wu SVT). */
 export const RVT_NEAR_PERF = 10;
-export const RVT_NEAR_CINEMATIC = 32;
+export const RVT_NEAR_CINEMATIC = 14;
 /** Instances whose radius covers fewer canvas pixels are not drawn. */
 const SMALLEST = 0.5;
 /** Projected sphere radius (px) below which Performance mode switches Standing trees to LOD1. */
