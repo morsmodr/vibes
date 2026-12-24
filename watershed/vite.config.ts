@@ -231,6 +231,9 @@ self.addEventListener("fetch", (event) => {
 
 export default defineConfig({
   plugins: [splitLevelsPlugin(), preloadCriticalWorkersPlugin(), serviceWorkerPlugin()],
+  worker: {
+    format: "es",
+  },
   build: {
     rolldownOptions: {
       output: {
@@ -250,12 +253,19 @@ export default defineConfig({
               test: /[\\/]node_modules[\\/]three[\\/]/,
               priority: 15,
             },
+            // Keep Cinematic painterly pipeline as one lazy chunk (eliminates 112 B facade chunk).
+            {
+              name: "painterly",
+              test: /[\\/]src[\\/]engine[\\/]painterly\.ts$/,
+              priority: 12,
+            },
             // Consolidate small live-gameplay main.ts scene/view modules into one bundle so mobile
-            // cellular avoids 20+ tiny module-graph RTTs, while keeping Three.js and lazy/study/fallback
-            // chunks (painterly, painterlyStudio, birds, catalog, look, cliff, structure, seat, preview, bake) strictly separate.
+            // cellular avoids 20+ tiny module-graph RTTs, while keeping Three.js and lazy/study/worker-only
+            // chunks (painterly, painterlyStudio, ranges.build, outskirts, horizon, basinRim, flowDetail,
+            // birds, catalog, look, cliff, structure, seat, preview, bake) strictly separate.
             {
               name: "engine-main",
-              test: /[\\/]src[\\/](?:(?:game|year|weather|terrain|drainage|houses|random|tuning|daily)\.ts|reach[\\/](?:domain|frame|history|outfalls|season|survey|headwaters|kernel|pipes)\.ts|engine[\\/](?!painterly\.ts$)[^/]+\.ts|hud[\\/](?!painterlyStudio\.ts$)[^/]+\.ts|view[\\/](?:stage|land|studyLand|filmLand|ground|water|strata|topsoil|stone|groves|forest|outskirts|woodland|ranges|ranges\.build|terrainDetail|terrainDetail\.build|atmosphere|sky|cloud|rain|sunbreak|warmup|allocate|allocationView|architecture|dam|markers|outcrop|reflection|relief|resolution|ridgeLight|scene|studyMode|subdivide|surveyMesh|surveyedLand|threads|wetTiles|wind|yard|downstream|downstreamFloor|grid|gridData|horizon|materials|basinRim|plungeFeet|assetsReady|liveDetail|contact|high-water[\\/](?:preview|contact|flow|foam|wake))\.ts)$/,
+              test: /[\\/]src[\\/](?:(?:weather|drainage|houses|random|tuning|daily)\.ts|reach[\\/](?:constants|frame|history|outfalls|season|survey|headwaters|kernel|pipes)\.ts|engine[\\/](?!painterly\.ts$)[^/]+\.ts|hud[\\/](?!painterlyStudio\.ts$)[^/]+\.ts|view[\\/](?:stage|land|studyLand|filmLand|ground|bogs|water|strata|topsoil|stone|groves|forest|outskirtsMeta|woodland|ranges|ranges\.rings|terrainDetail|terrainDetail\.build|atmosphere|sky|cloud|rain|sunbreak|warmup|allocate|allocationView|architecture|dam|markers|outcrop|reflection|relief|resolution|ridgeLight|scene|studyMode|subdivide|surveyMesh|surveyedLand|threads|wetTiles|wind|yard|downstream|downstreamFloor|grid|gridData|materials|plungeFeet|assetsReady|liveDetail|flowUnpack|contact|high-water[\\/](?:preview|contact|flow|foam))\.ts)$/,
               priority: 10,
             },
           ],

@@ -1,8 +1,13 @@
 import type { bake } from "./bake.ts";
+import { study } from "./place.ts";
+import { reel } from "./quality.ts";
 
 type Tiles = ReturnType<typeof bake>;
 let pending: Promise<Tiles> | undefined;
 let resolved: Tiles | undefined;
+
+const search = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
+const wantCedar = study || reel || (typeof navigator !== "undefined" && "gpu" in navigator && !search?.has("cpu"));
 
 export function resolvedTiles(): Tiles | undefined {
   return resolved;
@@ -22,8 +27,9 @@ export function tiles() {
       worker.terminate();
       reject();
     };
+    worker.postMessage({ cedar: wantCedar });
   }).catch(async () => {
-    const baked = (await import("./bake.ts")).bake();
+    const baked = (await import("./bake.ts")).bake(wantCedar);
     resolved = baked;
     return baked;
   });

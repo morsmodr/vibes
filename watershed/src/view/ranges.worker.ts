@@ -7,6 +7,7 @@ import { buildRangesGeometry, type RangesBuildInput, type RangesBuildOutput } fr
 
 export interface RangesWorkerResult extends RangesBuildOutput {
   fromCache?: boolean;
+  cacheKey?: string;
 }
 
 // The land now follows the ground and the traced rivers as well as the seed.
@@ -119,7 +120,7 @@ async function receive({ data }: MessageEvent<RangesWorkerRequest>) {
         washes: built.washes?.slice(),
         plants: built.plants && { trees: built.plants.trees.slice(), scrub: built.plants.scrub.slice() },
       };
-  const result: RangesWorkerResult = { ...built, fromCache };
+  const result: RangesWorkerResult = { ...built, fromCache, cacheKey: fromCache ? cacheKey : undefined };
   const transfers: Transferable[] = [
     result.position.buffer,
     result.normal.buffer,

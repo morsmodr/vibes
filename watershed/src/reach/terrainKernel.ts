@@ -15,6 +15,8 @@ const MAX_ROWS = 64;
 
 export interface TerrainKernel {
   generate(n: number, seed: number): Float32Array;
+  lastLandRange(seed?: number): [number, number] | undefined;
+  smooth1024(field: Float32Array, r: number): Float32Array | undefined;
   supportedCuts(y: Float32Array, index: Uint32Array, cut: Float32Array): Float32Array | undefined;
   accumulateNormals(
     position: Float32Array,
@@ -53,6 +55,8 @@ export function createTerrainKernel(module: WebAssembly.Module): TerrainKernel {
     bedrock_ptr(): number;
     bed078_ptr(): number;
     seen_ptr(): number;
+    level_ptr?: () => number;
+    minmax128_ptr?: () => number;
     relief_raw(n: number, basin: number, seedMod11: number): void;
     erode_full(n: number, rngSeed: number, radius: number, weightSum: number, rowCount: number): void;
     cuts_begin(n: number): void;
@@ -61,6 +65,7 @@ export function createTerrainKernel(module: WebAssembly.Module): TerrainKernel {
     normals_begin(n: number): void;
     normals_accum(n: number, idxLen: number): void;
     normals_blend(n: number): void;
+    smooth_grid?: (width: number, reach: number) => void;
   };
   const base = exports.state_ptr();
   const buf = exports.memory.buffer;
@@ -99,8 +104,27 @@ export function createTerrainKernel(module: WebAssembly.Module): TerrainKernel {
   const normOutView = new Float32Array(buf, bed078Off, MAX_MESH_VERTS * 3);
   const normIdxView = new Uint32Array(buf, bedrockOff, MAX_NORM_IDX_CHUNK);
   const normMixView = new Float32Array(buf, base, MAX_MESH_VERTS);
+  const levelView = exports.level_ptr ? new Float32Array(buf, exports.level_ptr(), MAX_CELLS) : undefined;
+  const minmax128View = exports.minmax128_ptr ? new Float64Array(buf, exports.minmax128_ptr(), 2) : undefined;
+  let capturedLandRange: [number, number] | undefined;
+  let capturedSeed: number | undefined;
 
   return {
+    lastLandRange(seed?: number): [number, number] | undefined {
+      if (!capturedLandRange) return undefined;
+      if (seed !== undefined && capturedSeed !== seed) return undefined;
+      return [capturedLandRange[0], capturedLandRange[1]];
+    },
+
+    smooth1024(field: Float32Array, r: number): Float32Array | undefined {
+      if (!exports.smooth_grid || !levelView || field.length !== MAX_CELLS) return undefined;
+      const reach = r * 4;
+      if (!Number.isInteger(reach) || reach <= 0 || reach >= MAX_N) return undefined;
+      hView.set(field);
+      exports.smooth_grid(MAX_N, reach);
+      return levelView.slice(0, MAX_CELLS);
+    },
+
     generate(n: number, seed: number): Float32Array {
       if (n > MAX_N) throw new RangeError(`Terrain size ${n} exceeds WASM limit ${MAX_N}`);
       const basin = landscapeOf(seed) === "basin";
@@ -110,6 +134,13 @@ export function createTerrainKernel(module: WebAssembly.Module): TerrainKernel {
       for (let i = 0; i < 5; i++) seeds[11 + i] = seed + 29 + i * 101;
 
       exports.relief_raw(n, basin ? 1 : 0, seed % 11);
+      if (n === 256 && minmax128View && Number.isFinite(minmax128View[0]) && Number.isFinite(minmax128View[1])) {
+        capturedLandRange = [minmax128View[0], minmax128View[1]];
+        capturedSeed = seed;
+      } else if (capturedSeed !== seed) {
+        capturedLandRange = undefined;
+        capturedSeed = undefined;
+      }
 
       const min = minmax[0];
       const span = minmax[1] - min;

@@ -37,11 +37,16 @@ export function kernel(module: WebAssembly.Module, survey = false) {
 }
 export type Kernel = ReturnType<typeof kernel>;
 
-export async function loadKernels() {
+export function kernelsFromModule(module: WebAssembly.Module) {
+  return { survey: kernel(module, true), live: kernel(module) };
+}
+
+export async function loadKernels(precompiled?: WebAssembly.Module) {
   try {
+    if (precompiled) return kernelsFromModule(precompiled);
     const bytes = await fetch(new URL("./pipes.wasm", import.meta.url)).then((r) => r.arrayBuffer());
     const module = await WebAssembly.compile(bytes);
-    return { survey: kernel(module, true), live: kernel(module) };
+    return kernelsFromModule(module);
   } catch (error) {
     console.warn("Using JavaScript reach solver", error);
     return undefined;

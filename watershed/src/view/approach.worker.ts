@@ -1,8 +1,5 @@
-import { valleyFocus } from "../drainage.ts";
 import { vapor, linked } from "./vapor.ts";
-import { clouds } from "./cloudbank.ts";
 import type { eyeAt, Frame, Surface, Valley } from "./approach.ts";
-import { approach, prepareApproach, survey } from "./preview.ts";
 
 type Opening = { canvas: OffscreenCanvas; frame: Frame; valley: Valley; gpu: boolean };
 
@@ -19,12 +16,16 @@ self.onmessage = async ({ data: { canvas, frame, valley, gpu } }: MessageEvent<O
   }
   if (banks) self.postMessage(banks, banks);
   else {
+    const { clouds } = await import("./cloudbank.ts");
     const field = clouds(valley);
     self.postMessage(field, [field.data.buffer]);
   }
-  // Split the cloud draws and survey link into separate batches.
+  // Split the cloud draws and survey link into separate batches, and load the heavier
+  // 3D approach relief module (~20 KB gz) lazily AFTER clouds are already visible on screen.
   canvas.getContext("webgl2", { antialias: false, alpha: true })?.flush();
+  const previewP = Promise.all([import("./preview.ts"), import("../drainage.ts")]);
   await new Promise(resolve => setTimeout(resolve, 0));
+  const [{ approach, prepareApproach, survey }, { valleyFocus }] = await previewP;
   const prepared = prepareApproach(canvas);
   if (!prepared) { self.onmessage = null; return; }
   await linked(prepared.gl, prepared.program, prepared.gl.getExtension("KHR_parallel_shader_compile"));

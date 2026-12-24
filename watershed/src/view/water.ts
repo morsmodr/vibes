@@ -11,7 +11,7 @@ import { extendWater } from "./downstream.ts";
 import { plungeMist } from "./mist.ts";
 import type { PlungeFoot } from "./plungeFeet.ts";
 import { surveyed } from "./threads.ts";
-import { pad } from "../reach/domain.ts";
+import { pad } from "../reach/constants.ts";
 import { attribute, clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, min, mix, normalize, positionLocal, positionWorld, pow, reflect, select, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
 import { treeCover } from "./reflection.ts";
 import { gridGeometry } from "./land.ts";

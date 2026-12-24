@@ -2,6 +2,7 @@
 import { firstPaint } from "./flyover.ts";
 import { study } from "./place.ts";
 import {
+  fetchSurfaceBlob,
   noClouds,
   physicalSurfaceLods,
   physicalSurfaces,
@@ -23,25 +24,26 @@ if (study) {
 } else {
   simulation();
   void tiles();
-  void import("../main.ts");
-
-  // Stage A: Start the tiny 62-82 KB 256² WebP mip tier right after workers & main.ts queue
-  // so mobile 4G unblocks watershed-live in ~150 ms instead of waiting for 1.82 MB of JPEGs.
-  if (progressiveSurfaces && (typeof document === "undefined" || !document.hidden)) {
-    const queueLodMaps = () => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      for (const url of [...surfaceLods, ...physicalSurfaceLods]) {
-        prefetchSurface(url.href, "auto");
-      }
-    };
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(queueLodMaps);
-    else setTimeout(queueLodMaps, 0);
+  // Give approach.worker (~5.5 KB gz), sim.worker, and tiles.worker a brief beat to enqueue
+  // their HTTP GETs ahead of the 350 KB gz main.ts/Three.js graph on slow mobile links,
+  // avoiding ~1 s of worker socket starvation while adding 0 ms to 1x desktop live time.
+  let mainStarted = false;
+  const startMain = () => {
+    if (mainStarted) return;
+    mainStarted = true;
+    void import("../main.ts");
+  };
+  if (noClouds) {
+    startMain();
+  } else {
+    window.addEventListener("watershed-clouds", startMain, { once: true });
+    setTimeout(startMain, 25);
   }
 
-  // Stage B: Gate full-res 1.5-1.8 MB surface JPEGs behind watershed-live so mobile cellular
-  // downloads ONLY ~600 KB (including the 62-82 KB 256² WebP LODs) before entering the 3D valley,
-  // then streams full-res 1024² detail cleanly during descent with zero bandwidth contention.
-  // Keep noClouds (?still / reduced-motion) loading full-res upfront for instant settled parity.
+  // Stage B: Gate full-res 1.5-1.8 MB surface JPEGs behind watershed-live on Slow 4G mobile
+  // so mobile cellular downloads ONLY ~500 KB before entering the 3D valley.
+  // On SW repeat visits (0 KB cache hit) or fast connections (<350 ms for 256² LODs), release
+  // full-res early so 1024² maps decode before Frame 0 with zero double-bake or late pop.
   let mapsQueued = false;
   const queueMaps = () => {
     if (mapsQueued) return;
@@ -53,6 +55,47 @@ if (study) {
       prefetchSurface(url.href, "low");
     }
   };
+
+  // Stage A: Start the tiny 62-82 KB 256² WebP mip tier once main.ts/Three.js finish downloading
+  // (signaled by watershed-main, with a 2.2 s fallback) so three.js, engine-main, approach.worker,
+  // and sim.worker never contend with texture fetches on Slow 4G while WebPs still finish >1.5 s
+  // before assetsReady is awaited after shader compilation.
+  if (progressiveSurfaces && (typeof document === "undefined" || !document.hidden)) {
+    // Repeat-visit SW fast path: if 1024² full-res textures are already in watershed-assets-v1
+    // at 0 KB network, release full-res immediately to skip the 256² -> 1024² double-bake!
+    if (typeof caches !== "undefined" && surfaces[0]) {
+      const fullUrls = [...surfaces, ...physicalSurfaces];
+      void caches
+        .has("watershed-assets-v1")
+        .then((exists) => (exists ? caches.open("watershed-assets-v1") : null))
+        .then((c) => (c ? Promise.all(fullUrls.map((u) => c.match(u.href))) : null))
+        .then((hits) => {
+          if (hits && hits.every(Boolean)) queueMaps();
+        })
+        .catch(() => {});
+    }
+    let lodsQueued = false;
+    const queueLodMaps = () => {
+      if (lodsQueued || mapsQueued) return;
+      lodsQueued = true;
+      if (typeof document !== "undefined" && document.hidden) return;
+      const lodUrls = [...surfaceLods, ...physicalSurfaceLods];
+      const t0 = performance.now();
+      const saveData = !!(navigator as unknown as { connection?: { saveData?: boolean } }).connection?.saveData;
+      const pending = lodUrls.map((url) => fetchSurfaceBlob(url.href, "auto").catch(() => null));
+      if (!saveData && !mapsQueued) {
+        void Promise.all(pending).then((blobs) => {
+          // Fast Wi-Fi / Desktop / Fast 4G: if all 256² LODs finished cleanly in <350 ms,
+          // stream 1024² while shaders compile so Frame 0 opens at full 1024² with 0 double-bake.
+          if (!mapsQueued && blobs.every(Boolean) && performance.now() - t0 < 350) {
+            queueMaps();
+          }
+        });
+      }
+    };
+    window.addEventListener("watershed-main", queueLodMaps, { once: true });
+    setTimeout(queueLodMaps, 2200);
+  }
   if (typeof document === "undefined" || !document.hidden) {
     if (noClouds) {
       if (typeof requestAnimationFrame === "function") requestAnimationFrame(queueMaps);

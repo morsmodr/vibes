@@ -42,9 +42,9 @@ self.onmessage = ({ data }: MessageEvent<FineWorkerRequest>) => {
     cachedFine = fine;
     const fineCopy = fine.slice();
     self.postMessage({ type: "fine", fine: fineCopy } satisfies FineWorkerResponse, [fineCopy.buffer]);
-    // Immediately smooth mass (r=3) and region (r=7) while sim.worker finishes warmYear/smooth(1).
-    const mass = smooth1024(fine, 3);
-    const region = smooth1024(fine, 7);
+    // Immediately smooth mass (r=3) and region (r=7) via 0-ULP WASM SIMD while sim.worker finishes warmYear/smooth(1).
+    const mass = kernel?.smooth1024(fine, 3) ?? smooth1024(fine, 3);
+    const region = kernel?.smooth1024(fine, 7) ?? smooth1024(fine, 7);
     cachedMass = mass;
     cachedRegion = region;
     const massCopy = mass.slice();

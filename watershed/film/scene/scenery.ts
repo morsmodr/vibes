@@ -6,6 +6,7 @@ import { packCurrent } from "../../src/view/current.ts";
 
 import { createStage, SIZE } from "../../src/view/stage.ts";
 import { createLand, floatTexture } from "../../src/view/filmLand.ts";
+import { buildRangesGeometryGen } from "../../src/view/ranges.build.ts";
 
 import { createWater, currentTexture, type DepthAt } from "../../src/view/water.ts";
 import { clearing, clock, storm } from "../../src/view/atmosphere.ts";
@@ -54,6 +55,7 @@ async function openValley() {
   const n = Math.sqrt(terrain.length), cell = SIZE / n;
   const heights = terrain.slice(), depth = sim.depth.slice();
   const tex = floatTexture(n, depth), flow = currentTexture(n);
+  scene.userData.buildRangesSync = buildRangesGeometryGen;
   const land = createLand(scene, n, cell, heights);
   const sample: DepthAt = (x, y) => textureLoad(tex, ivec2(x, y)).r;
   flow.data.set(current);

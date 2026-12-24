@@ -8,6 +8,7 @@ import * as T from "three/webgpu";
 import { ivec2, textureLoad } from "three/tsl";
 import { createStage } from "../stage.ts";
 import { createLand, floatTexture } from "../filmLand.ts";
+import { buildRangesGeometryGen } from "../ranges.build.ts";
 import { createMarkers } from "../markers.ts";
 import { writeWaves } from "../river-waves.ts";
 import { createWater, currentTexture } from "../water.ts";
@@ -81,6 +82,7 @@ async function open(){
   const tex=floatTexture(256,depth), flow=currentTexture(width);
   const grid=(src:Float32Array)=>new T.DataTexture(src,width,width,T.RedFormat,T.FloatType);
   const bed=grid(river.bed),waterTex=grid(river.river);
+  scene.userData.buildRangesSync=buildRangesGeometryGen;
   const land=createLand(scene,256,1,heights,mesh,outer,original,outlets,active ? waterTex : undefined);
   land.prepareGround();
   const side=2*width-1, pixels=new Uint8Array(side*side*2);

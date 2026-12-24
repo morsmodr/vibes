@@ -58,7 +58,8 @@ export function createLand(...args: Parameters<typeof original>) {
     }
     yield;
     if (preloaded?.footprints) scene.userData.deferFootprintsUpdate = true;
-    scene.userData.clearSites?.();
+    if (scene.userData.clearSitesAsync) yield* scene.userData.clearSitesAsync();
+    else scene.userData.clearSites?.();
     delete scene.userData.deferFootprintsUpdate;
     const siteCoords: string[] = [];
     for (const o of scene.children) {
@@ -131,7 +132,12 @@ export function createLand(...args: Parameters<typeof original>) {
 
     // Restore or finish footprints contact map now that clearedGroupCount match is known.
     const fpApi = scene.userData.footprintsApi as
-      | { copyData(): Uint8Array<ArrayBuffer>; restore(src: Uint8Array, totalCount: number): void; update(t: THREE.InstancedMesh, b: THREE.InstancedMesh, s: THREE.InstancedMesh): void }
+      | {
+          copyData(): Uint8Array<ArrayBuffer>;
+          restore(src: Uint8Array, totalCount: number): void;
+          update(t: THREE.InstancedMesh, b: THREE.InstancedMesh, s: THREE.InstancedMesh): void;
+          updateAsync(t: THREE.InstancedMesh, b: THREE.InstancedMesh, s: THREE.InstancedMesh): Generator<void>;
+        }
       | undefined;
     const fpMeshes = scene.userData.footprintsMeshes as
       | { trees: THREE.InstancedMesh; brush: THREE.InstancedMesh; debris: THREE.InstancedMesh }
@@ -140,7 +146,7 @@ export function createLand(...args: Parameters<typeof original>) {
       if (fullMatch) {
         fpApi.restore(preloaded.footprints, fpMeshes.trees.count + fpMeshes.brush.count + fpMeshes.debris.count);
       } else {
-        fpApi.update(fpMeshes.trees, fpMeshes.brush, fpMeshes.debris);
+        yield* fpApi.updateAsync(fpMeshes.trees, fpMeshes.brush, fpMeshes.debris);
       }
     }
 
@@ -212,6 +218,18 @@ export function createLand(...args: Parameters<typeof original>) {
       land.patch(rect, deferGlobal);
       for (const patch of patches) patch.patch(rect);
       site?.horizon(rect);
+      site?.contacts(rect);
+      const half = (n - 1) / 2;
+      scene.userData.invalidateRvt?.({
+        minX: (rect.x0 - 13 - half) * cell,
+        maxX: (rect.x0 + rect.w + 13 - half) * cell,
+        minZ: (rect.y0 - 13 - half) * cell,
+        maxZ: (rect.y0 + rect.h + 13 - half) * cell,
+      });
+    },
+    clearFarm(rect: Parameters<typeof land.patch>[0], deferGlobal = false) {
+      land.clearFarm(rect, deferGlobal);
+      for (const patch of patches) patch.patch(rect);
       site?.contacts(rect);
       const half = (n - 1) / 2;
       scene.userData.invalidateRvt?.({

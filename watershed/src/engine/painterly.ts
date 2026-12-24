@@ -152,13 +152,22 @@ export interface PainterlyPipeline {
     renderer: THREE.WebGPURenderer,
     yieldFrame?: () => Promise<void>,
     shouldAbort?: () => boolean,
+    slowCpu?: boolean,
   ): Promise<void>;
   render(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
+  warmRender(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
+  warmRenderAsync(
+    renderer: THREE.WebGPURenderer,
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    yieldFrame?: () => Promise<void>,
+    shouldAbort?: () => boolean,
+  ): Promise<void>;
   dispose(): void;
 }
 
-// Fast 1-cycle hardware sqrt-LMS perceptual opponent space (inputs are non-negative from compressHdr).
-function linearToPerceptual(c: THREE.Node<"vec3">) {
+// Fast 1-cycle hardware sqrt-LMS perceptual opponent space (TSL Fn deduplicates AST across call sites).
+const linearToPerceptual = Fn(([c]: [THREE.Node<"vec3">]) => {
   const r = c.x;
   const g = c.y;
   const b = c.z;
@@ -170,7 +179,7 @@ function linearToPerceptual(c: THREE.Node<"vec3">) {
     l_.mul(1.9779984951).sub(m_.mul(2.428592205)).add(s_.mul(0.4505937099)),
     l_.mul(0.0259040371).add(m_.mul(0.7827717662)).sub(s_.mul(0.808675766)),
   );
-}
+});
 
 function perceptualToLinear(lab: THREE.Node<"vec3">) {
   const L = lab.x, a = lab.y, b = lab.z;
@@ -187,10 +196,10 @@ function perceptualToLinear(lab: THREE.Node<"vec3">) {
   );
 }
 
-function compressHdr(c: THREE.Node<"vec3">) {
+const compressHdr = Fn(([c]: [THREE.Node<"vec3">]) => {
   const safe = max(c, vec3(0));
   return safe.div(safe.add(1.0));
-}
+});
 
 function uncompressHdr(c: THREE.Node<"vec3">) {
   const clamped = clamp(c, 0.0, 0.992);
@@ -247,16 +256,28 @@ function linearToSrgb(c: THREE.Node<"vec3">) {
 }
 
 // Fast FMA parabolic wave approximation of sin(2*pi*x) in [-1, 1] (zero SFU trig ops!).
-function fastWave(turns: THREE.Node<"float">) {
+const fastWave = Fn(([turns]: [THREE.Node<"float">]) => {
   const t = fract(turns).sub(0.5);
   return t.mul(4.0).mul(float(1.0).sub(abs(t).mul(2.0)));
-}
+});
 
-function hash21(p: THREE.Node<"vec2">) {
+const hash21 = Fn(([p]: [THREE.Node<"vec2">]) => {
   const p3 = fract(vec3(p.x, p.y, p.x).mul(0.1031));
   const d = dot(p3, vec3(p3.y, p3.z, p3.x).add(33.33));
   return fract(p3.x.add(p3.y).mul(p3.z.add(d)));
-}
+});
+
+const sectorContrib = Fn(([m, sq, w]: [THREE.Node<"vec3">, THREE.Node<"float">, THREE.Node<"float">]) => {
+  const invW = float(1.0).div(w);
+  const mean = m.mul(invW);
+  const meanSq = mean.x.mul(mean.x).add(mean.y.mul(mean.y).add(mean.z.mul(mean.z)).mul(2.0));
+  const variance = max(sq.mul(invW).sub(meanSq), float(0.0));
+  const invV = float(1.0).div(variance.add(0.00005));
+  const invV2 = invV.mul(invV);
+  const invV4 = invV2.mul(invV2);
+  const weight = invV4.mul(invV2); // q = 12 -> razor-sharp chiseled edges
+  return vec4(mean.mul(weight), weight);
+});
 
 function valueNoise2D(p: THREE.Node<"vec2">) {
   const i = floor(p);
@@ -417,7 +438,8 @@ export function createPainterlyPipeline(
   const colorTex = sceneTarget.texture;
 
   // Exact WebGPU [0, 1] perspective depth -> normalized linear depth linZ = viewZ / far in [near/far, 1].
-  const loadLinZ = (cx: THREE.Node<"int">, cy: THREE.Node<"int">) => {
+  // TSL Fn emits one WGSL helper per compute shader instead of duplicating AST across 11 call sites.
+  const loadLinZ = Fn(([cx, cy]: [THREE.Node<"int">, THREE.Node<"int">]) => {
     const rawD = textureLoad(depthTex, ivec2(cx, cy)) as unknown as THREE.Node<"float">;
     const n = uCamNearFar.x;
     const f = uCamNearFar.y;
@@ -426,7 +448,15 @@ export function createPainterlyPipeline(
       float(1.0),
       clamp(n.div(f.sub(rawD.mul(f.sub(n)))), 0.0, 1.0),
     );
-  };
+  });
+
+  const loadLuma = Fn(([x, y]: [THREE.Node<"int">, THREE.Node<"int">]) => {
+    const maxX = int(uSize.x).sub(1);
+    const maxY = int(uSize.y).sub(1);
+    const rgb = max(textureLoad(colorTex, ivec2(clampI(x, int(0), maxX), clampI(y, int(0), maxY))).rgb, vec3(0));
+    const lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+    return sqrt(lum.div(lum.add(1.0)));
+  });
 
   // --- Ultra-Lean Core WebGPU Storage Textures ---
   // aoHalfTex (RGBA8Unorm, 16-bit packed depth = 7.7e-6 err), tensorHalfTex (RGBA8Unorm),
@@ -619,11 +649,7 @@ export function createPainterlyPipeline(
         Return();
       });
 
-      const loadL = (ox: THREE.Node<"int">, oy: THREE.Node<"int">) => {
-        const rgb = max(textureLoad(colorTex, ivec2(clampI(cx.add(ox), int(0), maxX), clampI(cy.add(oy), int(0), maxY))).rgb, vec3(0));
-        const lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-        return sqrt(lum.div(lum.add(1.0)));
-      };
+      const loadL = (ox: THREE.Node<"int">, oy: THREE.Node<"int">) => loadLuma(cx.add(ox), cy.add(oy));
 
       const E = float(0.0).toVar();
       const F = float(0.0).toVar();
@@ -671,7 +697,7 @@ export function createPainterlyPipeline(
   );
 
   // --- Pass 2C: Pure-Compute Quarter-Res Separable Gaussian Highlight Halation ---
-  const sampleBright = (uvP: THREE.Node<"vec2">) => {
+  const sampleBright = Fn(([uvP]: [THREE.Node<"vec2">]) => {
     const safeUv = clamp(uvP, uInvSize.mul(0.5), vec2(1.0).sub(uInvSize.mul(0.5))).mul(uColorUvScale);
     const c = max(texture(colorTex, safeUv).level(float(0)).rgb, vec3(0));
     const lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -680,7 +706,7 @@ export function createPainterlyPipeline(
     const soft = clamp(lum.sub(threshold).add(knee), 0.0, knee.mul(2.0));
     const contrib = max(soft.mul(soft).div(knee.mul(4.0).add(1e-5)), lum.sub(threshold)).div(max(lum, 1e-4));
     return min(c.mul(contrib), vec3(2.4)).mul(vec3(1.08, 1.01, 0.88));
-  };
+  });
 
   const G_OFFS = [1.38, 3.24];
   const G_WTS = [0.316, 0.070];
@@ -896,16 +922,9 @@ export function createPainterlyPipeline(
         const kW = float(1e-5).toVar();
 
         const combineSector = (m: THREE.Node<"vec3">, sq: THREE.Node<"float">, w: THREE.Node<"float">) => {
-          const invW = float(1.0).div(w);
-          const mean = m.mul(invW);
-          const meanSq = mean.x.mul(mean.x).add(mean.y.mul(mean.y).add(mean.z.mul(mean.z)).mul(2.0));
-          const variance = max(sq.mul(invW).sub(meanSq), float(0.0));
-          const invV = float(1.0).div(variance.add(0.00005));
-          const invV2 = invV.mul(invV);
-          const invV4 = invV2.mul(invV2);
-          const weight = invV4.mul(invV2); // q = 12 -> razor-sharp chiseled edges
-          kLab.addAssign(mean.mul(weight));
-          kW.addAssign(weight);
+          const c = sectorContrib(m, sq, w);
+          kLab.addAssign(c.xyz);
+          kW.addAssign(c.w);
         };
 
         combineSector(m0, sq0, w0);
@@ -1238,48 +1257,79 @@ export function createPainterlyPipeline(
     applyActiveBounds();
   }
 
+  // Per-stage completion bitmask so resuming compileAsync after an aborted Stage 0 overlap
+  // never recompiles already-finished compute kernels or spends redundant rAF yields.
+  let compiledMask = 0;
+
   async function compileAsync(
     renderer: THREE.WebGPURenderer,
     yieldFrame?: () => Promise<void>,
     shouldAbort?: () => boolean,
+    slowCpu = false,
   ) {
+    if (compiledMask === 0x3f) return;
     const compileCompute = (renderer as unknown as {
       compileComputeAsync?: (nodes: THREE.ComputeNode[]) => Promise<void>;
     }).compileComputeAsync;
 
     if (compileCompute) {
-      const stages: THREE.ComputeNode[][] = yieldFrame
-        ? [[aoKernel], [tensorKernel], [haloHKernel, haloVKernel], [painterlyKernel]]
-        : [[aoKernel, tensorKernel, haloHKernel, haloVKernel, painterlyKernel]];
-      for (const batch of stages) {
+      const stages: { bit: number; nodes: THREE.ComputeNode[] }[] = yieldFrame
+        ? slowCpu
+          ? [
+              { bit: 1, nodes: [aoKernel] },
+              { bit: 2, nodes: [tensorKernel] },
+              { bit: 4, nodes: [haloHKernel] },
+              { bit: 8, nodes: [haloVKernel] },
+              { bit: 16, nodes: [painterlyKernel] },
+            ]
+          : [
+              { bit: 1, nodes: [aoKernel] },
+              { bit: 2, nodes: [tensorKernel] },
+              { bit: 12, nodes: [haloHKernel, haloVKernel] },
+              { bit: 16, nodes: [painterlyKernel] },
+            ]
+        : [{ bit: 31, nodes: [aoKernel, tensorKernel, haloHKernel, haloVKernel, painterlyKernel] }];
+      for (const stage of stages) {
+        if ((compiledMask & stage.bit) === stage.bit) continue;
         if (shouldAbort?.()) return;
-        await compileCompute.call(renderer, batch);
+        await compileCompute.call(renderer, stage.nodes);
+        compiledMask |= stage.bit;
         if (shouldAbort?.()) return;
         if (yieldFrame) await yieldFrame();
       }
+    } else {
+      compiledMask |= 31;
     }
 
-    if (shouldAbort?.()) return;
-    // Never mutate renderer.shadowMap.enabled or renderer.autoClear across an await during live gameplay
-    // (finalQuad has no lights and compileAsync never clears).
-    const prevTarget = renderer.getRenderTarget();
-    const prevTone = renderer.toneMapping;
-    const prevSpace = renderer.outputColorSpace;
-    try {
-      renderer.setRenderTarget(null);
-      renderer.toneMapping = THREE.NoToneMapping;
-      renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-      await renderer.compileAsync(finalQuad, finalQuad.camera);
-    } finally {
-      renderer.outputColorSpace = prevSpace;
-      renderer.toneMapping = prevTone;
-      renderer.setRenderTarget(prevTarget);
+    if ((compiledMask & 32) === 0) {
+      if (shouldAbort?.()) return;
+      // Never mutate renderer.shadowMap.enabled or renderer.autoClear across an await during live gameplay
+      // (finalQuad has no lights and compileAsync never clears).
+      const prevTarget = renderer.getRenderTarget();
+      const prevTone = renderer.toneMapping;
+      const prevSpace = renderer.outputColorSpace;
+      try {
+        renderer.setRenderTarget(null);
+        renderer.toneMapping = THREE.NoToneMapping;
+        renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+        await renderer.compileAsync(finalQuad, finalQuad.camera);
+        compiledMask |= 32;
+      } finally {
+        renderer.outputColorSpace = prevSpace;
+        renderer.toneMapping = prevTone;
+        renderer.setRenderTarget(prevTarget);
+      }
     }
   }
 
   const drawSize = new THREE.Vector2();
 
-  function render(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+  function renderInternal(
+    renderer: THREE.WebGPURenderer,
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    warmTinyCompute: boolean,
+  ) {
     renderer.getDrawingBufferSize(drawSize);
     const liveDpr = Math.max(1, renderer.getPixelRatio());
     if (drawSize.x >= 2 && drawSize.y >= 2) setSize(drawSize.x, drawSize.y, liveDpr);
@@ -1300,9 +1350,18 @@ export function createPainterlyPipeline(
       renderer.setRenderTarget(sceneTarget);
       renderer.render(scene, camera);
 
-      // Single Batched Compute Pass (1 GPUCommandEncoder, 1 ComputePass, 1 queue.submit()!)
+      // Single Batched Compute Pass (1 GPUCommandEncoder, 1 ComputePass, 1 queue.submit()!).
+      // During hidden warmup, dispatch 1x1 workgroups to bind all compute resources in <0.2 ms
+      // instead of shading 2-8M hidden pixels, then restore full dispatch dimensions immediately.
       if (settings.enabled) {
-        renderer.compute(getComputeBatch());
+        const batch = getComputeBatch();
+        if (warmTinyCompute) {
+          for (const node of batch) setDispatch(node, 1, 1);
+          renderer.compute(batch);
+          applyActiveBounds();
+        } else {
+          renderer.compute(batch);
+        }
       }
 
       // RenderPass 2: Ultra-Lean Final Output Pass (Sky-Skipped RGBA8 CAS + HW Depth Ink + Paper Tooth)
@@ -1313,6 +1372,80 @@ export function createPainterlyPipeline(
       renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
       renderer.render(finalQuad, finalQuad.camera);
     } finally {
+      if (warmTinyCompute) applyActiveBounds();
+      renderer.outputColorSpace = prevSpace;
+      renderer.toneMapping = prevTone;
+      renderer.autoClear = prevAutoClear;
+      renderer.shadowMap.enabled = prevShadow;
+      renderer.setRenderTarget(prevTarget);
+    }
+  }
+
+  function render(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+    renderInternal(renderer, scene, camera, false);
+  }
+
+  function warmRender(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+    renderInternal(renderer, scene, camera, true);
+  }
+
+  let disposed = false;
+
+  async function warmRenderAsync(
+    renderer: THREE.WebGPURenderer,
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    yieldFrame?: () => Promise<void>,
+    shouldAbort?: () => boolean,
+  ) {
+    if (disposed || shouldAbort?.()) return;
+    if (!yieldFrame) {
+      renderInternal(renderer, scene, camera, true);
+      return;
+    }
+    renderer.getDrawingBufferSize(drawSize);
+    const liveDpr = Math.max(1, renderer.getPixelRatio());
+    if (drawSize.x >= 2 && drawSize.y >= 2) setSize(drawSize.x, drawSize.y, liveDpr);
+
+    const tanY = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+    uTanHalfFov.value.set(tanY * camera.aspect, tanY);
+    uCamNearFar.value.set(camera.near, camera.far);
+    uExposure.value = renderer.toneMappingExposure;
+
+    // Frame A: Warm Pass 1 sceneTarget draw & geometry/material bind groups.
+    {
+      const prevTarget = renderer.getRenderTarget();
+      try {
+        renderer.setRenderTarget(sceneTarget);
+        renderer.render(scene, camera);
+      } finally {
+        renderer.setRenderTarget(prevTarget);
+      }
+    }
+    await yieldFrame();
+    if (disposed || shouldAbort?.()) return;
+
+    // Frame B: Warm 1x1 compute bind groups and finalQuad output pass.
+    const prevTarget = renderer.getRenderTarget();
+    const prevTone = renderer.toneMapping;
+    const prevSpace = renderer.outputColorSpace;
+    const prevAutoClear = renderer.autoClear;
+    const prevShadow = renderer.shadowMap.enabled;
+    try {
+      if (settings.enabled) {
+        const batch = getComputeBatch();
+        for (const node of batch) setDispatch(node, 1, 1);
+        renderer.compute(batch);
+        applyActiveBounds();
+      }
+      renderer.shadowMap.enabled = false;
+      renderer.autoClear = false;
+      renderer.setRenderTarget(null);
+      renderer.toneMapping = THREE.NoToneMapping;
+      renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+      renderer.render(finalQuad, finalQuad.camera);
+    } finally {
+      applyActiveBounds();
       renderer.outputColorSpace = prevSpace;
       renderer.toneMapping = prevTone;
       renderer.autoClear = prevAutoClear;
@@ -1322,6 +1455,7 @@ export function createPainterlyPipeline(
   }
 
   function dispose() {
+    disposed = true;
     if (shrinkTimer !== undefined) {
       clearTimeout(shrinkTimer);
       shrinkTimer = undefined;
@@ -1342,5 +1476,5 @@ export function createPainterlyPipeline(
     finalQuad.geometry.dispose();
   }
 
-  return { sceneTarget, settings, syncUniforms, setSize, releaseBuffers, compileAsync, render, dispose };
+  return { sceneTarget, settings, syncUniforms, setSize, releaseBuffers, compileAsync, render, warmRender, warmRenderAsync, dispose };
 }

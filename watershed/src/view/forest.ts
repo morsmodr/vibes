@@ -39,7 +39,7 @@ export function* forest(key: number, reach: number, lie: (x: number, z: number) 
     least: (x: number, z: number) => number = () => 0): Generator<Fir | undefined> {
   const most = Math.ceil(reach / spacing);
   for (let v = -most; v <= most; v++) {
-    if (v % 24 === 0) yield undefined;
+    if ((v & 7) === 0) yield undefined;
     for (let u = -most; u <= most; u++) {
       const x = (u + 0.5 * (v & 1) + 0.8 * roll(key, u, v, 0) - 0.4) * spacing;
       const z = (v + 0.8 * roll(key, u, v, 1) - 0.4) * spacing;

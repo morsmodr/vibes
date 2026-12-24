@@ -57,6 +57,7 @@ export function createYear(seed: number, options?: { skipFertility?: boolean }):
 }
 
 const inMap = (x: number, y: number) => Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x <= N - 1 && y <= N - 1;
+const nearWaterCache = new WeakMap<YearRun, { played: number; sim: YearRun["sim"]; distance: Float32Array; surface: Float32Array }>();
 
 /** Applies one action, or says why it can't be done. Earthworks and planting only while planning. */
 export function act(year: Year, action: RuleAction): Outcome {
@@ -110,8 +111,17 @@ function apply(y: YearRun, action: RuleAction, commit: boolean): Outcome | Quote
     const earth = trySpend(g.earth, cost);
     if (!earth) return { problem: "Not enough earth · Try a flatter site", field };
     if (!commit) return { cost, field };
-    for (let j = 0; j < rect.h; j++)
-      sim.terrain.set(after.subarray(j * rect.w, (j + 1) * rect.w), (rect.y0 + j) * N + rect.x0);
+    for (let j = 0; j < rect.h; j++) {
+      const rowOff = (rect.y0 + j) * N + rect.x0;
+      sim.terrain.set(after.subarray(j * rect.w, (j + 1) * rect.w), rowOff);
+      // Invalidate nearestWater cache only if a wet river cell (>= 0.3) was modified.
+      for (let i = 0; i < rect.w; i++) {
+        if (sim.depth[rowOff + i] >= 0.3) {
+          nearWaterCache.delete(y);
+          break;
+        }
+      }
+    }
     g.earth = earth;
     const { x: cx, y: cy, fertility, plot } = field;
     g.farms.push({ x: cx, y: cy, plot, health: .6, state: field.watered ? "damp" : "dry",
@@ -143,6 +153,7 @@ function apply(y: YearRun, action: RuleAction, commit: boolean): Outcome | Quote
     return { cost };
   }
   g.earth = earth;
+  nearWaterCache.delete(y);
   y.record.actions.push({ step: y.played, action: { ...action } });
   sim.terrainChanged?.(rect);
   return { rect };
@@ -240,7 +251,12 @@ export function leftAlone(seed: number): { homesSaved: number; losses: Loss[] } 
 
 /** Names a new field by its setting, as homes are named: "riverside", then "second riverside". */
 function fieldName(y: YearRun, x: number, yy: number): string {
-  const { distance, surface } = nearestWater(N, y.sim.terrain, y.sim.depth, HOME.maxDistance);
+  let near = nearWaterCache.get(y);
+  if (!near || near.played !== y.played || near.sim !== y.sim) {
+    near = { played: y.played, sim: y.sim, ...nearestWater(N, y.sim.terrain, y.sim.depth, HOME.maxDistance) };
+    nearWaterCache.set(y, near);
+  }
+  const { distance, surface } = near;
   const i = yy * N + x;
   const name = setting(distance[i], y.sim.terrain[i] - surface[i]);
   const same = y.game.farms.filter((f) => f.name?.endsWith(name)).length;

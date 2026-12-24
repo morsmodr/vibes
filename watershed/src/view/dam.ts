@@ -2,7 +2,7 @@ import {active as raking,look as R} from "./high-water/preview.ts";
 import * as THREE from "three/webgpu";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { centre, index, point, type Site } from "../reach/plan.ts";
-import { at } from "../reach/domain.ts";
+import { at } from "../reach/constants.ts";
 import { SEASON_STEPS } from "../tuning.ts";
 import { basin } from "./place.ts";
 import { resolvedTiles, tiles } from "./tiles.ts";
@@ -30,10 +30,11 @@ function cedar() {
   map.magFilter = THREE.LinearFilter;
   map.needsUpdate = true;
   const ready = resolvedTiles();
-  if (ready) {
+  if (ready?.cedar.length) {
     data.set(ready.cedar);
   } else {
     void tiles().then(({ cedar: pixels }) => {
+      if (!pixels.length) return;
       data.set(pixels);
       map.needsUpdate = true;
     });

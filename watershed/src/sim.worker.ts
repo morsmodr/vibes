@@ -8,7 +8,7 @@ import { landscapeOf } from "./view/landscape.ts";
 import { findPlungeFeet, type PlungeFoot } from "./view/plungeFeet.ts";
 import { computeRidgeLight, sunAngleFor, type RidgeLightData } from "./view/ridgeLight.ts";
 import { leaving, type Rivers } from "./view/threads.ts";
-import { surface, interval, type Detail } from "./view/flowDetail.ts";
+import type { Detail } from "./view/flowDetail.ts";
 import { width } from "./reach/domain.ts";
 import type { Body } from "./view/high-water/wake.ts";
 import FineWorker from "./view/fine.worker.ts?worker&inline";
@@ -37,7 +37,7 @@ import { headwaters } from "./reach/headwaters.ts";
 import { reachFrame, packReach } from "./reach/frame.ts";
 import { isValidCachedTiles, tileTransferables, type Tiles } from "./engine/tilesCache.ts";
 import { isValidScenePrepCache, scenePrepTransferables, type ScenePrepCache } from "./engine/scenePrepCache.ts";
-import { readCache, writeCache } from "./engine/valleyCache.ts";
+import { flushCacheTouches, readCache, writeCache } from "./engine/valleyCache.ts";
 
 import { RULE_STEPS } from "./tuning.ts";
 import { withTerrainKernel, withTerrainSnapshot, type Rect } from "./terrain.ts";
@@ -45,7 +45,8 @@ import type { Phase } from "./weather.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
 
 export type ToWorker =
-  | { type: "init"; key: number; match?: Match }
+  | { type: "init"; key: number; match?: Match; precompiledWasm?: boolean }
+  | { type: "wasm"; which: "pipes" | "terrain"; mod?: WebAssembly.Module }
   | { type: "match"; match: Match }
   | { type: "buffer"; buffer: ArrayBuffer }
   | { type: "commit"; action: Start; contacts?: Body[] }
@@ -360,21 +361,29 @@ function startFineSession(seed: number, wasm?: WebAssembly.Module): FineSession 
   };
 }
 
+let detailGen = 0;
 function configureDetail(contacts: Body[] | null) {
+  const gen = ++detailGen;
   if (!contacts || !world?.site) {
     sampleDetail = undefined;
     detail = undefined;
     return;
   }
-  const view = reachFrame();
-  const sample = surface(width, world.record?.seed ?? world.match.level.seed, contacts, world.site);
-  sampleDetail = (run) => {
-    if (run.played % interval) return;
-    view.depth.set(run.sim.depth);
-    if (pack) pack(view.packed);
-    else packReach(coupled.reach.sim, view.depth.buffer);
-    detail = sample(view, run.played);
-  };
+  const site = world.site;
+  const seed = world.record?.seed ?? world.match.level.seed;
+  // Load riverWaves + wakeField lazily on Play in Cinematic so cold-load sim.worker skips ~3 KB gz.
+  void import("./view/flowDetail.ts").then(({ surface, interval }) => {
+    if (gen !== detailGen || !world) return;
+    const view = reachFrame();
+    const sample = surface(width, seed, contacts, site);
+    sampleDetail = (run) => {
+      if (run.played % interval) return;
+      view.depth.set(run.sim.depth);
+      if (pack) pack(view.packed);
+      else packReach(coupled.reach.sim, view.depth.buffer);
+      detail = sample(view, run.played);
+    };
+  });
 }
 
 type CachedSurvey = {
@@ -382,6 +391,11 @@ type CachedSurvey = {
   rim?: RimSignals;
   ground?: Float32Array;
   spring?: SpringSnapshot;
+  landRange?: [number, number];
+  outlets?: Outlet[];
+  rivers?: Rivers;
+  plungeFeet?: PlungeFoot[];
+  penumbra?: RidgeLightData;
 };
 let pendingPersist: { cacheKey: string; snapshot: CachedSurvey } | null = null;
 let persistRequested = false;
@@ -491,7 +505,17 @@ function isValidCachedSurvey(v: CachedSurvey | null, basin: boolean): v is Cache
   return true;
 }
 
-function cloneSurveyForCache(mesh: Survey, rim: RimSignals | undefined, ground: Float32Array, spring: SpringSnapshot): CachedSurvey {
+function cloneSurveyForCache(
+  mesh: Survey,
+  rim: RimSignals | undefined,
+  ground: Float32Array,
+  spring: SpringSnapshot,
+  landRange: [number, number],
+  outlets: Outlet[],
+  rivers: Rivers,
+  plungeFeet: PlungeFoot[],
+  penumbra: RidgeLightData,
+): CachedSurvey {
   return {
     mesh: {
       rows: mesh.rows.slice(),
@@ -507,16 +531,78 @@ function cloneSurveyForCache(mesh: Survey, rim: RimSignals | undefined, ground: 
     rim: rim ? [rim[0].slice(), rim[1].slice(), rim[2].slice()] : undefined,
     ground: ground.slice(),
     spring,
+    landRange: [landRange[0], landRange[1]],
+    outlets: outlets.map((o) => ({
+      ...o,
+      controls: [...o.controls],
+      mouths: o.mouths.map((m) => ({ ...m })),
+    })),
+    rivers: {
+      threads: rivers.threads.map((t) => ({ ...t, path: t.path.slice() })),
+      depth: rivers.depth?.slice(),
+      lift: rivers.lift?.slice(),
+      mouths: rivers.mouths.map((ms) => ms.map((m) => ({ ...m }))),
+    },
+    plungeFeet: plungeFeet.map((p) => ({ ...p })),
+    penumbra: {
+      light: penumbra.light.slice(),
+      lo: penumbra.lo.slice(),
+      hi: penumbra.hi.slice(),
+    },
   };
+}
+
+function isValidCachedExtras(v: CachedSurvey | null, n: number): v is CachedSurvey & Required<Pick<CachedSurvey, "landRange" | "outlets" | "rivers" | "plungeFeet" | "penumbra">> {
+  if (!v) return false;
+  const cells = n * n;
+  return (
+    Array.isArray(v.landRange) &&
+    v.landRange.length === 2 &&
+    Number.isFinite(v.landRange[0]) &&
+    Number.isFinite(v.landRange[1]) &&
+    Array.isArray(v.outlets) &&
+    !!v.rivers &&
+    Array.isArray(v.rivers.threads) &&
+    v.rivers.threads.every((t) => t && t.path instanceof Float32Array) &&
+    Array.isArray(v.rivers.mouths) &&
+    (v.rivers.depth === undefined || v.rivers.depth instanceof Float32Array) &&
+    (v.rivers.lift === undefined || v.rivers.lift instanceof Float32Array) &&
+    Array.isArray(v.plungeFeet) &&
+    !!v.penumbra &&
+    v.penumbra.light instanceof Uint8Array &&
+    v.penumbra.light.length === cells * 4 &&
+    v.penumbra.lo instanceof Float32Array &&
+    v.penumbra.lo.length === cells &&
+    v.penumbra.hi instanceof Float32Array &&
+    v.penumbra.hi.length === cells
+  );
 }
 
 let resolveMatch: ((m: Match) => void) | undefined;
 const matchReady = new Promise<Match>((resolve) => {
   resolveMatch = resolve;
 });
+let resolvePipesWasm: ((m?: WebAssembly.Module) => void) | undefined;
+const pipesWasmReady = new Promise<WebAssembly.Module | undefined>((resolve) => {
+  resolvePipesWasm = resolve;
+});
+let resolveTerrainWasm: ((m?: WebAssembly.Module) => void) | undefined;
+const terrainWasmReady = new Promise<WebAssembly.Module | undefined>((resolve) => {
+  resolveTerrainWasm = resolve;
+});
+const withWasmFallback = (p: Promise<WebAssembly.Module | undefined>, timeoutMs = 4000) =>
+  Promise.race([
+    p,
+    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), timeoutMs)),
+  ]);
 
 async function receive(e: MessageEvent<ToWorker>) {
   const msg = e.data;
+  if (msg.type === "wasm") {
+    if (msg.which === "pipes") resolvePipesWasm?.(msg.mod);
+    else resolveTerrainWasm?.(msg.mod);
+    return;
+  }
   if (msg.type === "match") {
     resolveMatch?.(msg.match);
     return;
@@ -529,10 +615,14 @@ async function receive(e: MessageEvent<ToWorker>) {
     const key = msg.match?.level.seed ?? msg.key;
     const isBasin = landscapeOf(key) === "basin";
     const cacheKey = `survey:${key}`;
-    // Start WASM kernel fetch/compile (pipes + terrain) and off-thread tiles:${key}:256 IDB read
-    // in parallel with survey:${key} (600 ms timeout avoids the main-thread Basin timeout cliff).
-    const kernelsP = loadKernels();
-    const terrainModP = loadTerrainModule();
+    // Reuse precompiled WebAssembly.Modules independently from index.html's preload cache
+    // (eliminates duplicate Slow 4G downloads without serializing repeat pipes behind terrain.wasm).
+    const kernelsP = msg.precompiledWasm
+      ? withWasmFallback(pipesWasmReady).then((pipesMod) => loadKernels(pipesMod))
+      : loadKernels();
+    const terrainModP = msg.precompiledWasm
+      ? withWasmFallback(terrainWasmReady).then((terrainMod) => terrainMod ?? loadTerrainModule())
+      : loadTerrainModule();
     let tilesDone = false;
     let resolvedTiles: Tiles | null = null;
     const cachedTilesP = readCache<Tiles>(`tiles:${key}:256`, 600).then((raw) => {
@@ -551,6 +641,7 @@ async function receive(e: MessageEvent<ToWorker>) {
     let rim: RimSignals | undefined;
     let groundCopy: Float32Array | undefined;
     let kernels: Awaited<typeof kernelsP>;
+    let terrainKernel: ReturnType<typeof createTerrainKernel> | undefined;
     let restoredFromCache = false;
     let fineSession: FineSession | null = null;
 
@@ -576,7 +667,7 @@ async function receive(e: MessageEvent<ToWorker>) {
           restoredFromCache = true;
         } else {
           const terrainMod = await terrainModP;
-          const terrainKernel = terrainMod ? createTerrainKernel(terrainMod) : undefined;
+          terrainKernel = terrainMod ? createTerrainKernel(terrainMod) : undefined;
           const year = withTerrainKernel(terrainKernel, () => warmYear(key, kernels));
           groundCopy = cached.ground!.slice();
           ({ run, sim, mesh } = prepare(m, kernels, { year, mesh: cached.mesh }));
@@ -585,7 +676,7 @@ async function receive(e: MessageEvent<ToWorker>) {
       } else {
         const [loadedKernels, terrainMod] = await Promise.all([kernelsP, terrainModP]);
         kernels = loadedKernels;
-        const terrainKernel = terrainMod ? createTerrainKernel(terrainMod) : undefined;
+        terrainKernel = terrainMod ? createTerrainKernel(terrainMod) : undefined;
         fineSession = cached ? null : startFineSession(key, terrainMod);
         const year = withTerrainKernel(terrainKernel, () =>
           withTerrainSnapshot(
@@ -610,8 +701,8 @@ async function receive(e: MessageEvent<ToWorker>) {
         if (!builtMesh && preparedSurvey) {
           const fine = await fineSession?.fineP;
           if (fine && fineSession) {
-            // Compute local = smooth(1) on sim.worker while FineWorker computes mass = smooth(3) + region = smooth(7).
-            const local = smooth1024(fine, 1);
+            // Compute local = smooth(1) via 0-ULP WASM SIMD on sim.worker while FineWorker computes mass(3) + region(7).
+            const local = terrainKernel?.smooth1024(fine, 1) ?? smooth1024(fine, 1);
             const count = preparedSurvey.refined.position.length / 3;
             const mid = findActiveGeologyMidpoint(preparedSurvey.refined.uv, preparedSurvey.mask);
             // Launch FineWorker on [mid..count) immediately, then run [0..mid) on sim.worker IN PARALLEL!
@@ -678,13 +769,27 @@ async function receive(e: MessageEvent<ToWorker>) {
       spare = reachFrame();
       if (pack) pack(spare.packed);
       else packReach(coupled.reach.sim, spare.depth.buffer);
-      // Compute downstream river threads, plunge-mist feet, and landform range off-thread
-      // using the exact packed display depth (spare.river) for 0-diff parity with water.ts.
-      const { outlets, rivers } = leaving(coupled.reach, spare.river.slice());
-      const plungeFeet = findPlungeFeet(width, outer, spare.river);
-      const landRange = computeLandRange(key);
-      const sunAngle = sunAngleFor(key, isBasin);
-      const penumbra = computeRidgeLight(n, 1, terrain, sunAngle.bearing, sunAngle.pitch);
+      // Restore cached rivers/outlets/plungeFeet/landRange/penumbra on repeat visits (0 ms!),
+      // and on cold visits reuse the 0-ULP landRange captured during terrain.wasm relief_raw(256).
+      const hasExtras = restoredFromCache && isValidCachedExtras(cached, n);
+      let outlets: Outlet[];
+      let rivers: Rivers;
+      let plungeFeet: PlungeFoot[];
+      let landRange: [number, number];
+      let penumbra: RidgeLightData;
+      if (hasExtras) {
+        outlets = cached.outlets;
+        rivers = cached.rivers;
+        plungeFeet = cached.plungeFeet;
+        landRange = cached.landRange;
+        penumbra = cached.penumbra;
+      } else {
+        ({ outlets, rivers } = leaving(coupled.reach, spare.river.slice()));
+        plungeFeet = findPlungeFeet(width, outer, spare.river);
+        landRange = terrainKernel?.lastLandRange(key) ?? computeLandRange(key);
+        const sunAngle = sunAngleFor(key, isBasin);
+        penumbra = computeRidgeLight(n, 1, terrain, sunAngle.bearing, sunAngle.pitch);
+      }
       if (isBasin && !rim) {
         rim = (await rimP) ?? surveyRim(terrain, n, 1, rangeNoise(key));
       }
@@ -693,7 +798,17 @@ async function receive(e: MessageEvent<ToWorker>) {
           ? null
           : {
               cacheKey,
-              snapshot: cloneSurveyForCache(mesh, rim, groundCopy ?? terrain, snapshotRun(world)),
+              snapshot: cloneSurveyForCache(
+                mesh,
+                rim,
+                groundCopy ?? terrain,
+                snapshotRun(world),
+                landRange,
+                outlets,
+                rivers,
+                plungeFeet,
+                penumbra,
+              ),
             };
       if (persistRequested && pendingPersist) {
         const job = pendingPersist;
@@ -762,7 +877,10 @@ async function receive(e: MessageEvent<ToWorker>) {
     persistRequested = true;
     const job = pendingPersist;
     pendingPersist = null;
-    if (job) void writeCache(job.cacheKey, job.snapshot);
+    // Flush deferred LRU meta touches BEFORE writeCache eviction runs so active hits aren't evicted.
+    void flushCacheTouches().finally(() => {
+      if (job) void writeCache(job.cacheKey, job.snapshot);
+    });
   } else if (msg.type === "buffer" && world) {
     spare = reachFrame(msg.buffer);
     flush();
@@ -791,4 +909,8 @@ async function receive(e: MessageEvent<ToWorker>) {
     }
   }
 }
+self.onmessageerror = () => {
+  resolvePipesWasm?.(undefined);
+  resolveTerrainWasm?.(undefined);
+};
 self.onmessage = (e: MessageEvent<ToWorker>) => void receive(e).catch(() => post({ type: "failed" }));

@@ -6,6 +6,7 @@ import { ivec2, textureLoad } from "three/tsl";
 import { createWorld } from "../game.ts";
 import { createStage, SIZE } from "./stage.ts";
 import { createLand, floatTexture } from "./studyLand.ts";
+import { buildRangesGeometryGen } from "./ranges.build.ts";
 import { packCurrent } from "./current.ts";
 import { createWater, currentTexture } from "./water.ts";
 
@@ -16,6 +17,7 @@ const gpu = !params.has("cpu") && !!(await navigator.gpu?.requestAdapter().catch
 const { renderer, scene, camera, controls, setRain, render } = await createStage(document.querySelector("canvas")!, gpu);
 const { sim } = createWorld(256, seed);
 const { n, terrain, depth } = sim;
+scene.userData.buildRangesSync = buildRangesGeometryGen;
 const { texture } = createLand(scene, n, SIZE / n, terrain);
 const leftBank = basin && requested === 42;
 if (leftBank && params.has("cliff")) await (await import("./cliff.ts")).cliff(scene, terrain);

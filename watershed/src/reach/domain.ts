@@ -5,6 +5,8 @@ import { WaterSim, type Spring } from "../sim.ts";
 import { DT, type CarvedRivers } from "../game.ts";
 import { brush, carveRivers, generateTerrain } from "../terrain.ts";
 import { WEATHER, type PhaseKind } from "../weather.ts";
+import { at, face, pad, sides, size, width, type Side } from "./constants.ts";
+export { at, face, pad, sides, size, width, type Side };
 
 export interface CatchmentSnapshot {
   terrain: Float32Array;
@@ -19,17 +21,6 @@ export interface CatchmentSnapshot {
   out: Float64Array;
   input: number;
   initial: number;
-}
-
-export const size = 256,
-  pad = 16,
-  width = size + 2 * pad;
-export const at = (x: number, z: number) => (z + pad) * width + x + pad;
-export type Side = 0 | 1 | 2 | 3;
-export const sides = [0, 1, 2, 3] as const;
-export function face(side: Side, j: number, r = 0) {
-  if (side < 2) return at(side === 0 ? -r : 255 + r, j);
-  return at(j, side === 2 ? -r : 255 + r);
 }
 
 // A free overfall discharges only above its crest. The receiving water

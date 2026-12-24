@@ -278,8 +278,8 @@ export async function compileOutput(renderer: THREE.WebGPURenderer) {
 
 // A linked WebGL program may still need a native pipeline at first use.
 // On a slow link, avoid queuing every such draw ahead of the compositor.
-// Keep the full mesh intact. The first draw can nest a cached shadow
-// pass, which must see every triangle even on a two-pixel target.
+// Defer the 2048² shadow pass until after all main-pass materials & geometry
+// buffers have been uploaded across paced probes so probe #1 never stalls 100+ ms.
 export async function pacePipelines(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera,
     gl: WebGL2RenderingContext) {
   const target = new THREE.RenderTarget(2, 2, {
@@ -292,10 +292,32 @@ export async function pacePipelines(renderer: THREE.WebGPURenderer, scene: THREE
     const kind = surfaces.get(m)?.kind;
     return kind === "terrain" || kind === "ranges" || kind === "water";
   };
+  // Pause shadow-map updates while main-pass shaders keep USE_SHADOWMAP active (shadow.map
+  // was already initialized by compileShadows), then run the shadow pass in its own probe.
+  const pausedShadows: { shadow: THREE.LightShadow; autoUpdate: boolean; needsUpdate: boolean }[] = [];
+  scene.traverse((obj) => {
+    const light = obj as THREE.Light & { shadow?: THREE.LightShadow };
+    if (light.isLight && light.castShadow && light.shadow) {
+      pausedShadows.push({
+        shadow: light.shadow,
+        autoUpdate: light.shadow.autoUpdate,
+        needsUpdate: light.shadow.needsUpdate,
+      });
+      light.shadow.autoUpdate = false;
+      light.shadow.needsUpdate = false;
+    }
+  });
+  let shadowRestored = false;
+  const restoreShadows = () => {
+    if (shadowRestored) return;
+    shadowRestored = true;
+    for (const s of pausedShadows) {
+      s.shadow.autoUpdate = s.autoUpdate;
+      s.shadow.needsUpdate = s.needsUpdate;
+    }
+  };
   try {
-    let longestGap = 0;
     let remaining = true;
-    let heavyProbed = 0;
     while (remaining && !gl.isContextLost()) {
       remaining = false;
       let submitted = 0;
@@ -306,7 +328,7 @@ export async function pacePipelines(renderer: THREE.WebGPURenderer, scene: THREE
         if (seen.has(material)) return;
         const heavy = isHeavy(material);
         // Isolate heavy terrain/ranges/water shaders 1 per frame, while batching up to
-        // 4 lightweight materials per probe so mobile WebGL2 avoids 15+ extra fence polls.
+        // 4 lightweight materials per probe so all materials warm cleanly with 0 late hangs.
         if (submitted > 0 && (batchHasHeavy || heavy || submitted >= 4)) {
           remaining = true;
           return;
@@ -321,12 +343,31 @@ export async function pacePipelines(renderer: THREE.WebGPURenderer, scene: THREE
         renderer.setRenderObjectFunction(original);
         renderer.setRenderTarget(previous);
       }
-      if (batchHasHeavy) heavyProbed++;
-      longestGap = Math.max(longestGap, await waitForDraw(gl, true));
-      // Leave pacing early only after probing at least two heavy shaders cleanly without stalling.
-      if (heavyProbed >= 2 && longestGap < 45) break;
+      await waitForDraw(gl, true);
     }
-  } finally { target.dispose(); }
+    // Now run the 2048² shadow pass in isolation with all caster geometry buffers already warm.
+    // Invoke renderObject for one receiveShadow object so Three r187's ShadowNode.updateBefore() runs.
+    restoreShadows();
+    if (!gl.isContextLost() && pausedShadows.some((s) => s.needsUpdate || s.autoUpdate)) {
+      let triggered = false;
+      renderer.setRenderTarget(target);
+      renderer.setRenderObjectFunction((...args) => {
+        if (!triggered && args[0].receiveShadow) {
+          triggered = true;
+          renderer.renderObject(...args);
+        }
+      });
+      try { renderer.render(scene, camera); }
+      finally {
+        renderer.setRenderObjectFunction(original);
+        renderer.setRenderTarget(previous);
+      }
+      await waitForDraw(gl, true);
+    }
+  } finally {
+    restoreShadows();
+    target.dispose();
+  }
 }
 
 export async function waitForDraw(gl: WebGL2RenderingContext, probe = false) {

@@ -10,12 +10,61 @@ import { type SvtTileIndex } from "../engine/svtIndex.ts";
 import { isValidCachedTiles } from "../engine/tilesCache.ts";
 import { readCache } from "../engine/valleyCache.ts";
 import { SHADOW_LAYER, type Allocation } from "./allocate.ts";
+import tileWorkerUrl from "./terrainDetail.worker.ts?worker&url";
 
 const nextPersistFrame = () =>
   new Promise<void>((resolve) => {
     if (typeof document !== "undefined" && document.hidden) setTimeout(resolve, 0);
     else requestAnimationFrame(() => resolve());
   });
+
+// Fetch terrainDetail.worker.js once into a shared Blob URL (rewriting any relative or root-relative
+// ES imports to absolute URLs) so spawning 2-4 tile workers never downloads the script 2-4x on cold cache.
+// Bypass Blob wrapping under Vite dev (where /src/... graph imports run unbundled) or if CSP rejects blob:.
+const rawTileWorkerUrl = () =>
+  typeof location !== "undefined" ? new URL(tileWorkerUrl, location.href).href : tileWorkerUrl;
+let blobTileWorkerBlocked = false;
+let sharedTileWorkerUrlP: Promise<string> | undefined;
+function getTileWorkerUrl(): Promise<string> {
+  const resolved = rawTileWorkerUrl();
+  if (blobTileWorkerBlocked || import.meta.env?.DEV) return Promise.resolve(resolved);
+  if (sharedTileWorkerUrlP) return sharedTileWorkerUrlP;
+  if (
+    typeof fetch !== "function" ||
+    typeof URL.createObjectURL !== "function" ||
+    resolved.startsWith("file:") ||
+    resolved.startsWith("data:")
+  ) {
+    return (sharedTileWorkerUrlP = Promise.resolve(resolved));
+  }
+  sharedTileWorkerUrlP = fetch(resolved)
+    .then(async (res) => {
+      if (!res.ok) return resolved;
+      const src = await res.text();
+      // Rewrite relative (./, ../) and root-relative (/...) static/dynamic ES imports to absolute URLs.
+      const toAbs = (rel: string) => new URL(rel, resolved).href;
+      const rewritten = src
+        .replace(/(\bfrom\s*["'`])((?:\.\.?\/|\/(?!\/))[^"'`]+)(["'`])/g, (_, a, rel, b) => `${a}${toAbs(rel)}${b}`)
+        .replace(/(\bimport\s*\(\s*["'`])((?:\.\.?\/|\/(?!\/))[^"'`]+)(["'`]\s*\))/g, (_, a, rel, b) => `${a}${toAbs(rel)}${b}`)
+        .replace(/(\bimport\s*["'`])((?:\.\.?\/|\/(?!\/))[^"'`]+)(["'`])/g, (_, a, rel, b) => `${a}${toAbs(rel)}${b}`);
+      return URL.createObjectURL(new Blob([rewritten], { type: "text/javascript" }));
+    })
+    .catch(() => resolved);
+  return sharedTileWorkerUrlP;
+}
+
+function createTileWorker(preferredUrl: string): Worker {
+  try {
+    return new Worker(preferredUrl, { type: "module" });
+  } catch (err) {
+    if (preferredUrl.startsWith("blob:")) {
+      blobTileWorkerBlocked = true;
+      sharedTileWorkerUrlP = undefined;
+      return new Worker(rawTileWorkerUrl(), { type: "module" });
+    }
+    throw err;
+  }
+}
 
 function persistTilesOffThread(cacheKey: string, joined: Tiles) {
   const send = () => {
@@ -46,7 +95,8 @@ function persistTilesOffThread(cacheKey: string, joined: Tiles) {
                   }
                 : undefined,
           };
-          const w = new Worker(new URL("./terrainDetail.worker.ts", import.meta.url), { type: "module" });
+          const workerUrl = await getTileWorkerUrl();
+          const w = createTileWorker(workerUrl);
           const cleanup = () => w.terminate();
           w.onerror = cleanup;
           w.onmessageerror = cleanup;
@@ -122,6 +172,8 @@ export function startLandTiles(
           return cached;
         }
       }
+      const parts = tileWorkerCount();
+      const workerUrlP = parts > 1 ? getTileWorkerUrl() : Promise.resolve(rawTileWorkerUrl());
       let posCopy: Float32Array;
       let normCopy: Float32Array;
       let idxCopy: Uint32Array;
@@ -149,59 +201,68 @@ export function startLandTiles(
         offCopy = survey.tileRowOffsets?.slice();
       }
       notifySnapshot();
-      return await new Promise<Tiles | null>((resolve) => {
-        const parts = tileWorkerCount();
-        const built: Tiles[] = [];
-        const channels = Array.from({ length: parts - 1 }, () => new MessageChannel());
-        const workers: Worker[] = [];
-        let settled = false;
-        const fail = () => {
-          notifySnapshot();
-          if (settled) return;
-          settled = true;
-          for (const w of workers) w.terminate();
-          resolve(null);
-        };
-        try {
-          for (let part = 0; part < parts; part++) {
-            const worker = new Worker(new URL("./terrainDetail.worker.ts", import.meta.url), { type: "module" });
-            workers.push(worker);
-            worker.onerror = fail;
-            worker.onmessageerror = fail;
-            worker.onmessage = ({ data }: MessageEvent<Tiles>) => {
-              worker.terminate();
-              built[part] = data;
-              if (built.filter(Boolean).length < parts || settled) return;
-              settled = true;
-              const joined = joinTiles(built);
-              performance.measure("land tiles", { start: begun, detail: { parts } });
-              if (cacheKey) persistTilesOffThread(cacheKey, joined);
-              resolve(joined);
-            };
-            if (part) {
-              const port = channels[part - 1].port2;
-              worker.postMessage({ port, part, parts }, [port]);
-              continue;
+      const workerUrl = await workerUrlP;
+      const spawnPool = (url: string, allowBlobFallback: boolean): Promise<Tiles | null> =>
+        new Promise<Tiles | null>((resolve) => {
+          const built: Tiles[] = [];
+          const channels = Array.from({ length: parts - 1 }, () => new MessageChannel());
+          const workers: Worker[] = [];
+          let settled = false;
+          const fail = () => {
+            notifySnapshot();
+            if (settled) return;
+            settled = true;
+            for (const w of workers) w.terminate();
+            if (allowBlobFallback && url.startsWith("blob:")) {
+              blobTileWorkerBlocked = true;
+              sharedTileWorkerUrlP = undefined;
+              // Cannot re-transfer already detached posCopy/normCopy/idxCopy; only fallback before postMessage.
+              resolve(null);
+              return;
             }
-            const ports = channels.map((c) => c.port1);
-            const job = {
-              position: posCopy,
-              normal: normCopy,
-              indices: idxCopy,
-              tileRowOffsets: offCopy,
-              n,
-              part,
-              parts,
-              ports,
-            };
-            const xfer: Transferable[] = [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports];
-            if (job.tileRowOffsets) xfer.push(job.tileRowOffsets.buffer);
-            worker.postMessage(job, xfer);
+            resolve(null);
+          };
+          try {
+            for (let part = 0; part < parts; part++) {
+              const worker = createTileWorker(url);
+              workers.push(worker);
+              worker.onerror = fail;
+              worker.onmessageerror = fail;
+              worker.onmessage = ({ data }: MessageEvent<Tiles>) => {
+                worker.terminate();
+                built[part] = data;
+                if (built.filter(Boolean).length < parts || settled) return;
+                settled = true;
+                const joined = joinTiles(built);
+                performance.measure("land tiles", { start: begun, detail: { parts } });
+                if (cacheKey) persistTilesOffThread(cacheKey, joined);
+                resolve(joined);
+              };
+              if (part) {
+                const port = channels[part - 1].port2;
+                worker.postMessage({ port, part, parts }, [port]);
+                continue;
+              }
+              const ports = channels.map((c) => c.port1);
+              const job = {
+                position: posCopy,
+                normal: normCopy,
+                indices: idxCopy,
+                tileRowOffsets: offCopy,
+                n,
+                part,
+                parts,
+                ports,
+              };
+              const xfer: Transferable[] = [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports];
+              if (job.tileRowOffsets) xfer.push(job.tileRowOffsets.buffer);
+              worker.postMessage(job, xfer);
+            }
+          } catch {
+            fail();
           }
-        } catch {
-          fail();
-        }
-      });
+        });
+      return await spawnPool(workerUrl, true);
     } finally {
       notifySnapshot();
     }
@@ -222,7 +283,8 @@ export function landDetail(
   const { position, normal } = full.attributes;
   const parts = tileWorkerCount();
 
-  const ready = prebuilt ?? new Promise<Tiles | null>((resolve) => {
+  const workerUrlP = parts > 1 ? getTileWorkerUrl() : Promise.resolve(rawTileWorkerUrl());
+  const ready = prebuilt ?? workerUrlP.then((workerUrl) => new Promise<Tiles | null>((resolve) => {
     const built: Tiles[] = [], begun = performance.now();
     const channels = Array.from({ length: parts - 1 }, () => new MessageChannel());
     const workers: Worker[] = [];
@@ -235,7 +297,7 @@ export function landDetail(
     };
     try {
       for (let part = 0; part < parts; part++) {
-        const worker = new Worker(new URL("./terrainDetail.worker.ts", import.meta.url), { type: "module" });
+        const worker = createTileWorker(workerUrl);
         workers.push(worker);
         worker.onerror = fail;
         worker.onmessageerror = fail;
@@ -259,7 +321,7 @@ export function landDetail(
     } catch {
       fail();
     }
-  });
+  }));
 
   return ready.then(async (tiles) => {
     if (!tiles) return;

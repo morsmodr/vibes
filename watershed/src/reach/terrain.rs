@@ -44,6 +44,7 @@ struct TerrainState {
     bed078: [f64; MAX_CELLS],     // reused as heap (first 4 MiB) + area (second 4 MiB)
     level: [f32; MAX_CELLS],
     seen: [u8; MAX_CELLS],
+    minmax128: [f64; 2],
 }
 
 static mut STATE: TerrainState = TerrainState {
@@ -61,6 +62,7 @@ static mut STATE: TerrainState = TerrainState {
     bed078: [0.0; MAX_CELLS],
     level: [0.0; MAX_CELLS],
     seen: [0; MAX_CELLS],
+    minmax128: [0.0; 2],
 };
 
 static mut DIR_READY: bool = false;
@@ -95,6 +97,16 @@ pub fn bed078_ptr() -> usize {
 #[no_mangle]
 pub fn seen_ptr() -> usize {
     unsafe { core::ptr::addr_of!((*core::ptr::addr_of!(STATE)).seen) as usize }
+}
+
+#[no_mangle]
+pub fn level_ptr() -> usize {
+    unsafe { core::ptr::addr_of!((*core::ptr::addr_of!(STATE)).level) as usize }
+}
+
+#[no_mangle]
+pub fn minmax128_ptr() -> usize {
+    unsafe { core::ptr::addr_of!((*core::ptr::addr_of!(STATE)).minmax128) as usize }
 }
 
 #[inline(always)]
@@ -402,6 +414,9 @@ pub fn relief_raw(n: usize, basin: u32, seed_mod11: f64) {
         let is_basin = basin != 0;
         let mut min_v = f64::INFINITY;
         let mut max_v = f64::NEG_INFINITY;
+        let track128 = n == 256;
+        let mut min128 = f64::INFINITY;
+        let mut max128 = f64::NEG_INFINITY;
 
         if !is_basin {
             for y in 0..n {
@@ -409,6 +424,7 @@ pub fn relief_raw(n: usize, basin: u32, seed_mod11: f64) {
                 let vy_x = v * 2.0 + 1.3;
                 let vy_y = v * 2.0 + 2.8;
                 let row = y * n;
+                let even_y = track128 && (y & 1) == 0;
                 let mut x = 0usize;
                 while x + 1 < n {
                     let u0 = (x as f64) / inv_n;
@@ -433,6 +449,10 @@ pub fn relief_raw(n: usize, basin: u32, seed_mod11: f64) {
                     if v0 > max_v { max_v = v0; }
                     if v1 < min_v { min_v = v1; }
                     if v1 > max_v { max_v = v1; }
+                    if even_y {
+                        if v0 < min128 { min128 = v0; }
+                        if v0 > max128 { max128 = v0; }
+                    }
                     x += 2;
                 }
                 if x < n {
@@ -484,6 +504,7 @@ pub fn relief_raw(n: usize, basin: u32, seed_mod11: f64) {
                     (*st).row_trig[x] = 7.0 * wy + seed_mod11;
                 }
                 sin_row(n);
+                let even_y = track128 && (y & 1) == 0;
                 x = 0;
                 while x + 1 < n {
                     let wx0 = row_wx[x];
@@ -527,6 +548,10 @@ pub fn relief_raw(n: usize, basin: u32, seed_mod11: f64) {
                     if val0 > max_v { max_v = val0; }
                     if val1 < min_v { min_v = val1; }
                     if val1 > max_v { max_v = val1; }
+                    if even_y {
+                        if val0 < min128 { min128 = val0; }
+                        if val0 > max128 { max128 = val0; }
+                    }
                     x += 2;
                 }
                 if x < n {
@@ -554,6 +579,10 @@ pub fn relief_raw(n: usize, basin: u32, seed_mod11: f64) {
         }
         (*st).minmax[0] = min_v;
         (*st).minmax[1] = max_v;
+        if track128 {
+            (*st).minmax128[0] = min128;
+            (*st).minmax128[1] = max128;
+        }
     }
 }
 
@@ -1245,5 +1274,112 @@ pub fn normals_blend(n: usize) {
             *na.add(i3 + 1) = (one_m_w * (*before.add(i3 + 1) as f64) + w * (y * inv)) as f32;
             *na.add(i3 + 2) = (one_m_w * (*before.add(i3 + 2) as f64) + w * (z * inv)) as f32;
         }
+    }
+}
+
+// Bit-exact (0 ULP) separable 2-pass box smoother matching src/view/surveyMesh.ts:smooth().
+// Reads input from STATE.h[0..width*width], uses STATE.bedrock as scratch & STATE.row_trig as colSums,
+// and writes output to STATE.level[0..width*width]. Vectorizes vertical pass 2 cols/step with f64x2 SIMD.
+#[inline(always)]
+unsafe fn smooth_horiz(src: *const f32, dst: *mut f32, width: usize, reach: usize, denom: f64) {
+    let w_minus_1 = width - 1;
+    let mid_end = width.saturating_sub(reach + 1);
+    let r_plus_1 = (reach + 1) as f64;
+    for j in 0..width {
+        let base = j * width;
+        let first = *src.add(base) as f64;
+        let mut sum = first * r_plus_1;
+        for k in 1..=reach {
+            sum += *src.add(base + k) as f64;
+        }
+        let end_left = if reach < width { reach } else { w_minus_1 };
+        for x in 0..=end_left {
+            *dst.add(base + x) = (sum / denom) as f32;
+            let add_x = if x + reach + 1 < width { x + reach + 1 } else { w_minus_1 };
+            sum += (*src.add(base + add_x) as f64) - first;
+        }
+        for x in (reach + 1)..mid_end {
+            *dst.add(base + x) = (sum / denom) as f32;
+            sum += (*src.add(base + x + reach + 1) as f64) - (*src.add(base + x - reach) as f64);
+        }
+        let start_right = if mid_end > reach + 1 { mid_end } else { end_left + 1 };
+        for x in start_right..width {
+            *dst.add(base + x) = (sum / denom) as f32;
+            let add_x = if x + reach + 1 < width { x + reach + 1 } else { w_minus_1 };
+            let sub_x = if x > reach { x - reach } else { 0 };
+            sum += (*src.add(base + add_x) as f64) - (*src.add(base + sub_x) as f64);
+        }
+    }
+}
+
+#[inline(always)]
+unsafe fn smooth_vert(src: *const f32, dst: *mut f32, cols: *mut f64, width: usize, reach: usize, denom: f64) {
+    let w_minus_1 = width - 1;
+    let r_plus_1 = f64x2_splat((reach + 1) as f64);
+    let denom_v = f64x2_splat(denom);
+
+    let mut x = 0usize;
+    while x + 2 <= width {
+        let v0 = f64x2_promote_low_f32x4(v128_load64_zero(src.add(x).cast()));
+        v128_store(cols.add(x).cast(), f64x2_mul(v0, r_plus_1));
+        x += 2;
+    }
+    while x < width {
+        *cols.add(x) = (*src.add(x) as f64) * ((reach + 1) as f64);
+        x += 1;
+    }
+    for k in 1..=reach {
+        let row = k * width;
+        let mut x = 0usize;
+        while x + 2 <= width {
+            let c = v128_load(cols.add(x).cast());
+            let v = f64x2_promote_low_f32x4(v128_load64_zero(src.add(row + x).cast()));
+            v128_store(cols.add(x).cast(), f64x2_add(c, v));
+            x += 2;
+        }
+        while x < width {
+            *cols.add(x) += *src.add(row + x) as f64;
+            x += 1;
+        }
+    }
+    for y in 0..width {
+        let dst_row = y * width;
+        let add_row = (if y + reach + 1 < width { y + reach + 1 } else { w_minus_1 }) * width;
+        let sub_row = (if y > reach { y - reach } else { 0 }) * width;
+        let mut x = 0usize;
+        while x + 2 <= width {
+            let sum_v = v128_load(cols.add(x).cast());
+            let q = f64x2_div(sum_v, denom_v);
+            *dst.add(dst_row + x) = f64x2_extract_lane::<0>(q) as f32;
+            *dst.add(dst_row + x + 1) = f64x2_extract_lane::<1>(q) as f32;
+            let add_v = f64x2_promote_low_f32x4(v128_load64_zero(src.add(add_row + x).cast()));
+            let sub_v = f64x2_promote_low_f32x4(v128_load64_zero(src.add(sub_row + x).cast()));
+            // Exact JS left-to-right associativity: (sumVal + add) - sub
+            v128_store(cols.add(x).cast(), f64x2_sub(f64x2_add(sum_v, add_v), sub_v));
+            x += 2;
+        }
+        while x < width {
+            let sum_val = *cols.add(x);
+            *dst.add(dst_row + x) = (sum_val / denom) as f32;
+            *cols.add(x) = (sum_val + (*src.add(add_row + x) as f64)) - (*src.add(sub_row + x) as f64);
+            x += 1;
+        }
+    }
+}
+
+#[no_mangle]
+pub fn smooth_grid(width: usize, reach: usize) {
+    assert!(width <= MAX_N && reach < width);
+    let st = core::ptr::addr_of_mut!(STATE);
+    let denom = (2 * reach + 1) as f64;
+    unsafe {
+        let src = core::ptr::addr_of!((*st).h) as *const f32;
+        let scratch = core::ptr::addr_of_mut!((*st).bedrock) as *mut f32;
+        let out = core::ptr::addr_of_mut!((*st).level) as *mut f32;
+        let cols = core::ptr::addr_of_mut!((*st).row_trig) as *mut f64;
+        smooth_horiz(src, scratch, width, reach, denom);
+        smooth_vert(scratch, out, cols, width, reach, denom);
+        smooth_horiz(out, scratch, width, reach, denom);
+        smooth_vert(scratch, out, cols, width, reach, denom);
     }
 }

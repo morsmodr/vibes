@@ -3,6 +3,7 @@ import { ivec2, textureLoad } from "three/tsl";
 import { STEPS_PER_SECOND, DT } from "../game.ts";
 import { basin, key, requested } from "../view/place.ts";
 import { createLand, floatTexture } from "../view/land.ts";
+import { buildRangesGeometryGen } from "../view/ranges.build.ts";
 import { createStage } from "../view/stage.ts";
 import { waterFrame } from "../view/current.ts";
 import { createWater, currentTexture } from "../view/water.ts";
@@ -25,6 +26,7 @@ if (scale !== 1) renderer.setPixelRatio(renderer.getPixelRatio() * scale);
 const { data: init } = await first;
 const n: number = init.n,
   heights: Float32Array = init.terrain;
+scene.userData.buildRangesSync = buildRangesGeometryGen;
 const land = createLand(scene, n, 1, heights);
 const samples = new Float32Array(n * n);
 const depth = floatTexture(n, samples),

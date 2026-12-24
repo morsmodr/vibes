@@ -1,7 +1,7 @@
 // Pure downstream channel floor and riverbed mask math (zero Three.js WebGPU dependency)
 // so ranges.worker.ts can build outer terrain off the main thread without pulling in Three.
 import { clamp, lerp, smoothstep } from "three/src/math/MathUtils.js";
-import { pad, size, width } from "../reach/domain.ts";
+import { pad, size, width } from "../reach/constants.ts";
 import type { Outlet } from "../reach/outfalls.ts";
 import { cellAt, coverAt, mouthsOf, stride, surveyed, type Mouth } from "./threads.ts";
 

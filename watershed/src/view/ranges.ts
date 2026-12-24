@@ -11,7 +11,9 @@ import type { Allocation } from "./allocate.ts";
 import { CompactedMeshIndex, FastFrustum, type CompactedBucketData } from "../engine/cull.ts";
 import { RANGES_BUCKETS, RANGES_STEEP } from "../engine/buckets.ts";
 import { createRangesRvtMaterial, createTerrainRvtCache, makeRvtBakeMaterial, type TerrainRvtCache } from "../engine/rvt.ts";
-import { buildRangesGeometryGen, surfaceAt, layRings, type RangesBuildInput, type RangesBuildOutput, type RangesPalette } from "./ranges.build.ts";
+import { recordCacheTouch } from "../engine/valleyCache.ts";
+import { layRings, surfaceAt } from "./ranges.rings.ts";
+import type { RangesBuildInput, RangesBuildOutput, RangesPalette } from "./ranges.build.ts";
 import type { RangesWorkerResult } from "./ranges.worker.ts";
 import * as THREE from "three/webgpu";
 
@@ -135,8 +137,8 @@ export function createRanges(
     if (survey.finished) yield* survey.finished();
   }
 
-  function* build() {
-    applyBuilt(yield* buildRangesGeometryGen(makeBuildInput(false)));
+  function* build(builder: (input: RangesBuildInput) => Generator<void, RangesBuildOutput, void>) {
+    applyBuilt(yield* builder(makeBuildInput(false)));
     yield* drape();
   }
 
@@ -184,7 +186,9 @@ export function createRanges(
         worker.onerror = worker.onmessageerror = worker.onmessage = null;
         if (result) {
           performance.measure("ranges worker", { start: begun });
-          if (!result.fromCache) {
+          if (result.fromCache && result.cacheKey) {
+            recordCacheTouch(result.cacheKey);
+          } else if (!result.fromCache) {
             if (persistPending) {
               try { worker.postMessage({ type: "persist" }); } catch { worker.terminate(); }
             } else {
@@ -224,7 +228,7 @@ export function createRanges(
       worker = new Worker(new URL("./ranges.worker.ts", import.meta.url), { type: "module" });
     } catch { /* build it here */ }
     const result = worker && await inWorker(worker, skipCache);
-    applyBuilt(result ?? await inSlices(buildRangesGeometryGen(makeBuildInput(false))));
+    applyBuilt(result ?? await inSlices((await import("./ranges.build.ts")).buildRangesGeometryGen(makeBuildInput(false))));
     await inSlices(drape());
   }
 

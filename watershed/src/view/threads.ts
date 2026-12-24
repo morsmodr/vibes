@@ -1,7 +1,8 @@
 // The path each river takes from the last playable row to the outer controls.
 // The receiving floor spreads water far wider than the river that feeds it,
 // so its depth alone does not say where to draw the channel.
-import { at, face, pad, sides, size, width, type Catchment } from "../reach/domain.ts";
+import { at, face, pad, sides, size, width } from "../reach/constants.ts";
+import type { Catchment } from "../reach/domain.ts";
 import { outfalls, type Outlet } from "../reach/outfalls.ts";
 import { displayDepth } from "./channel.ts";
 

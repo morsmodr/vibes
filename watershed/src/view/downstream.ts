@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import { face, pad, sides, size, width } from "../reach/domain.ts";
+import { face, pad, sides, size, width } from "../reach/constants.ts";
 import type { Outlet } from "../reach/outfalls.ts";
 import { channelAt, course, profile, riverbedMask, soaking, throat, uneven, valleyFloor } from "./downstreamFloor.ts";
 import { cellAt, stride, surveyed, type Thread } from "./threads.ts";

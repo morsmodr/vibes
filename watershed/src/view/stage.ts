@@ -20,7 +20,7 @@ import * as THREE from "three/webgpu";
 import { advanceAtmosphere, atmosphere, clearing, storm } from "./atmosphere.ts";
 import { BasicShadowFilter, Fn, PCFShadowFilter, uniform } from "three/tsl";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { MAX_HEIGHT } from "../terrain.ts";
+import { MAX_HEIGHT } from "../reach/constants.ts";
 
 export const SIZE = 256; // world units across the map, whatever the grid
 
@@ -683,7 +683,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       .then(() => {
         if (stageDisposed || startup !== "idle" || !readyEntries.length || scene.userData.firstWater) return;
         const entry = readyEntries.shift()!;
-        if (entry.hasPendingFull()) {
+        if (entry.hasPendingFull() && assetTextures.every((e) => e.isFullApplied() || e.hasPendingFull())) {
           entry.applyFull();
           uploadedTextures.delete(entry.texture);
         }
@@ -711,18 +711,20 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     }
   }
 
-  // Stage 0: While sim.worker generates the valley, compile the output pass,
-  // cached SkyDome LUT bake quad, and Sky dome mesh across separate rAFs.
+  // Stage 0: While sim.worker generates the valley, compile the output pass (Performance only),
+  // cached SkyDome LUT bake quad, Painterly compute/finalQuad stages (Cinematic), and Sky dome mesh.
   if (quality.gameplay && !study) {
     gpuQueue = gpuQueue
       .then(async () => {
-        await nextFrame();
-        if (stageDisposed) return;
-        const t0 = performance.now();
-        const outP = compileOutput(renderer);
-        if (performance.now() - t0 >= 10) slowCpu = true;
-        outputDispose = await outP;
-        if (stageDisposed || startup !== "idle") return;
+        if (activeRenderMode !== "cinematic") {
+          await nextFrame();
+          if (stageDisposed) return;
+          const t0 = performance.now();
+          const outP = compileOutput(renderer);
+          if (performance.now() - t0 >= 10) slowCpu = true;
+          outputDispose = await outP;
+          if (stageDisposed || startup !== "idle") return;
+        }
         if (scene.userData.compileSky) {
           await nextFrame();
           if (stageDisposed || startup !== "idle") return;
@@ -732,6 +734,18 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
           await skyP;
           skyCompiled = true;
         }
+        // In Cinematic mode, precompile the 5 painterly compute shaders + finalQuad during
+        // Stage 0 BEFORE checking firstWater (compute shaders never touch scene layers!) so
+        // Stage 0 finishes while sim.worker builds terrain off-thread (0 ms added wall time!).
+        if (!stageDisposed && startup === "idle" && activeRenderMode === "cinematic" && !painterlyCompiled) {
+          const activePainterly = await ensurePainterlyAsync();
+          if (activePainterly && !stageDisposed && startup === "idle") {
+            await nextFrame();
+            if (stageDisposed || startup !== "idle") return;
+            await activePainterly.compileAsync(renderer, nextFrame, () => stageDisposed || startup !== "idle", slowCpu);
+            if (!stageDisposed && startup === "idle") painterlyCompiled = true;
+          }
+        }
         if (stageDisposed || startup !== "idle" || scene.userData.firstWater) return;
         const skyDome = scene.userData.skyDome as THREE.Mesh | undefined;
         if (skyDome && isRenderable(skyDome) && materialKeysFor(skyDome).some((k) => !compiledKeys.has(k))) {
@@ -739,17 +753,6 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
           if (stageDisposed || startup !== "idle" || scene.userData.firstWater) return;
           const syncMs = await compileSubset([skyDome]);
           if (syncMs >= 10) slowCpu = true;
-        }
-        // In Cinematic mode, precompile the 5 painterly compute shaders + finalQuad during
-        // Stage 0 while sim.worker builds terrain off-thread (0 ms added to cold-load wall time!).
-        if (!stageDisposed && startup === "idle" && activeRenderMode === "cinematic" && !painterlyCompiled) {
-          const activePainterly = await ensurePainterlyAsync();
-          if (activePainterly && !stageDisposed && startup === "idle") {
-            await nextFrame();
-            if (stageDisposed || startup !== "idle") return;
-            await activePainterly.compileAsync(renderer, nextFrame, () => stageDisposed || startup !== "idle");
-            if (!stageDisposed && startup === "idle") painterlyCompiled = true;
-          }
         }
       })
       .catch(() => {});
@@ -973,7 +976,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       if (prepareHdr && !painterlyCompiled) {
         const activePainterly = await ensurePainterlyAsync();
         if (activePainterly && !stageDisposed) {
-          await activePainterly.compileAsync(renderer, study ? undefined : nextFrame, () => stageDisposed);
+          await activePainterly.compileAsync(renderer, study ? undefined : nextFrame, () => stageDisposed, slowCpu);
           if (stageDisposed) return;
           painterlyCompiled = true;
         }
@@ -985,11 +988,12 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       if (stageDisposed) return;
       sliceSyncMs = 0;
       lastFrameAt = performance.now();
+      const allPendingOrApplied = assetTextures.every((e) => e.isFullApplied() || e.hasPendingFull());
       for (const entry of assetTextures) {
         if (stageDisposed) return;
-        if (entry.hasPendingFull()) {
-          // Full-res already finished decoding before Frame 0 (e.g. Wi-Fi / localhost):
-          // swap straight onto tex before initTexture to avoid redundant 256² upload & RVT re-bake.
+        if (allPendingOrApplied && entry.hasPendingFull()) {
+          // Every full-res map already decoded before Frame 0 (e.g. Wi-Fi / localhost / SW repeat):
+          // swap all coherently before initTexture to avoid redundant 256² upload & RVT re-bake.
           entry.applyFull();
           uploadedTextures.delete(entry.texture);
         }
@@ -1038,7 +1042,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         finally { renderer.setRenderObjectFunction(previous); }
       } else {
         scene.userData.updateSky?.(renderer, camera, prepareHdr, !still.matches && !study);
-        if (!study && (slowCpu || prepareHdr)) await nextFrame();
+        if (!study && slowCpu) await nextFrame();
         if (stageDisposed) return;
         // Warm up Ranges RVT and Land SVT FIRST so heavy terrain geometry buffers upload
         // cleanly before the shadow draw (time-budgeted on 1x, 1 step/rAF on slow/4x CPUs).
@@ -1086,11 +1090,22 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
           await nextFrame();
           if (stageDisposed) return;
         }
-        // Hidden warmup draw creates indirect buffers with the cached 4096² shadow map already warm.
-        if (activePainterly) activePainterly.render(renderer, scene, camera);
-        else renderer.render(scene, camera);
+        // Hidden warmup draw creates indirect buffers with the cached 4096² shadow map already warm;
+        // in Cinematic, warmRenderAsync dispatches 1x1 compute bind-group warmups (split across 2 frames on slowCpu).
+        if (activePainterly) {
+          await activePainterly.warmRenderAsync(
+            renderer,
+            scene,
+            camera,
+            !study && slowCpu ? nextFrame : undefined,
+            () => stageDisposed,
+          );
+          if (stageDisposed) return;
+        } else {
+          renderer.render(scene, camera);
+        }
         performance.mark("watershed-warm-render");
-        if (!study && (slowCpu || prepareHdr)) await nextFrame();
+        if (!study && slowCpu) await nextFrame();
         if (stageDisposed) return;
         // Compile & warm GPU compute culling/LOD passes before Visible Frame 0.
         if (allocated) {
@@ -1221,15 +1236,20 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
           rvtRefreshStage = 0;
         }
       } else if (!allFullTexturesApplied && (!fly || renderDt < 22)) {
+        // Wait until all full-res ImageBitmaps have decoded before starting the 1/rAF swap
+        // so Slow 4G never shows mixed 1024² cliff rock next to 256² soil mid-download.
+        const readyToSwap = assetTextures.every((e) => e.isFullApplied() || e.hasPendingFull());
         let upgraded = false;
-        for (const entry of assetTextures) {
-          if (entry.hasPendingFull()) {
-            if (entry.applyFull()) {
-              uploadedTextures.add(entry.texture);
-              renderer.initTexture(entry.texture);
-              fullUpgradePendingRefresh = true;
-              upgraded = true;
-              break;
+        if (readyToSwap) {
+          for (const entry of assetTextures) {
+            if (entry.hasPendingFull()) {
+              if (entry.applyFull()) {
+                uploadedTextures.add(entry.texture);
+                renderer.initTexture(entry.texture);
+                fullUpgradePendingRefresh = true;
+                upgraded = true;
+                break;
+              }
             }
           }
         }

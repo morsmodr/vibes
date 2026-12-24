@@ -3,7 +3,7 @@ import { habitat } from "./topsoil.ts";
 import { detailed, mode } from "./studyMode.ts";
 import { borderLimit, woodlandAsync, treeLimit } from "./woodland.ts";
 import { forestLimit } from "./forest.ts";
-import { outskirtsLimit, planted, type Outskirts } from "./outskirts.ts";
+import { outskirtsLimit, planted, type Outskirts } from "./outskirtsMeta.ts";
 import * as THREE from "three/webgpu";
 import { attribute, positionLocal, texture, varying, vec3, float } from "three/tsl";
 import type { Rect } from "../terrain.ts";
@@ -11,6 +11,7 @@ import { seededRandom } from "../random.ts";
 import { plantBreeze } from "./wind.ts";
 import { clock, daylight, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { basin, key } from "./place.ts";
+import { bearing, pitch } from "./light.ts";
 import { indexTrees, indexTreesAsync, restoreCanopyData } from "./reflection.ts";
 import { scatter } from "./stone.ts";
 import type { InstancedBatchData } from "../engine/scenePrepCache.ts";
@@ -65,10 +66,13 @@ function* foliageAsync() {
     yield;
   }
   /** A whole fir, boughs drooping from a straight stem, from its foot at the top of the cell to its tip. */
-  function standing() {
+  function* standing() {
     stroke(64, 0, 0, 124, 3, 62);
     // From the top down, so each whorl hangs over the shade of the next.
+    let whorls = 0;
     for (let y = 121; y > 9; y -= 4.2 + 3.4 * rand() + 0.02 * (121 - y)) {
+      if (whorls && whorls % 8 === 0) yield;
+      whorls++;
       const t = (y - 9) / 115;
       for (const side of [-1, 1]) {
         if (rand() < 0.1) continue;
@@ -85,7 +89,7 @@ function* foliageAsync() {
   if (!basin) {
     for (let i = 0; i < 4; i++) {
       ctx.setTransform(scale, 0, 0, scale, i * 128 * scale, 128 * scale);
-      standing();
+      yield* standing();
       yield;
     }
   }
@@ -189,44 +193,155 @@ const sunlit = new THREE.Color(basin ? "#91a758" : "#678855");
 const leaf = new THREE.Color(basin ? "#728156" : "#688451");
 const dry = new THREE.Color(basin ? "#cfb883" : "#abaf59");
 
-/** The stands past the border, once the land there is built. Where the
- *  graphics card culls, they join the valley's own and need no draws of
- *  their own. Elsewhere nothing thins them, so they come back as separate
- *  meshes of the coarser shape. */
+// Orthonormal basis of the directional sun shadow camera (ortho half-extent 153.6 wu).
+// Outskirts trees strictly outside ±164 wu in shadow-camera space are mathematically
+// clipped by the shadow frustum and can skip SHADOW_LAYER with 0.000 visual difference.
+const sunForward = new THREE.Vector3(bearing, pitch, -1).normalize();
+const sunRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), sunForward).normalize();
+const sunUp = new THREE.Vector3().crossVectors(sunForward, sunRight).normalize();
+const inShadowFrustum = (x: number, y: number, z: number) =>
+  Math.abs(x * sunRight.x + y * sunRight.y + z * sunRight.z) <= 164 &&
+  Math.abs(x * sunUp.x + y * sunUp.y + z * sunUp.z) <= 164;
+
+/** The stands past the border, once the land there is built. Time-sliced generator so
+ *  placing 3,000 outskirts instances never stalls a frame on 4x CPU / mobile, and splits
+ *  out-of-shadow-frustum outskirts trees onto a castShadow=false batch (-300k–450k shadow tris). */
 function outskirts(mesh: THREE.InstancedMesh, brush: THREE.InstancedMesh, indices: number[], thickets: number[]) {
   const pose = new THREE.Object3D(), color = new THREE.Color();
-  return ({ trees: far, scrub }: Outskirts, culled: boolean) => {
+  // Outskirts extend to ±297.5 wu on X/Z; corner distance from (0, 35, 0) is ~422 wu (+ crown).
+  const conservativeSphere = () => new THREE.Sphere(new THREE.Vector3(0, 35, 0), 440);
+  function* beyondAsync({ trees: far, scrub }: Outskirts, culled: boolean): Generator<void, THREE.InstancedMesh[]> {
     const apart: THREE.InstancedMesh[] = [];
-    for (const [own, places, rows, from, to] of [[mesh, indices, far, evergreen, sunlit], [brush, thickets, scrub, leaf, dry]] as const) {
-      const more = rows.length / planted;
-      if (!more) continue;
-      // Culling trims the spare places, so join only before it starts.
-      const joins = culled && own.count + more <= own.instanceMatrix.count;
-      const plants = joins ? own : new THREE.InstancedMesh(own.userData.lodGeometry as THREE.BufferGeometry ?? own.geometry, own.material, more);
-      const first = joins ? own.count : 0;
-      for (let i = 0; i < more; i++) {
-        const [x, y, z, wide, tall, long, rx, ry, rz, tint] = rows.subarray(i * planted, (i + 1) * planted);
-        pose.position.set(x, y, z);
-        pose.scale.set(wide, tall, long);
-        pose.rotation.set(rx, ry, rz);
-        pose.updateMatrix();
-        plants.setMatrixAt(first + i, pose.matrix);
-        plants.setColorAt(first + i, color.copy(from).lerp(to, tint));
-        if (joins) places[first + i] = -1;
+    const copyLodMeta = (dst: THREE.InstancedMesh, src: THREE.InstancedMesh) => {
+      if (src.userData.lodGeometry) {
+        dst.userData.lodGeometry = src.userData.lodGeometry;
+        dst.userData.lodPx = src.userData.lodPx;
+        dst.userData.lodPxCinematic = src.userData.lodPxCinematic;
       }
+    };
+    const writeStaged = (
+      mats: Float32Array,
+      cols: Float32Array,
+      slot: number,
+      rows: Float32Array,
+      i: number,
+      from: THREE.Color,
+      to: THREE.Color,
+    ) => {
+      const o = i * planted;
+      pose.position.set(rows[o], rows[o + 1], rows[o + 2]);
+      pose.scale.set(rows[o + 3], rows[o + 4], rows[o + 5]);
+      pose.rotation.set(rows[o + 6], rows[o + 7], rows[o + 8]);
+      pose.updateMatrix();
+      mats.set(pose.matrix.elements, slot * 16);
+      color.copy(from).lerp(to, rows[o + 9]);
+      cols[slot * 3] = color.r;
+      cols[slot * 3 + 1] = color.g;
+      cols[slot * 3 + 2] = color.b;
+    };
+
+    // 1. Outskirts trees: partition by exact directional shadow frustum so far-slope trees
+    //    do not waste 300k–450k clipped alpha-tested shadow triangles on every shadow pass.
+    //    Stage transforms across yields before atomically appending at fresh mesh.count so
+    //    concurrent clearSites/patch calls can never race with a stale starting slot.
+    const treeMore = far.length / planted;
+    if (treeMore > 0) {
+      const shadowIdx: number[] = [];
+      const noShadowIdx: number[] = [];
+      for (let i = 0; i < treeMore; i++) {
+        const o = i * planted;
+        if (mesh.castShadow && inShadowFrustum(far[o], far[o + 1], far[o + 2])) shadowIdx.push(i);
+        else noShadowIdx.push(i);
+      }
+      if (shadowIdx.length) {
+        const mats = new Float32Array(shadowIdx.length * 16);
+        const cols = new Float32Array(shadowIdx.length * 3);
+        for (let k = 0; k < shadowIdx.length; k++) {
+          if (k && k % 128 === 0) yield;
+          writeStaged(mats, cols, k, far, shadowIdx[k], evergreen, sunlit);
+        }
+        const joins = culled && mesh.count + shadowIdx.length <= mesh.instanceMatrix.count;
+        if (joins) {
+          const first = mesh.count;
+          (mesh.instanceMatrix.array as Float32Array).set(mats, first * 16);
+          (mesh.instanceColor!.array as Float32Array).set(cols, first * 3);
+          for (let k = 0; k < shadowIdx.length; k++) indices[first + k] = -1;
+          mesh.count = first + shadowIdx.length;
+          mesh.boundingSphere = conservativeSphere();
+          mesh.instanceMatrix.needsUpdate = mesh.instanceColor!.needsUpdate = true;
+        } else {
+          const plants = new THREE.InstancedMesh(
+            (mesh.userData.lodGeometry as THREE.BufferGeometry) ?? mesh.geometry,
+            mesh.material,
+            shadowIdx.length,
+          );
+          (plants.instanceMatrix.array as Float32Array).set(mats);
+          plants.instanceColor = new THREE.InstancedBufferAttribute(cols, 3);
+          plants.instanceMatrix.needsUpdate = plants.instanceColor.needsUpdate = true;
+          plants.name = mesh.name;
+          plants.receiveShadow = true;
+          plants.castShadow = mesh.castShadow;
+          plants.boundingSphere = conservativeSphere();
+          apart.push(plants);
+        }
+      }
+      if (noShadowIdx.length) {
+        const geo = culled ? mesh.geometry : ((mesh.userData.lodGeometry as THREE.BufferGeometry) ?? mesh.geometry);
+        const farMesh = new THREE.InstancedMesh(geo, mesh.material, noShadowIdx.length);
+        farMesh.name = mesh.name;
+        farMesh.receiveShadow = true;
+        farMesh.castShadow = false;
+        farMesh.boundingSphere = conservativeSphere();
+        if (culled) copyLodMeta(farMesh, mesh);
+        const farMats = farMesh.instanceMatrix.array as Float32Array;
+        const farCols = new Float32Array(noShadowIdx.length * 3);
+        for (let k = 0; k < noShadowIdx.length; k++) {
+          if (k && k % 128 === 0) yield;
+          writeStaged(farMats, farCols, k, far, noShadowIdx[k], evergreen, sunlit);
+        }
+        farMesh.instanceColor = new THREE.InstancedBufferAttribute(farCols, 3);
+        farMesh.instanceMatrix.needsUpdate = farMesh.instanceColor.needsUpdate = true;
+        apart.push(farMesh);
+      }
+    }
+
+    // 2. Outskirts scrub (already castShadow = false).
+    const scrubMore = scrub.length / planted;
+    if (scrubMore > 0) {
+      const mats = new Float32Array(scrubMore * 16);
+      const cols = new Float32Array(scrubMore * 3);
+      for (let i = 0; i < scrubMore; i++) {
+        if (i && i % 128 === 0) yield;
+        writeStaged(mats, cols, i, scrub, i, leaf, dry);
+      }
+      const joins = culled && brush.count + scrubMore <= brush.instanceMatrix.count;
       if (joins) {
-        own.count += more;
-        own.boundingSphere = null;
-        own.instanceMatrix.needsUpdate = own.instanceColor!.needsUpdate = true;
-        continue;
+        const first = brush.count;
+        (brush.instanceMatrix.array as Float32Array).set(mats, first * 16);
+        (brush.instanceColor!.array as Float32Array).set(cols, first * 3);
+        for (let i = 0; i < scrubMore; i++) thickets[first + i] = -1;
+        brush.count = first + scrubMore;
+        brush.boundingSphere = conservativeSphere();
+        brush.instanceMatrix.needsUpdate = brush.instanceColor!.needsUpdate = true;
+      } else {
+        const plants = new THREE.InstancedMesh(
+          (brush.userData.lodGeometry as THREE.BufferGeometry) ?? brush.geometry,
+          brush.material,
+          scrubMore,
+        );
+        (plants.instanceMatrix.array as Float32Array).set(mats);
+        plants.instanceColor = new THREE.InstancedBufferAttribute(cols, 3);
+        plants.instanceMatrix.needsUpdate = plants.instanceColor.needsUpdate = true;
+        plants.name = brush.name;
+        plants.receiveShadow = true;
+        plants.castShadow = brush.castShadow;
+        plants.boundingSphere = conservativeSphere();
+        apart.push(plants);
       }
-      plants.name = own.name;
-      plants.receiveShadow = true;
-      plants.castShadow = own.castShadow;
-      apart.push(plants);
     }
     return apart;
-  };
+  }
+  return beyondAsync;
 }
 
 export function* grovesFromCache(
@@ -287,10 +402,12 @@ export function* grovesFromCache(
     mesh, brush,
     treeIds, scrubIds,
     beyond: outskirts(mesh, brush, treeIds, scrubIds),
-    patch(rect: Rect) {
+    reindex: () => indexTrees(mesh),
+    reindexAsync: () => indexTreesAsync(mesh),
+    patch(rect: Rect, deferIndex = false) {
       const before = mesh.count;
       trees.patch(rect);
-      if (mesh.count !== before) indexTrees(mesh);
+      if (!deferIndex && mesh.count !== before) indexTrees(mesh);
       shrubs.patch(rect);
     },
   };
@@ -383,10 +500,12 @@ export function* grovesAsync(n: number, cell: number, heights: Float32Array, dep
     mesh, brush,
     treeIds: indices, scrubIds: thickets,
     beyond: outskirts(mesh, brush, indices, thickets),
-    patch(rect: Rect) {
+    reindex: () => indexTrees(mesh),
+    reindexAsync: () => indexTreesAsync(mesh),
+    patch(rect: Rect, deferIndex = false) {
       const before = mesh.count;
       trees.patch(rect);
-      if (mesh.count !== before) indexTrees(mesh);
+      if (!deferIndex && mesh.count !== before) indexTrees(mesh);
       shrubs.patch(rect);
     },
   };

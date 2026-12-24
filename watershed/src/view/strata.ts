@@ -2,7 +2,15 @@ import * as THREE from "three/webgpu";
 import { cameraPosition, dFdx, dFdy, dot, length, mix, normalWorldGeometry, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
 import { seededRandom } from "../random.ts";
 import { basin, key } from "./place.ts";
-import { fetchSurfaceBlob, fullSurfacesGate, progressiveSurfaces, releaseSurfaceBlob, surfaceLods, surfaces } from "./startup.ts";
+import {
+  fetchSurfaceBlob,
+  fullSurfacesGate,
+  fullSurfacesReleased,
+  progressiveSurfaces,
+  releaseSurfaceBlob,
+  surfaceLods,
+  surfaces,
+} from "./startup.ts";
 
 export interface AssetTextureEntry {
   texture: THREE.Texture;
@@ -44,7 +52,7 @@ export function loadImageIntoTexture(
   fallbackRgba: readonly [number, number, number, number] = [128, 128, 128, 255],
   lodHref?: string,
 ): AssetTextureEntry {
-  if (!progressiveSurfaces || !lodHref || typeof createImageBitmap !== "function") {
+  if (!progressiveSurfaces || !lodHref || fullSurfacesReleased() || typeof createImageBitmap !== "function") {
     let done = false;
     const load = async () => {
       if (typeof createImageBitmap === "function") {

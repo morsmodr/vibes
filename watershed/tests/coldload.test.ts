@@ -15,6 +15,7 @@ import { finishSurvey, prepareSurveyBase } from "../src/reach/survey.ts";
 import { createTerrainKernel } from "../src/reach/terrainKernel.ts";
 import { generateTerrain, withTerrainKernel } from "../src/terrain.ts";
 import { createIncision, incision } from "../src/view/cuts.ts";
+import { computeLandRange } from "../src/view/horizon.ts";
 import { buildRangesGeometry } from "../src/view/ranges.build.ts";
 import { applyGeologyRange, evalGeologySlice, findActiveGeologyMidpoint, smooth1024 } from "../src/view/surveyMesh.ts";
 
@@ -171,6 +172,25 @@ test("terrain.wasm matches JS generateTerrain(256) and generateTerrain(1024) bit
     assert.equal(b.length, a.length);
     for (let i = 0; i < a.length; i++) {
       if (a[i] !== b[i]) assert.fail(`0-ULP mismatch at n=${n} seed=${seed} idx=${i}: js=${js[i]} wasm=${wa[i]}`);
+    }
+    if (n === 256) {
+      assert.deepEqual(tk.lastLandRange(seed), computeLandRange(seed), `lastLandRange mismatch for seed=${seed}`);
+      assert.equal(tk.lastLandRange(seed + 1), undefined, "stale seed must not match lastLandRange");
+    }
+    if (n === 1024) {
+      assert.equal(tk.smooth1024(wa, 0.1), undefined, "non-integer reach must fall back to JS");
+      for (const reach of [1, 3, 7]) {
+        const jsSmooth = smooth1024(js, reach);
+        const waSmooth = tk.smooth1024(wa, reach);
+        const sa = new Uint32Array(jsSmooth.buffer);
+        const sb = new Uint32Array(waSmooth.buffer);
+        assert.equal(sb.length, sa.length);
+        for (let i = 0; i < sa.length; i++) {
+          if (sa[i] !== sb[i]) {
+            assert.fail(`smooth1024(r=${reach}) 0-ULP mismatch seed=${seed} idx=${i}: js=${jsSmooth[i]} wasm=${waSmooth[i]}`);
+          }
+        }
+      }
     }
   }
 });

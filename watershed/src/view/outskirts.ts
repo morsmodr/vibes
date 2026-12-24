@@ -4,16 +4,13 @@
 import { smoothstep } from "three/src/math/MathUtils.js";
 import { nearestWater } from "../nearestWater.ts";
 import { seededRandom } from "../random.ts";
-import { at, pad, size, width } from "../reach/domain.ts";
+import { at, pad, size, width } from "../reach/constants.ts";
 import type { Outlet } from "../reach/outfalls.ts";
 import { forest, lay, thinned, type Fir } from "./forest.ts";
 import { channelAt, course, profile } from "./downstreamFloor.ts";
 import { surveyed } from "./threads.ts";
-
-/** Per plant: position, scale, rotation and tint. */
-export const planted = 10;
-export const outskirtsLimit = { trees: 2600, scrub: 450 };
-export type Outskirts = { trees: Float32Array; scrub: Float32Array };
+import { outskirtsLimit, planted, type Outskirts } from "./outskirtsMeta.ts";
+export { outskirtsLimit, planted, type Outskirts };
 
 const half = (size - 1) / 2, edge = (width - 1) / 2;
 // Beyond this the stands are too small to see from anywhere the camera goes.

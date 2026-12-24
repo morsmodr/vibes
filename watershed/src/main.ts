@@ -9,11 +9,9 @@ import { buildDam } from "./view/dam.ts";
 import { createTargets } from "./hud/targets.ts";
 import { riverHud } from "./hud/river.ts";
 import type { PainterlyPipeline } from "./engine/painterly.ts";
-import { width, at } from "./reach/domain.ts";
+import { width, at, STEPS_PER_SECOND, STEPS_PER_RUN_SECOND } from "./reach/constants.ts";
 import { reachFrame } from "./reach/frame.ts";
 import { landmarks, loadValleyMatch, integrated, key as SEED } from "./view/place.ts";
-import { STEPS_PER_SECOND } from "./game.ts";
-import { STEPS_PER_RUN_SECOND } from "./year.ts";
 import * as THREE from "three/webgpu";
 import { ivec2, textureLoad, uniform } from "three/tsl";
 import { wetTiles } from "./view/wetTiles.ts";
@@ -33,11 +31,13 @@ import { createWater, currentTexture } from "./view/water.ts";
 import { adoptRivers } from "./view/threads.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";
 import { createHomeFocus } from "./hud/focus.ts";
+import { flushCacheTouches } from "./engine/valleyCache.ts";
 
 // Every valley runs the same way on every device, so the same seed and the same moves give the
 // same result: the water runs in a worker at 256² on the CPU, and the GPU only draws. The plain
 // address opens today's valley, seeded by the UTC date. ?seed= opens a practice valley.
 // ?cpu draws with WebGL2, as on a device without WebGPU. ?debug shows timings.
+if (typeof window !== "undefined") window.dispatchEvent(new Event("watershed-main"));
 const params = new URLSearchParams(location.search);
 const preferGPU = !params.has("cpu") && !!navigator.gpu;
 const N = 256;
@@ -124,8 +124,8 @@ async function gradeFarmsAsync() {
   for (let i = 0; i < level.farms.length; i++) {
     if (failed) return;
     const f = level.farms[i];
-    // Defer redundant full-grid SVT bounds refresh & shadow invalidation until the final farm.
-    applyPatch({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 }, i < level.farms.length - 1);
+    // Heights were already graded in sim.worker; use clearFarm to skip redundant height/penumbra sweeps.
+    applyFarmClear({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 }, i < level.farms.length - 1);
     if (i + 1 < level.farms.length && performance.now() - sliceStart >= budget) {
       await waitFrame();
       const now = performance.now();
@@ -139,7 +139,7 @@ function gradeFarms() {
   graded = true;
   for (let i = 0; i < level.farms.length; i++) {
     const f = level.farms[i];
-    applyPatch({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 }, i < level.farms.length - 1);
+    applyFarmClear({ x0: f.x - 6, y0: f.y - 6, w: 13, h: 13 }, i < level.farms.length - 1);
   }
 }
 scene.userData.beforeFirstFrame = async () => {
@@ -153,6 +153,13 @@ scene.userData.beforeFirstFrame = async () => {
   if (failed) return;
   await gradeFarmsAsync();
 };
+
+function applyFarmClear(rect: Rect, deferGlobal = false) {
+  if (!terrain || !land) return;
+  edits++;
+  land.clearFarm(rect, deferGlobal);
+  markers?.reseat(rect);
+}
 
 function applyPatch(rect: Rect, deferGlobal = false) {
   if (!terrain || !land) return;
@@ -450,36 +457,42 @@ function workerSim() {
           0,
           outlets, detail?.waves, detail?.churn, wavesOn, plungeFeet,
         );
-        const updateTiles = wetTiles(water.geometry, width);
-        updateWater = (frame) => {
-          updateTiles(frame.tiles);
-          water.updateOutlets?.(frame.river);
-        };
-        scene.add(water);
-        // Kick off dry() + ranges.worker on the NEXT frame so createWater() never collides with dry().
-        delete scene.userData.deferGround;
-        land!.prepareGround();
-        const finishSetup = () => {
+        const attachWater = () => {
           if (failed) return;
           const t1 = performance.now();
-          markers = createMarkers(scene, camera, n, CELL, heightAt, (x, y) => textureLoad(tex, ivec2(x, y)).r);
-          busy = false;
-          const drain = () => {
-            if (failed || busy || !queue.length) return;
-            const s0 = performance.now();
-            while (!failed && !busy && queue.length) {
-              handleMessage(queue.shift()!);
-              if (performance.now() - s0 >= 5) break;
-            }
-            if (!busy && queue.length) scheduleFrame(drain);
+          const updateTiles = wetTiles(water.geometry, width);
+          updateWater = (frame) => {
+            updateTiles(frame.tiles);
+            water.updateOutlets?.(frame.river);
           };
-          if (queue.length) {
-            if (performance.now() - t1 < 4) drain();
-            else scheduleFrame(drain);
-          }
+          scene.add(water);
+          // Kick off dry() + ranges.worker on the NEXT frame so createWater() never collides with dry().
+          delete scene.userData.deferGround;
+          land!.prepareGround();
+          const finishSetup = () => {
+            if (failed) return;
+            const t2 = performance.now();
+            markers = createMarkers(scene, camera, n, CELL, heightAt, (x, y) => textureLoad(tex, ivec2(x, y)).r);
+            busy = false;
+            const drain = () => {
+              if (failed || busy || !queue.length) return;
+              const s0 = performance.now();
+              while (!failed && !busy && queue.length) {
+                handleMessage(queue.shift()!);
+                if (performance.now() - s0 >= 5) break;
+              }
+              if (!busy && queue.length) scheduleFrame(drain);
+            };
+            if (queue.length) {
+              if (performance.now() - t2 < 4) drain();
+              else scheduleFrame(drain);
+            }
+          };
+          if (performance.now() - t1 < 2.5) finishSetup();
+          else scheduleFrame(finishSetup);
         };
-        if (performance.now() - t0 < 2.5) finishSetup();
-        else scheduleFrame(finishSetup);
+        if (performance.now() - t0 < 6) attachWater();
+        else scheduleFrame(attachWater);
       });
       return;
     } else if (msg.type === "patch") {
@@ -866,6 +879,15 @@ function revealHud() {
 window.addEventListener("watershed-clear", () => {
   if (interactive) revealHud();
 });
+window.addEventListener(
+  "watershed-landed",
+  () => {
+    setTimeout(() => {
+      void flushCacheTouches();
+    }, 2000);
+  },
+  { once: true },
+);
 
 renderer.setAnimationLoop(() => {
   // Keep the age of the snapshot rendered this frame. A worker message

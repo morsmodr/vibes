@@ -8,7 +8,7 @@ const DB_NAME = "watershed-valley-cache";
 const STORE_DATA = "entries";
 const STORE_META = "meta";
 const DB_VERSION = 2;
-export const CACHE_VERSION = "v8-painterly-1";
+export const CACHE_VERSION = "v9-painterly-1";
 const MAX_ENTRIES = 16; // 2 seeds x (survey + ranges + tiles + scene) across WebGPU / WebGL2
 
 interface CacheMeta {
@@ -82,24 +82,50 @@ function openDb(): Promise<IDBDatabase | null> {
   return p;
 }
 
-function touchMeta(db: IDBDatabase, key: string) {
-  try {
-    const tx = db.transaction(STORE_META, "readwrite");
-    tx.onerror = (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-    };
-    tx.onabort = (e) => {
-      e.stopPropagation();
-    };
-    const req = tx.objectStore(STORE_META).put({ key, version: CACHE_VERSION, ts: Date.now() } satisfies CacheMeta);
-    req.onerror = (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-    };
-  } catch {
-    /* best-effort LRU refresh */
-  }
+const pendingTouches = new Set<string>();
+
+/** Record a cache key read in a short-lived worker so the main thread flushes its LRU touch post-landing. */
+export function recordCacheTouch(key: string): void {
+  pendingTouches.add(key);
+}
+
+function flushTouchesOn(db: IDBDatabase): Promise<void> {
+  if (!pendingTouches.size) return Promise.resolve();
+  const keys = [...pendingTouches];
+  pendingTouches.clear();
+  return new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_META, "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onerror = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        resolve();
+      };
+      tx.onabort = (e) => {
+        e.stopPropagation();
+        resolve();
+      };
+      const store = tx.objectStore(STORE_META);
+      const ts = Date.now();
+      for (const key of keys) {
+        const req = store.put({ key, version: CACHE_VERSION, ts } satisfies CacheMeta);
+        req.onerror = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        };
+      }
+    } catch {
+      resolve();
+    }
+  });
+}
+
+/** Flush deferred LRU meta touches once cold-load IDB reads are done (post-landing idle). */
+export async function flushCacheTouches(): Promise<void> {
+  if (!pendingTouches.size || typeof indexedDB === "undefined") return;
+  const db = await openDb();
+  if (db) await flushTouchesOn(db);
 }
 
 export async function readCache<T>(key: string, timeoutMs = 150): Promise<T | null> {
@@ -124,7 +150,9 @@ export async function readCache<T>(key: string, timeoutMs = 150): Promise<T | nu
           req.onsuccess = () => {
             const entry = req.result as CacheEntry | undefined;
             if (!entry || entry.version !== CACHE_VERSION) return resolve(null);
-            touchMeta(db, key);
+            // Defer readwrite LRU meta touch until post-landing idle so concurrent
+            // cold-load IDB reads never serialize behind a write lock.
+            pendingTouches.add(key);
             resolve(entry.payload as T);
           };
           req.onerror = (e) => {

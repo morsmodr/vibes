@@ -27,7 +27,8 @@ import { makeRvtBakeMaterial } from "../engine/rvt.ts";
 import { createPlayableSvtMaterial, createSparseVirtualTerrain, type SparseVirtualTerrain } from "../engine/svt.ts";
 import { positionLocal, vec3, attribute, float, texture as sample, uv, vec2 } from "three/tsl";
 import * as THREE from "three/webgpu";
-import { valleyFocus, type Rect } from "../terrain.ts";
+import { valleyFocus } from "../drainage.ts";
+import type { Rect } from "../terrain.ts";
 
 import { gridGeometry, grade } from "./grid.ts";
 export { gridGeometry };
@@ -111,7 +112,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     // Launch ranges.worker on the first dry() frame (separate from synchronous createLand)
     // so outer mountains build in parallel with dry() without stacking onto terrain arrival.
     if (!syncBuild) {
-      scene.userData.rangesReady = ranges.startWorker(!scene.userData.surveyFromCache).then(plantBeyond);
+      scene.userData.rangesReady = ranges.startWorker(!scene.userData.surveyFromCache).then(plantBeyondAsync);
       yield;
     }
     // Kick off land tile LOD simplification + SVT tile partitioning immediately on terrain arrival,
@@ -131,7 +132,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       }
       if (surveySampler) yield* surveySampler.build();
       scene.userData.surveyReady = true;
-      yield* ranges.build();
+      if (scene.userData.buildRangesSync) yield* ranges.build(scene.userData.buildRangesSync);
+      else scene.userData.rangesReady = ranges.startWorker(true).then(plantBeyondAsync);
     } else {
       if (!hasPreloadedPenumbra) {
         refreshLight(all);
@@ -164,12 +166,35 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     };
   }
   // Whichever comes last, the outer land or the valley's own stands.
+  // Gate plantBeyondAsync() on finishAtBeyond so ranges.worker resolving mid-finish() can never
+  // run concurrently with finish() / footprints.updateAsync() or leave finish() skipping beyond.
   let beyond = false;
-  function plantBeyond() {
+  let finishAtBeyond = false;
+  let beyondPromise: Promise<void> | undefined;
+  function* plantBeyondGen() {
     if (beyond || !trees || !ranges.plants) return;
     beyond = true;
-    const stands = trees.beyond(ranges.plants, !!allocation);
+    const stands = yield* trees.beyond(ranges.plants, !!allocation);
     if (stands.length) scene.add(...stands);
+  }
+  function plantBeyondAsync(): Promise<void> {
+    if (!finishAtBeyond || beyond || !trees || !ranges.plants) return beyondPromise ?? Promise.resolve();
+    if (beyondPromise) return beyondPromise;
+    const gen = plantBeyondGen();
+    beyondPromise = new Promise<void>((resolve) => {
+      const step = () => {
+        const until = performance.now() + 4.5;
+        for (;;) {
+          const next = gen.next();
+          if (next.done) return resolve();
+          if (performance.now() >= until) break;
+        }
+        if (typeof document !== "undefined" && document.hidden) setTimeout(step, 0);
+        else requestAnimationFrame(step);
+      };
+      step();
+    });
+    return beyondPromise;
   }
   function* finish(waterDepth: Float32Array) {
     launchLandTiles();
@@ -243,7 +268,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     lightAir(scene, trees.mesh.material as THREE.NodeMaterial);
     scene.add(stones.mesh, trees.mesh, trees.brush);
     if (!syncBuild && !allocation) attachOpaqueShadowProxy(scene, stones.mesh);
-    plantBeyond();
+    finishAtBeyond = true;
+    yield* plantBeyondGen();
     const debris = stones.mesh;
     scene.userData.footprintsApi = footprints;
     scene.userData.footprintsMeshes = { trees: stand.mesh, brush: stand.brush, debris };
@@ -257,20 +283,33 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     // Clear their immediate surroundings once, after placement (heights do not change here,
     // so skip redundant synchronous refreshPatch calls that stall slow CPUs for >100 ms).
     let seen = 0;
-    scene.userData.clearSites = () => {
+    function* clearSitesGen() {
       if (seen === scene.children.length) return;
       let cleared = false;
+      const beforeTrees = stand.mesh.count;
       while (seen < scene.children.length) {
         const site = scene.children[seen++];
         if (!(site instanceof THREE.Group)) continue;
         cleared = true;
         const rect = { x0: index(site.position.x) - 5, y0: index(site.position.z) - 5, w: 10, h: 10 };
-        stand.patch(rect);
+        stand.patch(rect, true);
       }
       if (!cleared) return;
+      if (stand.mesh.count !== beforeTrees) {
+        yield;
+        yield* stand.reindexAsync();
+      }
       scene.userData.invalidateShadows?.();
-      if (!scene.userData.deferFootprintsUpdate) footprints.update(stand.mesh, stand.brush, debris);
+      if (!scene.userData.deferFootprintsUpdate) {
+        yield;
+        yield* footprints.updateAsync(stand.mesh, stand.brush, debris);
+      }
       landSvt?.invalidate();
+    }
+    scene.userData.clearSitesAsync = clearSitesGen;
+    scene.userData.clearSites = () => {
+      const gen = clearSitesGen();
+      while (!gen.next().done) {}
     };
     const focus = initial ?? surveyed.get(heights) ?? (original ? surveyed.get(original) : undefined) ?? valleyFocus(heights, n);
     const target = riverCell(n, focus.x, waterDepth);
@@ -582,6 +621,23 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       if (rect.x0 <= 3 || rect.y0 <= 3 || rect.x0 + rect.w >= n - 3 || rect.y0 + rect.h >= n - 3) {
         ranges.patch();
       }
+    },
+    /** Fast startup farm clearing: heights were already graded in sim.worker, so skip redundant
+     *  grid/bankLine/refreshLight (and 300k-vertex shadowEnd sweeps), flattening only the farm rect. */
+    clearFarm(rect: Rect, deferGlobal = false) {
+      (geometry.attributes.penumbra as THREE.BufferAttribute).clearUpdateRanges();
+      slopeMesh?.patch(rect, false);
+      if (!deferGlobal) landSvt?.refreshBounds(n, cell, heights, normal);
+      landSvt?.invalidate({
+        minX: (rect.x0 - 6 - half) * cell,
+        maxX: (rect.x0 + rect.w + 6 - half) * cell,
+        minZ: (rect.y0 - 6 - half) * cell,
+        maxZ: (rect.y0 + rect.h + 6 - half) * cell,
+      });
+      stones?.patch(rect);
+      trees?.patch(rect);
+      if (trees && stones) footprints.patch(rect, trees.mesh, trees.brush, stones.mesh);
+      if (!deferGlobal) scene.userData.invalidateShadows?.();
     },
   };
 }

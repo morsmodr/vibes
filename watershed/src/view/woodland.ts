@@ -74,7 +74,10 @@ export function* woodlandAsync(key: number, basin: boolean, n: number, cell: num
       if (fir) firs.push(fir);
       else yield;
     }
+    let placed = 0;
     for (const { x, z, tall, wide, turn, tint } of thinned(firs, forestLimit)) {
+      if (placed && placed % 128 === 0) yield;
+      placed++;
       const u = x / cell + half, v = z / cell + half, i = Math.round(v) * n + Math.round(u);
       const dx = (heights[i + 1] - heights[i - 1]) / 2, dz = (heights[i + n] - heights[i - n]) / 2;
       const y = heights[i] + (u - Math.round(u)) * dx + (v - Math.round(v)) * dz;

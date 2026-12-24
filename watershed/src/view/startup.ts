@@ -61,12 +61,17 @@ export const physicalSurfaceLods = [
 // Gate full-res 1024² fetches behind watershed-live so the tiny 62-82 KB 256² LODs,
 // workers, and JS chunks never starve behind 1.8 MB of JPEGs on mobile cellular links.
 let openFullSurfaces!: () => void;
+let fullSurfacesAreReleased = !progressiveSurfaces;
 export const fullSurfacesGate: Promise<void> = progressiveSurfaces
   ? new Promise<void>((resolve) => {
       openFullSurfaces = resolve;
     })
   : Promise.resolve();
+export function fullSurfacesReleased(): boolean {
+  return fullSurfacesAreReleased;
+}
 export function releaseFullSurfaces(): void {
+  fullSurfacesAreReleased = true;
   openFullSurfaces?.();
 }
 
@@ -143,9 +148,43 @@ function start() {
     }
     deliver(data);
   };
-  // Launch WASM kernel fetch, IndexedDB lookup, and terrain warmup immediately using
-  // the 8-byte seed while the full level definition loads in parallel.
-  worker.postMessage({ type: "init", key } satisfies ToWorker);
+  // Launch WASM kernel compilation from index.html's <link rel="preload"> memory cache
+  // on the main thread so sim.worker never re-fetches pipes.wasm or terrain.wasm over Slow 4G.
+  const canPrecompile = typeof WebAssembly !== "undefined" && typeof fetch === "function";
+  worker.postMessage({ type: "init", key, precompiledWasm: canPrecompile } satisfies ToWorker);
+  if (canPrecompile) {
+    const compileAndSend = (which: "pipes" | "terrain", url: URL) => {
+      void (async (): Promise<WebAssembly.Module | undefined> => {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) return undefined;
+          if (typeof WebAssembly.compileStreaming === "function") {
+            try {
+              const mod = await WebAssembly.compileStreaming(res.clone());
+              void res.body?.cancel().catch(() => {});
+              return mod;
+            } catch {
+              /* fallback to arrayBuffer when MIME header is not application/wasm */
+            }
+          }
+          return await WebAssembly.compile(await res.arrayBuffer());
+        } catch {
+          return undefined;
+        }
+      })().then((mod) => {
+        try {
+          worker.postMessage({ type: "wasm", which, mod } satisfies ToWorker);
+        } catch {
+          // Fallback if a browser refuses structured-cloning WebAssembly.Module.
+          worker.postMessage({ type: "wasm", which } satisfies ToWorker);
+        }
+      });
+    };
+    // Post pipes.wasm and terrain.wasm independently so cached repeat visits never
+    // wait on the 40 KB terrain.wasm before compiling pipes.wasm!
+    compileAndSend("pipes", new URL("../reach/pipes.wasm", import.meta.url));
+    compileAndSend("terrain", new URL("../reach/terrain.wasm", import.meta.url));
+  }
   void loadValleyMatch()
     .then((match) => {
       if (match) worker.postMessage({ type: "match", match } satisfies ToWorker);

@@ -1,5 +1,5 @@
 import * as T from "three/webgpu";
-import {unpack, type Detail} from "./flowDetail.ts";
+import {unpack, type Detail} from "./flowUnpack.ts";
 import {clearContact, captureShape, readGlass, syncFoot, syncGlass} from "./high-water/preview.ts";
 export function liveDetail(scene:T.Scene,n:number) {
   const side=2*n-1;

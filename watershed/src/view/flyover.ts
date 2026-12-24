@@ -136,10 +136,9 @@ export function firstPaint() {
         } else if (data) wet(() => worker.postMessage(frame()));
       };
       worker.postMessage({ canvas, frame: frame(), valley, gpu: !new URLSearchParams(location.search).has("cpu") }, [canvas]);
-      // Clone the two small maps already baked for the main renderer.
-      // Never detach the live textures or wait for them to start flying.
+      // Clone ONLY the two small maps needed by approach.worker (skipping the 1 MiB 512² house map).
       void tiles().then(maps => {
-        if (!dismissed && !revealing) worker.postMessage({ maps });
+        if (!dismissed && !revealing) worker.postMessage({ maps: { cloud: maps.cloud, rock: maps.rock } });
       }).catch(() => {});
       if (!study) simulation().onSurface((heights, depth, homes) => {
         if (!depth) snapshot = heights;
