@@ -412,6 +412,10 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
   - **Haze at the corners.** `lightAir` works out the haze of trees, loose stone and the valley's land at the vertices. This paid for the woods. Rock chips gained nothing.
   - **Boulders** turned navy in shade, lit by blue sky alone. `seated` in `outcrop.ts` adds light from the ground and lets turf, or sand in the Basin, up their feet.
   - **Cost against `6d4db9a`** (RTX 2080 SUPER, 1600 x 900, `frame-ab.mjs`, lower quartiles): Performance level to 8% faster over six cameras on 42, 91943, 20280507 and 7257725019, with one landing view on 42 unsettled by the card's clock. Cinematic 4 to 8% faster except close up, which is level. Loads are level at 7.0 s.
+- **Alpine meadows (24 Dec 2026).** The floor was mottled with pale blotches of one size, unrelated to the land, with spills of rubble far from any river.
+  - **Colour follows the land.** In `ground.ts` hollows stay lush, crests ripen to straw, damp flats carry sedge and flowers come in drifts. The old meadow mask began at height 1.8 to 4, so the valley floor never counted as meadow. It goes into the ground caches, and the soil tint and silt traces it replaces are gone. Against `4cab9d9` (RTX 2080 SUPER, `frame-ab.mjs`) performance mode measured level to +1.4%, about 0.01 ms, and cinematic level to +1.1%. `exposure` stays out of the colour: it tapers at the rim and drew the map's edge. No grass instances were added.
+  - **Puddles are bog.** Rain leaves dozens of pools about 10 cm deep, and each drew a gravel margin three cells wide. `bogs.ts` finds the small shallow pools that touch no channel and keeps them green. Only the drawing changes; the water does not.
+  - **Fields sit in the grass.** Rounded, wandering edges, a verge in the colour of the meadow, and quieter hay and rye.
 
 ### Stream 3: interface
 

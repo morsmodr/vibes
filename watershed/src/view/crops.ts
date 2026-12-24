@@ -10,8 +10,8 @@ import { layout, type Plot } from "./plot.ts";
 
 // Leaf, sunlit tips and the cut or shaded earth between rows.
 const palette = {
-  rye: [0xc49a41, 0xf3d17a, 0x856644],
-  hay: [0x83a14b, 0xdbbb66, 0x778246],
+  rye: [0xa58f4e, 0xd8c184, 0x7d6a48],
+  hay: [0x748f46, 0xbdb46c, 0x6b7a3f],
   vines: [0x527432, 0x9cb54a, 0x9f7956],
   maize: [0x688937, 0xcac560, 0x88543a],
   chile: [0x386537, 0x739342, 0x97634b],
@@ -83,7 +83,7 @@ export function cropMesh(plot: Plot, material: THREE.MeshLambertNodeMaterial, el
   const [leaf, tip, soil] = palette[crop];
   const positions: number[] = [], colors: number[] = [], canopy: number[] = [], indices: number[] = [];
   const color = new THREE.Color();
-  const verge = new THREE.Color(basin ? 0xc69160 : 0x788049);
+  const verge = new THREE.Color(basin ? 0xc69160 : 0x6b7c3e);
   // All detail is batched with the bed. Retain the height above each
   // root so a later earth edit can reseat the entire field in one pass.
   const heights: number[] = [];
@@ -132,9 +132,11 @@ export function cropMesh(plot: Plot, material: THREE.MeshLambertNodeMaterial, el
     const u = 2*i/sections-1, v = 2*j/bands-1;
     const phase = (v/1.78 + .5) * rows;
     const ridge = .5 - .5 * Math.cos(phase * Math.PI * 2);
-    const edge = Math.max(Math.abs(u), Math.abs(v));
-    const roughness = .028*Math.sin(11*u + 5*v + plot.seed) + .022*Math.sin(13*v - 4*u);
-    const margin = THREE.MathUtils.smoothstep(1 - edge + roughness, 0, .17);
+    // Round the corners and wander along the sides. No plough cuts a perfect
+    // rectangle, and the bed has to run out into the grass around it.
+    const edge = (Math.abs(u)**5 + Math.abs(v)**5) ** .2;
+    const roughness = .045*Math.sin(7*u + 4*v + plot.seed) + .03*Math.sin(13*v - 5*u + plot.seed*1.7);
+    const margin = THREE.MathUtils.smoothstep(1 - edge + roughness, -.02, .24);
     const grass = crop === "alfalfa" || crop === "hay";
     const cover = margin > .78 && ridge > (grass ? .07 : .44);
     const planted = cover && (grass || crop === "rye");
@@ -155,12 +157,12 @@ export function cropMesh(plot: Plot, material: THREE.MeshLambertNodeMaterial, el
       const height = rye ? .55 : hay ? .25 : .24;
       // Leave a narrow headland to turn on. Vary how far each row
       // reaches, tapering the stalks into the grass at both ends.
-      const shift = .027 * Math.cos(plot.seed + i*3.7);
+      const shift = .055 * Math.cos(plot.seed + i*3.7);
       let previous = 0;
       for (let j = 0; j <= 48; j++) {
         const u = (j/48 - .5) * 1.73 + shift;
         const center = v + (random()-.5)*.024;
-        const end = THREE.MathUtils.smoothstep(Math.min(j,48-j), 0, 4);
+        const end = THREE.MathUtils.smoothstep(Math.min(j,48-j), 0, 7);
         const h = height * (.82 + .28*random()) * (.19 + .81*end);
         const start = heights.length;
         for (let k = -2; k <= 2; k++) {
@@ -177,7 +179,7 @@ export function cropMesh(plot: Plot, material: THREE.MeshLambertNodeMaterial, el
           const x = u - .037*random();
           quad([x-.006,z,h*.68],[x+.007,z,h*.68],[x+.016,z,h+.12],[x+.007,z,h+.18*random()+.06],tip,true);
         }
-        if (hay) quad([u-.02,v,.075],[u,v,.09],[u+.027,center,h+.053],[u+.02,center,h+.06],0xf0c779,true);
+        if (hay) quad([u-.02,v,.075],[u,v,.09],[u+.027,center,h+.053],[u+.02,center,h+.06],0xcfc083,true);
         if (!hay && !rye && random()<.23) mound(u,center,.014,.017,h,.083,0x99799c);
       }
       continue;

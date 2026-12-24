@@ -1,3 +1,4 @@
+import { bogs, boggy } from "./bogs.ts";
 import type { Outlet } from "../reach/outfalls.ts";
 import { soilPalette } from "./materials.ts";
 import { riverCell, surveyed } from "./framing.ts";
@@ -362,15 +363,16 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   // halo from all adjacent wet sources, including ones outside the stroke.
   function bankLine(x0: number, y0: number, x1: number, y1: number) {
     if (!waterDepth) return;
+    if (!basin && x1 - x0 >= n && y1 - y0 >= n) bogs(n, waterDepth, bog);
     for (let y = y0; y < y1; y++)
       for (let x = x0; x < x1; x++) {
         const i = y * n + x;
-        moisture[2 * i + 1] = Math.min(255, waterDepth[i] * 1900);
+        moisture[2 * i + 1] = Math.min(boggy(bog[i], waterDepth[i]) ? 28 : 255, waterDepth[i] * 1900);
       }
     for (let y = Math.max(1, y0 - 1); y < Math.min(n - 1, y1 + 1); y++)
       for (let x = Math.max(1, x0 - 1); x < Math.min(n - 1, x1 + 1); x++) {
         const i = y * n + x;
-        if (waterDepth[i] < 0.075) continue;
+        if (waterDepth[i] < 0.075 || boggy(bog[i], waterDepth[i])) continue;
         const top = heights[i] + waterDepth[i] + 0.48;
         for (const offset of neighbors) {
           const j = i + offset, index = 2 * j + 1;
@@ -381,6 +383,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   }
   // sample the same CPU depth as the surface, but interpolate the soil response
   const moisture = new Uint8Array(2 * n * n);
+  const bog = new Uint8Array(n * n);
   const surveySampler = survey ? createSurveySampler(survey, n, moisture) : undefined;
   const sampleHeight = surveySampler?.sample;
   const wet = new THREE.DataTexture(moisture, n, n, THREE.RGFormat);

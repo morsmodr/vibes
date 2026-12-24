@@ -165,8 +165,9 @@ function evalGroundSurface(
   const gritColor = mix(basin ? vec3(0.117, 0.072, 0.038) : vec3(0.102, 0.086, 0.066),
     basin ? vec3(0.53, 0.44, 0.35) : vec3(0.73, 0.68, 0.53),
     smoothstep(0.03, 0.92, chip.a.mul(0.54).add(noise).add(grain).add(deposit.mul(0.33)))).mul(chip.b.mul(1.78).sub(0.06).max(0.21));
-  const sheltered = smoothstep(-0.17, 0.17, noise.add(wash).add(spur.mul(0.56)).add(n.x.mul(0.18)));
-  const tint = mix(vec3(0.49, 0.698, 0.9), vec3(1.04, 0.944, 0.89), sheltered);
+  // Alpine turf takes its colour from the land's shape further down.
+  const tint = basin ? mix(vec3(0.49, 0.698, 0.9), vec3(1.04, 0.944, 0.89),
+    smoothstep(-0.17, 0.17, noise.add(wash).add(spur.mul(0.56)).add(n.x.mul(0.18)))) : vec3(0.8, 0.84, 0.88);
   // Let the finer texture follow soil exposure. Keep the cellular
   // pattern of the pebbles out of the continuous turf.
   const blades = texture(field, axis.mul(vec2(0.036, 0.051)).add(valley.mul(0.53)).add(noise.mul(0.17)));
@@ -312,7 +313,11 @@ function evalGroundSurface(
   const bedrock = rockSurface(valley);
   const sedimentMaps = debris(valley);
   const { dirt, fineGrain } = sedimentMaps;
-  const rocky = smoothstep(0.06, 0.36, n.y.oneMinus().add(noise.mul(0.44)).add(bedrock.tone.mul(0.39)));
+  const weathering = smoothstep(0.06, 0.36, n.y.oneMinus().add(noise.mul(0.44)).add(bedrock.tone.mul(0.39)));
+  // Turf holds on level ground. Without a slope or a river to strip it, noise
+  // alone left pale spills of rubble in the middle of Alpine meadows.
+  const rocky = basin ? weathering
+    : weathering.mul(smoothstep(0.02, 0.11, n.y.oneMinus()).max(smoothstep(0.1, 0.5, shore)).max(smoothstep(20, 34, p.y)));
   // Sand and rubble settle on a flat mesa top. The bedded rock only shows
   // where the ground falls away, or its grain runs across the cap like wood.
   const shedding = basin ? smoothstep(0.03, 0.2, n.y.oneMinus().add(noise.mul(0.12))) : float(1);
@@ -329,10 +334,11 @@ function evalGroundSurface(
   const quiet = basin ? hills.mul(smoothstep(0.72, 0.98, n.y)).mul(0.64) : meadow;
   const scatter = crust.mul(0.62).add(0.74).mul(quiet.mul(-0.57).add(1));
   const variation = dirt.b.mul(scatter).mul(2.08).add(1.02).clamp(0.28, 1.8);
-  const silt = smoothstep(0.008, 0.073, trace.abs()).oneMinus().mul(0.14);
-  const tintSoil = basin ? vec3(1.23, 1.14, 1.03) : vec3(1.17, 1.12, 0.91);
-  land = land.mul(mix(vec3(1), tintSoil, crust.oneMinus().mul(bare.oneMinus())))
-    .mul(silt.mul(bare.oneMinus()).add(1));
+  if (basin) {
+    const silt = smoothstep(0.008, 0.073, trace.abs()).oneMinus().mul(0.14);
+    land = land.mul(mix(vec3(1), vec3(1.23, 1.14, 1.03), crust.oneMinus().mul(bare.oneMinus())))
+      .mul(silt.mul(bare.oneMinus()).add(1));
+  }
   const pebble = vec3(dirt.r, 0, dirt.g).mul(close.mul(1.95).mul(scatter));
   land = land.mul(mix(mix(float(1), variation, close), rugged, bare));
   const barRock = mix(basin ? vec3(0.081, 0.043, 0.032) : vec3(0.04, 0.057, 0.067),
@@ -421,6 +427,40 @@ function evalGroundSurface(
     roughness = mix(Fn((builder) => (packed(builder) ? float(0.82) : scan.r))(), 0.42, saturation.mul(0.81)).max(
       0.32,
     );
+  }
+  if (!basin) {
+    // A meadow's colour follows the lie of the land. Hollows stay lush, crests
+    // and sunny shoulders ripen to straw, and mown and grazed ground lies
+    // between. The soil's own blotches, all of one size, looked like mould.
+    // The low flats count too, right down to the gravel at the waterline.
+    const turfed = smoothstep(12, 28, p.y.add(profile.mul(5))).oneMinus()
+      .mul(smoothstep(0.6, 0.88, n.y.add(shelter.mul(0.1)))).mul(bare.oneMinus())
+      .mul(smoothstep(0.06, 0.42, shore.max(wet).max(stain).add(grain.mul(0.4))).oneMinus()).clamp();
+    // Leave out `exposure`: it tapers at the rim, and drew the map's edge here.
+    const ripe = smoothstep(-0.3, 0.42, wash.mul(1.15).add(spur.mul(0.9)).add(noise.mul(0.5))
+      .add(n.x.mul(0.3)).add(n.y.oneMinus().mul(0.7)).add(grain.mul(0.16)));
+    // Rank sedge fills the damp ground lowest on the floor, and seeding heads
+    // rust whole drifts of the drier grass.
+    const sedge = smoothstep(1, 6, p.y).oneMinus().mul(smoothstep(-0.12, 0.2, grain.sub(wash).add(noise.mul(0.6))))
+      .max(smoothstep(0.02, 0.1, shore));
+    const seed = smoothstep(0.03, 0.24, blades.r.sub(0.5).sub(spur.mul(0.7)).add(noise.mul(0.35))).mul(smoothstep(0.2, 0.6, ripe));
+    const green = mix(mix(vec3(0.078, 0.166, 0.05), vec3(0.138, 0.224, 0.058), smoothstep(0, 0.55, ripe)),
+      vec3(0.25, 0.25, 0.09), smoothstep(0.52, 1.1, ripe));
+    const sward = mix(mix(green, vec3(0.074, 0.147, 0.056), sedge.mul(0.7)), vec3(0.232, 0.172, 0.082), seed.mul(0.42));
+    const nap = fineGrain.b.mul(1.7).add(dirt.b.mul(0.7)).add(blades.a.sub(0.5).mul(0.9)).add(grain.mul(0.35)).add(1).clamp(0.45, 1.7);
+    let herbs: THREE.Node<"vec3"> = sward.mul(nap);
+    // Flowers come in drifts, thickest where the grass is neither rank nor parched.
+    // Past the map they are too far away to see, so they thin out before its edge.
+    if (!beyond) {
+      const speck = texture(fractures, axis.mul(0.77).add(noise.mul(0.7))).a;
+      const drift = smoothstep(0.02, 0.2, blades.r.sub(0.5).add(spur.mul(0.6)).add(grain.mul(0.5)))
+        .mul(ripe.mul(ripe.oneMinus()).mul(4));
+      const bloom = smoothstep(0.54, 0.74, speck).mul(drift).mul(0.5)
+        .mul(smoothstep(0.45, 0.495, border.x.max(border.y)).oneMinus());
+      const petals = mix(vec3(0.56, 0.5, 0.13), vec3(0.62, 0.62, 0.56), smoothstep(-0.06, 0.06, wash.sub(noise.mul(0.7))));
+      herbs = mix(herbs, petals, bloom);
+    }
+    land = mix(land, herbs.mul(stormFactor.mul(-0.2).add(1)), turfed.mul(0.92));
   }
   let bounce: THREE.Node<"vec3"> = vec3(0);
   if (occlusion && !beyond) {
