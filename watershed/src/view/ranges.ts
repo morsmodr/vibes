@@ -246,7 +246,7 @@ export function createRanges(
       ]);
       // The cache holds gravel pigment. Apply the same live darkening on
       // both sides of the culling split without rebaking during play.
-      const submerged = sampleSubmerged(activeSheet, attribute("riverbed", "float"));
+      const submerged = sampleSubmerged(activeSheet, attribute<"float">("riverbed", "float").max(0));
       const liveWet = soaked(damp.r, submerged, beyond);
       rangesRvtMat = createRangesRvtMaterial(rangesRvt, liveWet, grit());
       rangeBakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), damp.g, beyond, undefined, activeSheet));

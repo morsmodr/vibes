@@ -398,6 +398,13 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
   - **Checks.** `river-ends.mjs` reads the water as drawn. The old version read the solver's depth and passed on rivers that visibly stopped. It passes on all 153 valleys.
   - **Cost against cold-load v6** (RTX 2080 SUPER, Performance, 1600 × 900, `frame-ab.mjs`): 0.6 to 2.3% more GPU time on valley 42 and 0.3 to 2.7% on 7668520166, about 0.01 to 0.02 ms a frame. Script time was level within the noise. Loads were level too: median 8.3 s against 8.8 s on 42, and 11.3 s against 11.1 s on 7668520166, six each on a busy machine. Single batches of 4 to 16 ms show up on both versions when the graphics card lowers its clock.
 
+- **Settled snow, and no square in the flyover (2026-12-23, base `bd758df`).** Only drawing changed.
+  - **Wax hills.** `soilPalette` painted Alpine ground above about 40 snow-white, and the shader then multiplied soil tint, grit and rock over it, so the hills behind the valley looked like cream wax. High ground is now bare fell (`soilPalette(basin, false)`). Snow goes on last, in patches with an edge.
+  - **Settled snow.** `settleSnow` in `ranges.build.ts` drops snow on the far ranges from high to low. A vertex keeps what its slope can hold, more in a hollow and less on a crest, and passes the rest down the steepest ways. The rule comes from the Studio XII stills, with a steeper limit because the game's peaks are steeper. The result travels as negative values in the `riverbed` attribute, which the far land did not use, so there is no new attribute, texture or varying. It runs in the ranges worker and is cached with the land (`CACHE_VERSION` v6-4).
+  - **The flyover drew the map's square.** `preview.ts` started its mist, the mist's colour and the outer palette at a distance from the map's straight edge. Mist now gathers with an uneven, round distance, and the palette changes over a wider, broken band.
+  - **The flyover's rivers** stopped at the border and began again 16 cells on. They now use `throat` in between, as the real land does.
+  - **Cost.** None measured against `bd758df`: GPU -1.0 to 0.9% over six cameras on 42 and 7668520166, and level loads on a busy machine (10.4 s against 10.6 s, and 13.3 s against 13.3 s).
+
 ### Stream 3: interface
 
 - **The screen follows `design/target-frame.html`.** `src/hud/hud.ts` builds it, `src/hud/year.ts` draws the year curve from the rates in `src/weather.ts`, and `src/view/markers.ts` draws fields, their flags and the ring under the pointer.

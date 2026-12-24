@@ -109,7 +109,7 @@ function evalGroundSurface(
     beyond ? attribute("riverbed", "float") : smoothstep(0.433, 0.5, border.x.max(border.y)).oneMinus(),
     !forRvtBake && occlusion && !beyond ? plantBreeze(p.xz, clock, storm).length() : float(0),
   ));
-  const submerged = sampleSubmerged(sheet, beyond ? broad.z : undefined);
+  const submerged = sampleSubmerged(sheet, beyond ? broad.z.max(0) : undefined);
   if (sheet || beyond) {
     if (!forRvtBake) wet = soaked(wet, submerged, beyond);
     shore = shore.max(submerged);
@@ -294,15 +294,19 @@ function evalGroundSurface(
     land = land.mul(recess.mul(scarp).mul(-0.28).add(1))
       .mul(mix(vec3(1), vec3(0.61, 0.74, 0.89), gully));
   }
+  let snow: { cover: THREE.Node<"float">; drift: THREE.Node<"vec3"> } | undefined;
   if (!basin) {
     // Old snow extends below the snowline in sheltered gullies.
     const collect = p.y.add(recess.mul(54)).add(wash.mul(28))
       .sub(n.y.oneMinus().mul(51)).sub(n.x.mul(11)).add(grain.mul(22));
-    const frost = smoothstep(56, 75, collect).mul(smoothstep(34, 62, p.y))
-      .mul(beyond ? smoothstep(20, 130, beyond).mul(0.45).add(0.55) : float(0.55));
+    // Snow lies in patches with a clear edge. A thin tint of it over everything looks like wax.
+    const frost = smoothstep(0.3, 0.64, smoothstep(48, 76, collect).mul(smoothstep(35, 54, p.y)).add(noise.mul(0.35)));
+    // The far ranges know where theirs settled. See settleSnow in ranges.build.ts.
+    const settledSnow = beyond && smoothstep(0.14, 0.54, broad.z.negate().add(grain.mul(0.5)).add(noise.mul(0.25)).add(recess.mul(0.12)));
+    const white = settledSnow ? mix(frost, settledSnow, smoothstep(14, 50, beyond!)) : frost;
     const drift = vec3(0.84, 0.92, 1.0).mul(runnel.a.mul(0.52).add(0.8));
-    land = mix(land, drift, frost.mul(0.91));
-    detail = detail.mul(frost.mul(-0.57).add(1));
+    snow = { cover: white.mul(0.94), drift };
+    detail = detail.mul(white.mul(-0.57).add(1));
   }
   detail = detail.add(vec3(0.78, 0, 0.63).mul(runnel.g.sub(0.5)).mul(scarp).mul(2.8));
   const bedrock = rockSurface(valley);
@@ -442,6 +446,8 @@ function evalGroundSurface(
     land = mix(land,bed,submerged.mul(.73));
     roughness = mix(mix(roughness,float(.8),edge),float(.54),submerged);
   }
+  // Last, so no soil or gravel shows through it.
+  if (snow) land = mix(land, snow.drift, snow.cover);
   const base = forRvtBake ? land : land.mul(wet.max(stain).mul(-0.47).add(1));
   if(raking){
     const warmth=basin?vec3(1,.62,.44):vec3(.86,1,.96);

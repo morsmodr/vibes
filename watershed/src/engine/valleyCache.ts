@@ -8,7 +8,7 @@ const DB_NAME = "watershed-valley-cache";
 const STORE_DATA = "entries";
 const STORE_META = "meta";
 const DB_VERSION = 2;
-export const CACHE_VERSION = "v6-3";
+export const CACHE_VERSION = "v6-4";
 const MAX_ENTRIES = 16; // 2 seeds x (survey + ranges + tiles + scene) across WebGPU / WebGL2
 
 interface CacheMeta {

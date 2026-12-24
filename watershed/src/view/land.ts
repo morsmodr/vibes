@@ -35,7 +35,7 @@ function gridTexture(n: number, data: Float32Array) {
   return t;
 }
 
-const soil = soilPalette(basin);
+const soil = soilPalette(basin, false);
 const { smoothstep } = THREE.MathUtils;
 
 // The worker streams a single grid for the lifetime of the stage. Keep its

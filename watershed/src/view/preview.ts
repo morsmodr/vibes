@@ -1,5 +1,6 @@
 import { basinRim } from "./basinRim.ts";
-import { riverbedMask, valleyFloor } from "./downstreamFloor.ts";
+import { riverbedMask, throat, valleyFloor } from "./downstreamFloor.ts";
+import { pad } from "../reach/domain.ts";
 import { riverCell } from "./framing.ts";
 import { fitHomes, type Vec3 } from "./landing.ts";
 import { lightPalette, optics, soilPalette, sandstonePixels, sectionHeight } from "./materials.ts";
@@ -234,7 +235,7 @@ export function prepareApproach(canvas: Canvas) {
         ground += vec3(.17,.09,.044)*exposure*(.35+shine)*(.34+ledge+detail);
       }
       vec2 q = world.xz/1024.+.5;
-      float outerRiver = texture(ranges,q).g * smoothstep(0.,.06,margin);
+      float outerRiver = texture(ranges,q).g * smoothstep(0.,.025,margin);
       float shore = max(soil.g,edge.a*1.35) + .044*detail;
       float bankLine = edge.b * (1.-smoothstep(.08,.55,shore));
       ground = mix(ground,ground*vec3(.73,1.04,.88),edge.g*.53);
@@ -247,7 +248,7 @@ export function prepareApproach(canvas: Canvas) {
       float wave = grain(ripples) + .32*grain(ripples*2.1+age*.17);
       vec3 reflectedRay = reflect(ray,normalize(vec3(.09*wave,1.,.068*detail)));
       float cosine = clamp(-ray.y+.07*wave,0.,1.);
-      float path = max(edge.a, outerRiver * 1.35) / (.6*sqrt(mix(1.,cosine*cosine,${optics.indexSquared})));
+      float path = max(edge.a, outerRiver * .7) / (.6*sqrt(mix(1.,cosine*cosine,${optics.indexSquared})));
       float deep = smoothstep(${optics.shallow},${optics.deep},path+wave*.16);
       vec3 body = mix(shallows,deepWater,deep)*(.66+.79*shine);
       // Even a sheltered reach reflects the cool sky above the warm horizon.
@@ -284,12 +285,15 @@ export function prepareApproach(canvas: Canvas) {
       farStone = mix(farStone,peaks,smoothstep(48.,98.,world.y+patchLight*32.));
       farStone *= vec3(.36,.49,.68) + lit*vec3(1.07,.81,.54) + fleck*.34 + detail*.11;
       farStone *= 1.-.23*veil;
-      float surround = smoothstep(.015,.19,margin+.043*patchLight);
+      float surround = smoothstep(.02,.36,margin+.22*patchLight+.3*valley.x)*smoothstep(0.,.05,margin);
+      // Mist gathers with an uneven, round distance from the valley. Measured
+      // from the map's edge it draws the edge.
+      float country = smoothstep(.4,1.1,length(p*vec2(1.,.9))+.34*patchLight+.3*valley.x);
       ground = mix(ground,farStone,surround);
       float fogDistance = length(world-eye)*(1.-.39*smoothstep(36.,145.,world.y))
         *(.55+.45*smoothstep(-.95,-.14,ray.y));
       float air = pow(smoothstep(${optics.hazeNear.toFixed(1)},${optics.hazeFar.toFixed(1)},fogDistance),${optics.hazePower});
-      float mist = (.12+.23*veil+.16*patchLight)*surround;
+      float mist = (.12+.23*veil+.16*patchLight)*country;
       float fog = .025 + .06*veil + .68*air + mist;
       float distanceFog = smoothstep(.8,1.51,margin);
       haze = mix(haze,horizon,distanceFog);
@@ -324,7 +328,7 @@ export function prepareApproach(canvas: Canvas) {
       if (basin) {
         float slant = smoothstep(.3,.82,shine)*smoothstep(.07,.48,-ray.y);
         ground += vec3(.20,.086,.018)*slant*(1.-veil)*(1.-channel);
-        fog += .11*surround*(1.-lit);
+        fog += .11*country*(1.-lit);
       }
       // Carry the sun down the pass instead of brightening every summit.
       float breakInCloud = pow(toward,64.)*smoothstep(.59,.94,1.+ray.y);
@@ -337,7 +341,7 @@ export function prepareApproach(canvas: Canvas) {
       fog += .11*smoothstep(.055,.315,drifting)*(1.-smoothstep(4.,39.,world.y));
       fog = min(fog,.88);
       if (basin) fog *= .63;
-      else haze = mix(haze,vec3(.236,.386,.575),.48*surround*(1.-distanceFog));
+      else haze = mix(haze,vec3(.236,.386,.575),.48*country*(1.-distanceFog));
       vec3 litGround = mix(ground,haze,mix(fog,1.,distanceFog));
       float sand = edge.b*(1.-smoothstep(.12,.48,shore));
       litGround = mix(litGround,vec3(.56,.488,.371)*(.74+detail*.26),sand*.46);
@@ -388,19 +392,27 @@ export function approach(canvas: Canvas, frame: Frame, valley: Valley, { heights
   function fillRidges(rim?: ReturnType<typeof basinRim>, outlets?: Outlet[], outer?: Float32Array, rivers?: Rivers) {
     const hasFlow = !!(outlets && outer && rivers);
     if (hasFlow) adoptRivers(outlets, outer, rivers);
+    const margin = hasFlow ? throat(outlets, outer) : undefined;
     for (let i = 0; i < size * size; i++) {
       const x = (i % size + .5 - size / 2) * 1024 / size;
       const z = (Math.floor(i / size) + .5 - size / 2) * 1024 / size;
       const d = Math.max(Math.abs(x), Math.abs(z)) - 127.5;
       if (d <= 0) {
         ridges[2 * i] = 0;
-        ridges[2 * i + 1] = 0;
+        // Hold the rivers of the first cells outside just within the border,
+        // so that filtering does not thin them where they cross it.
+        const out = 128 / (d + 127.5);
+        ridges[2 * i + 1] = margin && d > -7 ? 255 * margin(x * out, z * out, ridgeHeight(x * out, z * out, 0.5)).channel : 0;
         continue;
       }
       let h = ridgeHeight(x, z, d);
       if (rim) h = rim(x, z, h, 0);
       let waterMask = 0;
-      if (hasFlow) {
+      if (margin && d <= pad) {
+        const { height, channel } = margin(x, z, h);
+        h = height;
+        waterMask = channel;
+      } else if (hasFlow) {
         bedScratch[0] = -1e9;
         h = valleyFloor(outlets, x, z, h, dummyBanks, 0, bedScratch);
         if (bedScratch[0] > -1e8) waterMask = riverbedMask(bedScratch[0], h);
