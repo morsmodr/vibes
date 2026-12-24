@@ -11,6 +11,7 @@ import { descent, firstPaint, matchEye, previewElapsed } from "./flyover.ts";
 import { frameBudget } from "./resolution.ts";
 import { allocation } from "./allocate.ts";
 import { allocationView } from "./allocationView.ts";
+import { createPainterlyPipeline, type PainterlyPipeline } from "../engine/painterly.ts";
 import { basin, study, integrated } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
 
@@ -207,10 +208,36 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   // shader pre-warming compiles with the exact final scene light count (no recompiles).
   if (palette && !study) attachReturnLight(scene);
   // WebGPU decides on the GPU what each frame draws. WebGL2 draws everything.
-  // Cinematic uses lossless frustum culling and sub-pixel land LOD while preserving all visible instances.
+  // Cinematic uses lossless frustum culling, sub-pixel land LOD, and the WebGPU compute painterly pipeline.
   const allocated = quality.cull ? allocation(renderer, scene, quality.full) : undefined;
   scene.userData.allocation = allocated;
   if (allocated && shown) allocationView(renderer, allocated);
+
+  const urlParams = new URLSearchParams(location.search);
+  let painterly: PainterlyPipeline | undefined;
+  const drawSizeVec = new THREE.Vector2();
+  function ensurePainterly(): PainterlyPipeline | undefined {
+    if (fallback || study || !quality.gameplay) return undefined;
+    if (!painterly) {
+      renderer.getDrawingBufferSize(drawSizeVec);
+      const splitVal = Number(urlParams.get("split") ?? "0");
+      painterly = createPainterlyPipeline(
+        Math.max(2, drawSizeVec.x || innerWidth),
+        Math.max(2, drawSizeVec.y || innerHeight),
+        {
+          enabled: urlParams.get("painterly") !== "0",
+          split: Number.isFinite(splitVal) ? Math.min(1, Math.max(0, splitVal)) : 0,
+        },
+      );
+      scene.userData.painterly = painterly;
+      scene.userData.disposePainterly = () => {
+        painterly?.dispose();
+        painterly = undefined;
+      };
+    }
+    return painterly;
+  }
+  if (quality.full) ensurePainterly();
 
   // The sun changes intensity but never direction. Keep the shadow map
   // until a caster appears, disappears, moves or is reshaped by the brush.
@@ -267,6 +294,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       sun.shadow.needsUpdate = true;
     }
     allocated?.setLossless(quality.full);
+    if (quality.full) ensurePainterly();
     return quality;
   }
   addEventListener("resize", resize);
@@ -361,9 +389,20 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
             o.frustumCulled = false;
           }
           camera.layers.set(COMPILE_LAYER);
+          const activePainterly = quality.full ? ensurePainterly() : undefined;
+          if (activePainterly) {
+            renderer.getDrawingBufferSize(drawSizeVec);
+            if (drawSizeVec.x >= 2 && drawSizeVec.y >= 2) activePainterly.setSize(drawSizeVec.x, drawSizeVec.y);
+            renderer.setMRT(activePainterly.mrtNode);
+            renderer.setRenderTarget(activePainterly.sceneTarget);
+          }
           try {
             await renderer.compileAsync(scene, camera);
           } finally {
+            if (activePainterly) {
+              renderer.setMRT(null);
+              renderer.setRenderTarget(null);
+            }
             camera.layers.mask = prevCamMask;
             for (let i = 0; i < objs.length; i++) {
               objs[i].layers.disable(COMPILE_LAYER);
@@ -410,6 +449,10 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       await compileShadows(renderer, scene, sun, study ? undefined : nextFrame);
       if (!study) await nextFrame();
       await scene.userData.compileTerrainBakes?.(renderer);
+      if (quality.full) {
+        const activePainterly = ensurePainterly();
+        if (activePainterly) await activePainterly.compileAsync(renderer);
+      }
       performance.mark("watershed-compiled");
       if (!study) await nextFrame();
       else await yieldTask();
@@ -477,7 +520,9 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
           await nextFrame();
         }
         // Hidden warmup draw creates indirect buffers with the cached 4096² shadow map already warm.
-        renderer.render(scene, camera);
+        const activePainterly = quality.full ? ensurePainterly() : undefined;
+        if (activePainterly) activePainterly.render(renderer, scene, camera);
+        else renderer.render(scene, camera);
         performance.mark("watershed-warm-render");
         if (!study) await nextFrame();
         // Compile & warm GPU compute culling/LOD passes before Visible Frame 0.
@@ -584,8 +629,13 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         if (++settledFrames > 15) budget?.sample(performance.now());
       }
       allocated?.frame(camera, scene.userData.fullDetail);
-      renderer.render(scene, camera);
-      if (timed || shown) void renderer.resolveTimestampsAsync("render");
+      const activePainterly = quality.full ? ensurePainterly() : undefined;
+      if (activePainterly) activePainterly.render(renderer, scene, camera);
+      else renderer.render(scene, camera);
+      if (timed || shown) {
+        void renderer.resolveTimestampsAsync("render");
+        if (activePainterly) void renderer.resolveTimestampsAsync("compute");
+      }
       return true;
     },
   };

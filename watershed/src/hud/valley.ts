@@ -122,8 +122,8 @@ export function createValleyPicker(
       : storageBlocked
         ? "Active for this visit. This browser blocks saved preferences."
         : activeChoice === "cinematic"
-          ? "Sharper shadows, live river wakes, and full native detail. Uses more power."
-          : "Smoother motion and lighter battery use. Adapts detail to keep 60 fps.";
+          ? "4× MSAA, painterly matte finish, contact shadows, and full native detail. Press P to tune or H for clean print view."
+          : "Crisp native 1080p+, smoother motion, and lighter battery use. Targets 60+ fps.";
   }
 
   function validate() {

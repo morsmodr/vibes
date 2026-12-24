@@ -33,7 +33,7 @@ const PAGE_SIZE = SVT_PAGE_SIZE;
 const ATLAS_SIZE = SLOTS_PER_AXIS * PAGE_SIZE; // 4096
 const GUTTER = SVT_GUTTER;
 const INNER = SVT_INNER; // 496 usable texels per tile (~31.1 texels/wu)
-const FALLBACK_RES = 2048;
+const FALLBACK_RES = 4096;
 const COPY_MIPS = 4; // mips 0 (512), 1 (256), 2 (128), 3 (64) — matches maxGrad = 4 / ATLAS_SIZE
 
 interface TileBounds {
@@ -87,7 +87,7 @@ function makeMrtTarget(resolution: number, autoMips = true): THREE.RenderTarget 
     samples: 0,
   });
   for (const tex of rt.textures) {
-    tex.anisotropy = 4;
+    tex.anisotropy = 16;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.mipmapsAutoUpdate = autoMips;
   }

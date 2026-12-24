@@ -9,6 +9,8 @@ import { historyFor, save } from "./reach/history.ts";
 import { buildDam } from "./view/dam.ts";
 import { createTargets } from "./hud/targets.ts";
 import { riverHud } from "./hud/river.ts";
+import { attachPainterlyStudio } from "./hud/painterlyStudio.ts";
+import type { PainterlyPipeline } from "./engine/painterly.ts";
 import { width, at } from "./reach/domain.ts";
 import { reachFrame } from "./reach/frame.ts";
 import { landmarks, loadValleyMatch, integrated, key as SEED } from "./view/place.ts";
@@ -570,9 +572,22 @@ window.addEventListener("pagehide", (e) => {
     }
   });
   scene.userData.allocation?.dispose?.();
+  scene.userData.disposePainterly?.();
   scene.userData.disposeSky?.();
   renderer.dispose();
 });
+attachPainterlyStudio(
+  () => scene.userData.painterly as PainterlyPipeline | undefined,
+  () => {
+    if (!cinematic && WEBGPU) switchGraphics("cinematic", false);
+  },
+);
+if (params.has("print")) {
+  root.style.opacity = "0";
+  root.style.pointerEvents = "none";
+  targets.layer.style.opacity = "0";
+  targets.layer.style.pointerEvents = "none";
+}
 let frames = 0,
   fps = 0,
   fpsStart = performance.now(),
@@ -591,6 +606,14 @@ const timing = { frameMs: 0, target: 0, lagMs: 0, drawAgeMs: 0, computeLag: 0, s
   /** GPU time of the last resolved frame in ms, with ?gpu-time. */
   get gpuMs() {
     return renderer.info.render.timestamp;
+  },
+  /** Compute pass GPU time in ms, with ?gpu-time. */
+  get computeMs() {
+    return renderer.info.compute.timestamp;
+  },
+  /** Live Cinematic painterly pipeline settings & controls. */
+  get painterly() {
+    return scene.userData.painterly as PainterlyPipeline | undefined;
   },
   /** The live scene, with ?gpu-time, for cost checks. */
   get stage() {

@@ -9,7 +9,7 @@ export function preset(mode: Quality, webgpu: boolean) {
     mode: full ? "cinematic" : "performance", full,
     shadows: full ? 4096 : 2048, adaptive: !full,
     waves: full, allocation: webgpu && !full, photographic: webgpu,
-    limit: full ? 8_294_400 : webgpu ? 1_440_000 : 1_024_000,
+    limit: full ? 8_294_400 : webgpu ? 2_400_000 : 1_024_000,
   } as const;
 }
 const page = typeof location === "undefined" || !location.href ? null : new URL(location.href);

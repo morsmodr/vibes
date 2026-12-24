@@ -257,8 +257,8 @@ export function createRanges(
   let rangesCulleBoundsDirty = false;
   if (allocation) {
     rangesRvt = createTerrainRvtCache([
-      { halfExtent: 512, resolution: 2048 },
-      { halfExtent: outerHalf, resolution: 1024 },
+      { halfExtent: 512, resolution: 4096 },
+      { halfExtent: outerHalf, resolution: 2048 },
     ]);
     // The cache holds gravel pigment. Apply the same live darkening on
     // both sides of the culling split without rebaking during play.
@@ -350,7 +350,7 @@ export function createRanges(
       }
       frustum.update(camera);
       camPos.setFromMatrixPosition(camera.matrixWorld);
-      const nearSq = lossless ? 220 * 220 : 150 * 150;
+      const nearSq = lossless ? 210 * 210 : 150 * 150;
       const cliffMaxSq = lossless ? 340 * 340 : 250 * 250;
       const cliffCut = 0.52;
       culler.cullAndSplit(

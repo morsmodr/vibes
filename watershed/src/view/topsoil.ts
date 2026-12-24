@@ -12,9 +12,11 @@ function pendingLayer(name: string, neutralColorRgba: readonly [number, number, 
   const color = new THREE.Texture();
   color.colorSpace = THREE.SRGBColorSpace;
   color.wrapS = color.wrapT = THREE.RepeatWrapping;
+  color.anisotropy = 16;
   color.flipY = false;
   const rha = new THREE.Texture();
   rha.wrapS = rha.wrapT = THREE.RepeatWrapping;
+  rha.anisotropy = 16;
   rha.flipY = false;
   const ready = Promise.all([
     loadImageIntoTexture(new URL(`./surfaces/${name}_color.jpg`, import.meta.url).href, color, neutralColorRgba),

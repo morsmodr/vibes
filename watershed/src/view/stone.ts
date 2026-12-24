@@ -43,9 +43,9 @@ export function* talusAsync(n: number, cell: number, heights: Float32Array, dept
   // that return a boulder in a cloud's shade went nearly black.
   material.emissiveNode = vec3(...(basin ? [0.066, 0.024, 0.013] as const : [0.034, 0.038, 0.036] as const))
     .mul(grain).mul(normalWorld.y.mul(0.45).add(0.6)).mul(daylight.mul(sunshine).mul(0.5).add(0.62)).mul(storm.mul(-0.4).add(1));
-  // Weather the twenty distinct corners once. Sharing them also keeps
-  // the expanded shingle beds cheaper than the old unindexed boulders.
-  const geometry = mergeVertices(new THREE.DodecahedronGeometry(1)
+  // Weather a subdivided icosahedron (80 smooth facets instead of a 12-face dodecahedron)
+  // so talus boulders and riverside cobbles stay sculpted and non-blocky on 1080p/4K displays.
+  const geometry = mergeVertices(new THREE.IcosahedronGeometry(1, 1)
     .deleteAttribute("uv").deleteAttribute("normal"));
   const pos = geometry.attributes.position;
   for (let i = 0; i < pos.count; i++) {

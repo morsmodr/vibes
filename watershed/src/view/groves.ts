@@ -15,10 +15,14 @@ import { scatter } from "./stone.ts";
 // Four cutouts for a spray of needles or a leafy branch. Mipmaps merge
 // the small gaps in the canopy before individual leaves become subpixel.
 function* foliageAsync() {
+  // 512x512 per branch spray (4x linear / 16x area resolution) so needles and
+  // leaves stay razor-sharp on 1080p/4K displays without pixelated card cutouts.
+  const scale = 4;
   const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 128;
+  canvas.width = 512 * scale;
+  canvas.height = 128 * scale;
   const ctx = canvas.getContext("2d")!;
+  ctx.lineCap = "round";
   const rand = seededRandom(1807);
   function stroke(x: number, y: number, dx: number, dy: number, width: number, shade: number) {
     const c = Math.round(shade);
@@ -30,12 +34,12 @@ function* foliageAsync() {
     ctx.stroke();
   }
   function branch() {
-    stroke(64, 0, 0, 114, 3, 91);
+    stroke(64, 0, 0, 114, 2.6, 91);
     for (let i = 0; i < (basin ? 25 : 37); i++) {
       const y = 4 + rand() * 96, side = i % 2 ? 1 : -1;
       const reach = (basin ? Math.sin(y * 0.029) ** 0.72 : 1 - y / 123) * (28 + rand() * 29);
       const rise = Math.min(123 - y, 14 + rand() * 27);
-      stroke(64, y, reach * side, rise, 3, 125);
+      stroke(64, y, reach * side, rise, 2.4, 125);
       for (let k = 0; k < 16; k++) {
         const u = rand(), shade = 93 + u * 62 + rand() * 95;
         const x = 64 + side * u * reach + (rand() - 0.5) * 13, v = y + u * rise;
@@ -47,20 +51,21 @@ function* foliageAsync() {
           ctx.fill();
           continue;
         }
-        stroke(x, v, side * (rand() - 0.4) * 13, 2 + rand() * 11, 2.6, shade);
+        stroke(x, v, side * (rand() - 0.4) * 13, 2 + rand() * 11, 2.1, shade);
       }
     }
   }
   for (let i = 0; i < 4; i++) {
-    ctx.setTransform(1, 0, 0, 1, i * 128, 0);
+    ctx.setTransform(scale, 0, 0, scale, i * 128 * scale, 0);
     branch();
     yield;
   }
   ctx.resetTransform();
   ctx.fillStyle = "white";
-  ctx.fillRect(0, 0, 8, 8); // solid wood at the trunk UV
+  ctx.fillRect(0, 0, 8 * scale, 8 * scale); // solid wood at the trunk UV
   const map = new THREE.CanvasTexture(canvas);
   map.flipY = false;
+  map.anisotropy = 16;
   return map;
 }
 
@@ -82,8 +87,10 @@ function tree(low = false, lod = false) {
     else colors.push(shade * (0.72 + y * 0.38), shade, shade * 0.87);
   }
   if (!low) {
-    for (let i = 0; i < 4; i++) {
-      const a = i * Math.PI * 0.5, j = i * 2, next = (j + 2) % 8;
+    const trunkSides = lod ? 4 : 6;
+    const total = trunkSides * 2;
+    for (let i = 0; i < trunkSides; i++) {
+      const a = (i * Math.PI * 2) / trunkSides, j = i * 2, next = (j + 2) % total;
       vertex(0.032 * Math.cos(a), -0.18, 0.032 * Math.sin(a), 0.007, 0.03, -1);
       vertex(0.008 * Math.cos(a), 0.84, 0.008 * Math.sin(a), 0.007, 0.03, -1);
       indices.push(j, j + 1, next, next, j + 1, next + 1);

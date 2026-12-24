@@ -5,18 +5,26 @@ import { seededRandom } from "../random.ts";
 // pattern so fine courses disappear into their base colour in the valley view.
 const Plain = 0, Shingle = 1, Timber = 2, Tile = 3, Plaster = 4, Glass = 5;
 export function houseTexture() {
-  const n = 128, bytes = new Uint8ClampedArray(n * n * 4);
+  // 512x512 crisp shingles, timber grain, masonry mortar, and plaster for 1080p/4K zoom.
+  const n = 512, bytes = new Uint8ClampedArray(n * n * 4);
   const random = seededRandom(7391);
   const boards = Array.from({ length: 16 }, () => random() * 32 - 16);
   const shakes = Array.from({ length: 16 * 8 }, () => random() * 56 - 28);
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const i = (y * n + x) * 4;
-    const row = y >> 4, joint = (x + (row % 2) * 8) % n;
-    const grit = (random() - .5) * 25;
-    const seam = y % 16 < 2 ? -52 : y % 16 === 2 ? 24 : 4;
-    bytes[i] = 128 + grit + seam + shakes[row * 8 + (joint >> 4)] - (joint % 16 === 0 ? 32 : 0);
-    bytes[i + 1] = 128 + boards[y >> 3] + grit * .4 + 9 * Math.sin(y * 3 + Math.sin(x * Math.PI / 32))
-      + (y % 8 === 0 ? -54 : 8);
+  for (let py = 0; py < n; py++) for (let px = 0; px < n; px++) {
+    const i = (py * n + px) * 4;
+    const x = px * 0.25, y = py * 0.25;
+    const row = (y >> 4) & 7, joint = (x + (row % 2) * 8) % 128;
+    const grit = (random() - .5) * 20;
+    const yMod16 = y % 16;
+    const seam = yMod16 < 1.5 ? -52 : yMod16 < 2.5 ? 24 : 4;
+    const jMod16 = joint % 16;
+    const jGap = jMod16 < 1.0 ? 32 : 0;
+    const yMod8 = y % 8;
+    const plankGap = yMod8 < 0.85 ? -54 : 8;
+    const grain = 6 * Math.sin(x * 1.4 + row * 2.1) * Math.sin(y * 0.4);
+    bytes[i] = 128 + grit + seam + shakes[row * 8 + ((joint >> 4) & 7)] - jGap;
+    bytes[i + 1] = 128 + boards[(y >> 3) & 15] + grit * .35 + grain + 9 * Math.sin(y * 3 + Math.sin(x * Math.PI / 32))
+      + plankGap;
     bytes[i + 2] = 128 + grit + seam * .6 + 42 * Math.sin(x * Math.PI / 8) + 13 * Math.cos(x * Math.PI / 4);
     bytes[i + 3] = 128 + grit + 8 * Math.sin(y * Math.PI / 16) * Math.sin(x * Math.PI / 32);
   }
@@ -25,6 +33,7 @@ export function houseTexture() {
   map.generateMipmaps = true;
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
+  map.anisotropy = 16;
   map.needsUpdate = true;
   return map;
 }

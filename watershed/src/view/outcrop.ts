@@ -1,4 +1,3 @@
-import { mode } from "./studyMode.ts";
 import { plantBreeze } from "./wind.ts";
 import { habitat, rockMaps } from "./topsoil.ts";
 import * as THREE from "three/webgpu";
@@ -50,7 +49,7 @@ export function block(seed: number, loose: boolean) {
         [0.95, 0.84],
         [1, 0.57],
       ];
-  const sides = loose ? (mode === "balanced" ? 6 : 8) : 16;
+  const sides = loose ? 10 : 16;
   const p = Array.from({ length: sides }, (_, i) => {
     const a = ((i + 0.22 + random() * 0.39) * 2 * Math.PI) / sides;
     const x = Math.cos(a),
@@ -160,13 +159,13 @@ export function grassTuft() {
     colors: number[] = [],
     ix: number[] = [];
   const random = seededRandom(193);
-  for (let i = 0; i < (mode === "balanced" ? 10 : 17); i++) {
+  for (let i = 0; i < 17; i++) {
     const a = i * 2.399,
       x = Math.cos(a),
       z = Math.sin(a),
       r = random() * 0.53;
     const h = 0.4 + random() * 0.68,
-      w = (0.033 + random() * 0.04) * (mode === "balanced" ? 1.42 : 1);
+      w = 0.033 + random() * 0.04;
     const s = p.length / 3;
     for (const [dx, t] of [
       [-w, 0],

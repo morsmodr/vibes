@@ -92,7 +92,7 @@ export interface Ring { d: number; side: number; start: number }
 // step. This avoids long spokes at high zoom and saves distant vertices.
 export function layRings(n: number, cell: number, hasOuterBed: boolean) {
   const half = (n - 1) * cell / 2;
-  const step = (d: number) => hasOuterBed && d <= pad ? cell : cell + 0.052 * d;
+  const step = (d: number) => hasOuterBed && d <= pad ? cell : cell + 0.036 * d;
   const rings: Ring[] = [];
   let count = 0;
   for (let d = 0; ; d += step(d)) {
