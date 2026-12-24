@@ -14,9 +14,12 @@ if (study) {
   simulation();
   void tiles();
   void import("../main.ts");
-  // Queue low-priority surface map preloads one frame later so approach.worker,
-  // sim.worker, and core JS chunks never compete for initial HTTP sockets.
+  // Gate 1.5-1.8 MB surface JPEG preloads behind watershed-clouds so approach.worker,
+  // sim.worker, pipes.wasm, level JSON, and core JS chunks never starve on Fast 4G.
+  let mapsQueued = false;
   const queueMaps = () => {
+    if (mapsQueued) return;
+    mapsQueued = true;
     if (typeof document !== "undefined" && document.hidden) return;
     for (const url of [...surfaces, ...physicalSurfaces]) {
       const hint = document.createElement("link");
@@ -29,8 +32,16 @@ if (study) {
     }
   };
   if (typeof document === "undefined" || !document.hidden) {
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(queueMaps);
-    else setTimeout(queueMaps, 0);
+    const noClouds =
+      typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      new URLSearchParams(location.search).has("still");
+    if (noClouds) {
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(queueMaps);
+      else setTimeout(queueMaps, 0);
+    } else {
+      window.addEventListener("watershed-clouds", queueMaps, { once: true });
+      setTimeout(queueMaps, 1200);
+    }
   }
 
   // Defer HUD webfont preloads until terrain arrives (fonts aren't visible until

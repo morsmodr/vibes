@@ -4,32 +4,13 @@ import * as THREE from "three/webgpu";
 import { cameraWorldMatrix, float, instancedBufferAttribute, int, ivec2, mix, positionView, smoothstep, texture, textureLoad, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { clock, daylight, field, storm, sunshine } from "./atmosphere.ts";
 import { basin } from "./place.ts";
+import { findPlungeFeet, type PlungeFoot } from "./plungeFeet.ts";
 
-const feet = 18, puffs = 3;
+const puffs = 3;
 export function plungeMist(n: number, bed: Float32Array, depth: Float32Array,
-  bedMap: THREE.DataTexture, depthAt: (x: THREE.Node<"int">, y: THREE.Node<"int">) => THREE.Node<"float">) {
-  const surface = (i: number) => bed[i] + depth[i];
-  const around = Array.from({ length: 16 }, (_, a) => Math.round(3 * Math.cos(a * Math.PI / 8)) * n + Math.round(3 * Math.sin(a * Math.PI / 8)));
-  const found: { drop: number; x: number; z: number; from: number }[] = [];
-  for (let z = 18; z < n - 18; z++) for (let x = 18; x < n - 18; x++) {
-    const i = z * n + x;
-    if (depth[i] < 0.1) continue;
-    let drop = 0, from = i;
-    for (const step of around) {
-      const j = i + step;
-      if (depth[j] > 0.08 && surface(j) - surface(i) > drop) { drop = surface(j) - surface(i); from = j; }
-    }
-    // Spray belongs to the landing, where the river has levelled again.
-    let below = 0;
-    for (const j of [i - 2, i + 2, i - 2 * n, i + 2 * n]) if (depth[j] > 0.08) below = Math.max(below, surface(i) - surface(j));
-    if (drop > 2.6 && below < 0.6) found.push({ drop, x, z, from });
-  }
-  found.sort((a, b) => b.drop - a.drop);
-  const kept: typeof found = [];
-  for (const f of found) {
-    if (kept.length === feet) break;
-    if (kept.every((k) => Math.hypot(k.x - f.x, k.z - f.z) > 6)) kept.push(f);
-  }
+  bedMap: THREE.DataTexture, depthAt: (x: THREE.Node<"int">, y: THREE.Node<"int">) => THREE.Node<"float">,
+  precomputedFeet?: PlungeFoot[]) {
+  const kept = precomputedFeet ?? findPlungeFeet(n, bed, depth);
   if (!kept.length) return;
   const seat = new Float32Array(kept.length * puffs * 4), cells = new Float32Array(kept.length * puffs * 4);
   kept.forEach(({ drop, x, z, from }, k) => {

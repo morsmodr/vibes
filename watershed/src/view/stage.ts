@@ -1,6 +1,6 @@
 import { configure, nativeRatio, type Quality } from "./quality.ts";
 import { attachReturnLight, daylight } from "./sunbreak.ts";
-import { assetsReady } from "./assetsReady.ts";
+import { assetsReady, assetTextures } from "./assetsReady.ts";
 import { compileShadows, compileOutput, pacePipelines, waitForDraw } from "./warmup.ts";
 import { bearing, pitch, warmth } from "./light.ts";
 import { fallingRain } from "./rain.ts";
@@ -9,7 +9,7 @@ import { passTitle } from "./title.ts";
 import { course, eyeAt } from "./approach.ts";
 import { descent, firstPaint, matchEye, previewElapsed } from "./flyover.ts";
 import { frameBudget } from "./resolution.ts";
-import { allocation } from "./allocate.ts";
+import { allocation, SHADOW_LAYER } from "./allocate.ts";
 import { allocationView } from "./allocationView.ts";
 import { basin, study, integrated } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
@@ -203,6 +203,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     );
   }
   scene.add(sun);
+  // Enable SHADOW_LAYER on both WebGPU and WebGL2 so opaque casters can share 0-tap shadow meshes.
+  sun.shadow.camera.layers.enable(SHADOW_LAYER);
   // Add the secondary Valley return directional light upfront on live gameplay so early
   // shader pre-warming compiles with the exact final scene light count (no recompiles).
   if (palette && !study) attachReturnLight(scene);
@@ -275,14 +277,163 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   if (!quality.gameplay) await assetsReady;
 
   let startup: "idle" | "warming" | "ready" = quality.gameplay ? "idle" : "ready";
+  let stageDisposed = false;
+  scene.userData.disposeStage = () => {
+    stageDisposed = true;
+    outputDispose?.();
+    outputDispose = undefined;
+  };
   const nextFrame = () =>
     new Promise<void>((resolve) => {
       if (typeof document !== "undefined" && document.hidden) setTimeout(resolve, 0);
       else requestAnimationFrame(() => resolve());
     });
-  // Defer output transform compile by one frame so createStage() never stacks it onto
-  // module evaluation and WebGPU init during sky -> clouds on slow CPUs.
-  const output = quality.gameplay ? nextFrame().then(() => compileOutput(renderer)).catch(() => undefined) : undefined;
+
+  const COMPILE_LAYER = 30;
+  const compiledKeys = new Set<string>();
+  const EARLY_SKIP_NAMES = new Set(["Standing trees", "Scrub", "Loose stone", "Interior detail", "Land RVT", "Ranges RVT", "Ranges RVT Far", "Land shadow"]);
+  let slowCpu = false;
+  let skyCompiled = false;
+  let gpuQueue: Promise<void> = Promise.resolve();
+  let outputDispose: (() => void) | undefined;
+
+  const isRenderable = (obj: THREE.Object3D): obj is THREE.Mesh | THREE.Sprite | THREE.Line =>
+    (obj instanceof THREE.Mesh || obj instanceof THREE.Sprite || obj instanceof THREE.Line) &&
+    obj.layers.test(camera.layers) &&
+    (!(obj instanceof THREE.Mesh) || !!obj.geometry?.attributes?.position);
+
+  const isHeavyTarget = (obj: THREE.Object3D) =>
+    obj.name === "Land RVT" ||
+    obj.name === "Ranges RVT" ||
+    obj.name === "Ranges RVT Far" ||
+    (obj instanceof THREE.Mesh &&
+      (obj.geometry.hasAttribute("shoulder") ||
+        !!obj.geometry.userData?.horizon ||
+        obj.geometry.attributes.position.count >= 50000));
+
+  const isTerrainOrDeferred = (obj: THREE.Object3D) => {
+    if (EARLY_SKIP_NAMES.has(obj.name)) return true;
+    if (obj instanceof THREE.Mesh) {
+      if (obj.geometry?.hasAttribute("shoulder") || !!obj.geometry?.userData?.horizon) return true;
+      // Playable land starts as a 256² grid with "penumbra" before surveyedLandAsync + trial.js mutate it.
+      if (obj.geometry?.hasAttribute("penumbra")) return true;
+    }
+    return false;
+  };
+
+  const materialKeysFor = (obj: THREE.Mesh | THREE.Sprite | THREE.Line) => {
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const instKey = obj instanceof THREE.InstancedMesh ? (obj.instanceColor ? 2 : 1) : 0;
+    const keys: string[] = [];
+    for (const m of mats) if (m) keys.push(`${m.id}:${obj.receiveShadow ? 1 : 0}:${instKey}`);
+    return keys;
+  };
+
+  const compileSubset = async (objs: (THREE.Mesh | THREE.Sprite | THREE.Line)[]) => {
+    if (!objs.length || stageDisposed) return;
+    camera.updateMatrixWorld();
+    const activeLights: THREE.Light[] = [];
+    scene.traverseVisible((o) => {
+      if (o instanceof THREE.Light) activeLights.push(o);
+    });
+    const prevCamMask = camera.layers.mask;
+    const prevCulled = objs.map((o) => o.frustumCulled);
+    for (const l of activeLights) l.layers.enable(COMPILE_LAYER);
+    for (const o of objs) {
+      o.layers.enable(COMPILE_LAYER);
+      o.frustumCulled = false;
+    }
+    camera.layers.set(COMPILE_LAYER);
+    try {
+      await renderer.compileAsync(scene, camera);
+      for (const o of objs) for (const k of materialKeysFor(o)) compiledKeys.add(k);
+    } finally {
+      camera.layers.mask = prevCamMask;
+      for (let i = 0; i < objs.length; i++) {
+        objs[i].layers.disable(COMPILE_LAYER);
+        objs[i].frustumCulled = prevCulled[i];
+      }
+      for (const l of activeLights) l.layers.disable(COMPILE_LAYER);
+    }
+  };
+
+  // Pre-upload decoded surface JPEGs individually (1/rAF) through gpuQueue so
+  // copyExternalImageToTexture + mipmap generation never stacks onto shader compiles.
+  const uploadedTextures = new WeakSet<THREE.Texture>();
+  const readyTextures: THREE.Texture[] = [];
+  let drainingTextures = false;
+  const drainOneTexture = () => {
+    if (stageDisposed || drainingTextures || startup !== "idle" || !readyTextures.length) return;
+    // Pause background JPEG initTexture while studyLand/firstWater is saturating the rAF budget.
+    if (scene.userData.firstWater) return;
+    drainingTextures = true;
+    gpuQueue = gpuQueue
+      .then(() => {
+        if (stageDisposed || startup !== "idle" || !readyTextures.length || scene.userData.firstWater) return;
+        const tex = readyTextures.shift()!;
+        if (tex.image && !uploadedTextures.has(tex)) {
+          uploadedTextures.add(tex);
+          renderer.initTexture(tex);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        drainingTextures = false;
+        if (!stageDisposed && startup === "idle" && readyTextures.length && !scene.userData.firstWater) {
+          void nextFrame().then(drainOneTexture);
+        }
+      });
+  };
+  if (quality.gameplay && !study) {
+    for (const entry of assetTextures) {
+      void entry.ready.then(() => {
+        if (stageDisposed || uploadedTextures.has(entry.texture)) return;
+        readyTextures.push(entry.texture);
+        if (startup === "idle") void nextFrame().then(drainOneTexture);
+      });
+    }
+  }
+
+  // Stage 0: While sim.worker generates the valley, compile the output pass,
+  // cached SkyDome LUT bake quad, and Sky dome mesh across separate rAFs.
+  if (quality.gameplay && !study) {
+    gpuQueue = gpuQueue
+      .then(async () => {
+        await nextFrame();
+        if (stageDisposed) return;
+        const t0 = performance.now();
+        outputDispose = await compileOutput(renderer);
+        if (performance.now() - t0 >= 14) slowCpu = true;
+        if (stageDisposed || startup !== "idle") return;
+        if (scene.userData.compileSky) {
+          await nextFrame();
+          if (stageDisposed || startup !== "idle") return;
+          const t1 = performance.now();
+          await scene.userData.compileSky(renderer);
+          skyCompiled = true;
+          if (performance.now() - t1 >= 14) slowCpu = true;
+        }
+        if (stageDisposed || startup !== "idle" || scene.userData.firstWater) return;
+        const skyDome = scene.userData.skyDome as THREE.Mesh | undefined;
+        if (skyDome && isRenderable(skyDome) && materialKeysFor(skyDome).some((k) => !compiledKeys.has(k))) {
+          await nextFrame();
+          if (stageDisposed || startup !== "idle" || scene.userData.firstWater) return;
+          const t2 = performance.now();
+          await compileSubset([skyDome]);
+          if (performance.now() - t2 >= 14) slowCpu = true;
+        }
+      })
+      .catch(() => {});
+  } else if (quality.gameplay) {
+    gpuQueue = gpuQueue
+      .then(async () => {
+        await nextFrame();
+        if (stageDisposed) return;
+        outputDispose = await compileOutput(renderer);
+      })
+      .catch(() => {});
+  }
+
   async function prepare() {
     startup = "warming";
     // Keep the browser from waiting on an unfinished swap chain while
@@ -291,127 +442,164 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     canvas.style.visibility = "hidden";
     try {
       await scene.userData.beforeFirstFrame?.();
-      await Promise.all([scene.userData.landDetailReady, scene.userData.rangesReady]);
+      // Finish any in-flight Stage 0 compile or texture upload cleanly before touching layers.
+      await gpuQueue;
+      let lastFrameAt = performance.now();
+      let sliceStart = lastFrameAt;
+      const yieldCompileFrame = async () => {
+        await nextFrame();
+        const now = performance.now();
+        if (now - lastFrameAt > 24) slowCpu = true;
+        lastFrameAt = sliceStart = now;
+      };
+      const yieldIfNeeded = async (budget = 7) => {
+        if (study) return;
+        if (slowCpu || performance.now() - sliceStart >= budget) {
+          await yieldCompileFrame();
+        }
+      };
+
+      // Stage 1: While land tiles (4 workers) and ranges.worker build off-thread, compile
+      // already-final non-terrain, non-culled objects (Water, Mist, Homes, Crops, Smoke, Dams)
+      // with zero main-thread contention against createMarkers / studyLand / gradeFarms.
+      const workersReady = Promise.all([scene.userData.landDetailReady, scene.userData.rangesReady]);
+      let workersDone = false;
+      void workersReady.then(
+        () => { workersDone = true; },
+        () => { workersDone = true; },
+      );
+      if (!study && !workersDone) {
+        await yieldCompileFrame();
+        const earlyPending = new Set(compiledKeys);
+        const earlyLight: (THREE.Mesh | THREE.Sprite | THREE.Line)[] = [];
+        const earlyHeavy: (THREE.Mesh | THREE.Sprite | THREE.Line)[] = [];
+        scene.traverseVisible((obj) => {
+          if (!isRenderable(obj) || isTerrainOrDeferred(obj)) return;
+          const keys = materialKeysFor(obj);
+          if (!keys.some((k) => !earlyPending.has(k))) return;
+          for (const k of keys) earlyPending.add(k);
+          if (isHeavyTarget(obj)) earlyHeavy.push(obj);
+          else earlyLight.push(obj);
+        });
+        let earlyBatch = slowCpu ? 1 : 2;
+        for (let i = 0; i < earlyLight.length && !workersDone && !stageDisposed; ) {
+          await yieldIfNeeded(6);
+          if (workersDone || stageDisposed) break;
+          const count = Math.min(earlyBatch, earlyLight.length - i);
+          const t0 = performance.now();
+          await compileSubset(earlyLight.slice(i, i + count));
+          i += count;
+          const dt = performance.now() - t0;
+          if (dt >= 10) {
+            slowCpu = true;
+            earlyBatch = 1;
+          } else if (!slowCpu && earlyBatch < 3) {
+            earlyBatch = Math.min(3, earlyBatch + 1);
+          }
+        }
+        for (const obj of earlyHeavy) {
+          if (workersDone || stageDisposed) break;
+          await yieldIfNeeded(6);
+          if (workersDone || stageDisposed) break;
+          const t0 = performance.now();
+          await compileSubset([obj]);
+          if (performance.now() - t0 >= 12) slowCpu = true;
+        }
+        // Also drain any decoded surface JPEGs while workers still finish.
+        while (!workersDone && !stageDisposed && readyTextures.length) {
+          const tex = readyTextures.shift()!;
+          if (tex.image && !uploadedTextures.has(tex)) {
+            uploadedTextures.add(tex);
+            renderer.initTexture(tex);
+            await yieldIfNeeded(5);
+          }
+        }
+      }
+
+      await workersReady;
       scene.userData.clearSites?.();
       await allocated?.scanAsync?.(study ? yieldTask : nextFrame);
       if (!allocated?.scanAsync) allocated?.scan();
-      if (!study) await nextFrame();
-      if (output) await output;
-      // Ensure every valley surface map and procedural tile is decoded before compilation & bakes.
-      await assetsReady;
+      sliceStart = lastFrameAt = performance.now();
+      await yieldIfNeeded(6);
+      // Decouple shader compilation from JPEG downloads: Three r187 compiles identical
+      // WGSL & GPURenderPipelines using 1x1 default textures while JPEGs finish in parallel.
       performance.mark("watershed-compiling");
-      const COMPILE_LAYER = 30;
       const lights: THREE.Light[] = [];
       let shadowProbe: THREE.Object3D | undefined;
-      let slowCpu = false;
       if (!study) {
-        // Isolate unique-material targets on an unused layer (30) using the REAL camera
-        // (never camera.clone(), because Three r187 keys RenderContext & RenderObjects by
-        // camera instance!) so:
-        // 1. 100% of compiled RenderObjects stay hot in cache for renderer.render(scene, camera).
-        // 2. Lightweight materials compile in adaptive parallel batches (5 on fast CPUs, 1 on slow CPUs).
-        // 3. Heavy terrain/water shaders compile individually WITHOUT secretly compiling child RVT meshes.
-        const seenKeys = new Set<string>();
-        const lightTargets: THREE.Object3D[] = [];
-        const heavyTargets: THREE.Object3D[] = [];
+        const seenKeys = new Set(compiledKeys);
+        const lightTargets: (THREE.Mesh | THREE.Sprite | THREE.Line)[] = [];
+        const heavyTargets: (THREE.Mesh | THREE.Sprite | THREE.Line)[] = [];
         scene.traverseVisible((obj) => {
           if (obj instanceof THREE.Light) {
             lights.push(obj);
             return;
           }
-          if (!(obj instanceof THREE.Mesh || obj instanceof THREE.Sprite || obj instanceof THREE.Line)) return;
-          if (!obj.layers.test(camera.layers)) return;
-          if (obj instanceof THREE.Mesh && !obj.geometry?.attributes?.position) return;
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          const instKey = obj instanceof THREE.InstancedMesh ? (obj.instanceColor ? 2 : 1) : 0;
-          const fresh = mats.some((m) => m && !seenKeys.has(`${m.id}:${obj.receiveShadow ? 1 : 0}:${instKey}`));
-          if (!fresh) return;
-          for (const m of mats) if (m) seenKeys.add(`${m.id}:${obj.receiveShadow ? 1 : 0}:${instKey}`);
-          const isHeavy =
-            obj.name === "Land RVT" ||
-            obj.name === "Ranges RVT" ||
-            obj.name === "Ranges RVT Far" ||
-            (obj instanceof THREE.Mesh &&
-              (obj.geometry.hasAttribute("shoulder") ||
-                !!obj.geometry.userData?.horizon ||
-                obj.geometry.attributes.position.count >= 50000));
-          if (isHeavy) heavyTargets.push(obj);
-          else {
-            lightTargets.push(obj);
-            if (obj.receiveShadow && (!shadowProbe || (shadowProbe.frustumCulled && !obj.frustumCulled))) {
-              shadowProbe = obj;
-            }
+          if (!isRenderable(obj)) return;
+          const heavy = isHeavyTarget(obj);
+          if (!heavy && obj.receiveShadow && (!shadowProbe || (shadowProbe.frustumCulled && !obj.frustumCulled))) {
+            shadowProbe = obj;
           }
+          const keys = materialKeysFor(obj);
+          if (!keys.some((k) => !seenKeys.has(k))) return;
+          for (const k of keys) seenKeys.add(k);
+          if (heavy) heavyTargets.push(obj);
+          else lightTargets.push(obj);
         });
 
-        camera.updateMatrixWorld();
-        const prevCamMask = camera.layers.mask;
-        for (const l of lights) l.layers.enable(COMPILE_LAYER);
-        let lastFrameAt = performance.now();
-        const yieldCompileFrame = async () => {
-          await nextFrame();
-          const now = performance.now();
-          if (now - lastFrameAt > 24) slowCpu = true;
-          lastFrameAt = now;
-        };
-        const compileSubset = async (objs: THREE.Object3D[]) => {
-          const prevCulled = objs.map((o) => o.frustumCulled);
-          for (const o of objs) {
-            o.layers.enable(COMPILE_LAYER);
-            o.frustumCulled = false;
+        // Probe CPU/link speed with a 2-object batch (or 1 if Stage 0/1 already saw slow CPU):
+        // fast WebGPU CPUs ramp gradually up to 4 parallel pipelines; slow/throttled CPUs stay at 1 per frame.
+        let batchSize = slowCpu ? 1 : 2;
+        for (let i = 0; i < lightTargets.length; ) {
+          const batchStart = performance.now();
+          const count = Math.min(batchSize, lightTargets.length - i);
+          await compileSubset(lightTargets.slice(i, i + count));
+          i += count;
+          const elapsed = performance.now() - batchStart;
+          if (elapsed >= 10) {
+            slowCpu = true;
+            batchSize = 1;
+          } else if (!slowCpu && batchSize < 4) {
+            batchSize = Math.min(4, batchSize + 1);
           }
-          camera.layers.set(COMPILE_LAYER);
-          try {
-            await renderer.compileAsync(scene, camera);
-          } finally {
-            camera.layers.mask = prevCamMask;
-            for (let i = 0; i < objs.length; i++) {
-              objs[i].layers.disable(COMPILE_LAYER);
-              objs[i].frustumCulled = prevCulled[i];
-            }
+          if (i < lightTargets.length || heavyTargets.length) {
+            await yieldIfNeeded(6);
           }
-        };
-        try {
-          // Probe CPU/link speed with a 2-object batch: fast WebGPU CPUs ramp to 5 parallel
-          // pipelines; slow/throttled CPUs and WebGL2 drop to 1 per frame so builds stay < 16 ms.
-          let batchSize = 2;
-          for (let i = 0; i < lightTargets.length; ) {
-            const batchStart = performance.now();
-            const count = Math.min(batchSize, lightTargets.length - i);
-            await compileSubset(lightTargets.slice(i, i + count));
-            i += count;
-            const elapsed = performance.now() - batchStart;
-            if (elapsed >= 14) {
-              slowCpu = true;
-              batchSize = 1;
-            } else if (!slowCpu && batchSize < 5) {
-              batchSize = 5;
-            }
-            if (i < lightTargets.length || heavyTargets.length) {
-              await yieldCompileFrame();
-            }
-          }
-          // Compile heavy terrain & water meshes individually without child RVT coupling.
-          for (let i = 0; i < heavyTargets.length; i++) {
-            const heavyStart = performance.now();
-            await compileSubset([heavyTargets[i]]);
-            if (performance.now() - heavyStart >= 18) slowCpu = true;
-            if (i + 1 < heavyTargets.length || slowCpu) await yieldCompileFrame();
-          }
-        } finally {
-          camera.layers.mask = prevCamMask;
-          for (const l of lights) l.layers.disable(COMPILE_LAYER);
+        }
+        // Compile heavy terrain & water meshes individually without child RVT coupling.
+        for (let i = 0; i < heavyTargets.length; i++) {
+          const heavyStart = performance.now();
+          await compileSubset([heavyTargets[i]]);
+          if (performance.now() - heavyStart >= 12) slowCpu = true;
+          if (i + 1 < heavyTargets.length || slowCpu) await yieldIfNeeded(6);
         }
       } else {
         await renderer.compileAsync(scene, camera);
       }
-      if (!study) await nextFrame();
+      await yieldIfNeeded(7);
+      if (!skyCompiled && scene.userData.compileSky) {
+        await scene.userData.compileSky(renderer);
+        skyCompiled = true;
+        await yieldIfNeeded(7);
+      }
       performance.mark("watershed-shadows");
       await compileShadows(renderer, scene, sun, study ? undefined : nextFrame);
-      if (!study) await nextFrame();
+      await yieldIfNeeded(7);
       await scene.userData.compileTerrainBakes?.(renderer);
       performance.mark("watershed-compiled");
-      if (!study) await nextFrame();
+      // Ensure every valley JPEG & procedural tile is decoded and uploaded to the GPU
+      // (paced within budget for stragglers) BEFORE Sky LUT, RVT/SVT bakes, and Visible Frame 0.
+      await assetsReady;
+      sliceStart = lastFrameAt = performance.now();
+      for (const entry of assetTextures) {
+        if (!uploadedTextures.has(entry.texture) && entry.texture.image) {
+          uploadedTextures.add(entry.texture);
+          renderer.initTexture(entry.texture);
+          await yieldIfNeeded(5);
+        }
+      }
+      if (!study) await yieldIfNeeded(6);
       else await yieldTask();
       // Align camera to the opening descent pose before warming Sky LUT, SVT pages,
       // and culling so Visible Frame 0 hits warm caches with zero teleport re-bakes.
@@ -495,7 +683,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     } catch (error) {
       console.warn("Falling back to first-frame compilation", error);
     } finally {
-      if (output) void output.then(dispose => dispose?.());
+      outputDispose?.();
+      outputDispose = undefined;
       performance.mark("watershed-live");
       canvas.style.visibility = "";
       startup = "ready";

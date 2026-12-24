@@ -5,7 +5,15 @@
 import { generateTerrain } from "../terrain.ts";
 import { landscapeOf } from "../view/landscape.ts";
 import { grade, rawGrid } from "../view/gridData.ts";
-import { buildReliefRaw, dryAreaRaw, finishVariantRaw, refineRaw, type RawSurveyMesh } from "../view/surveyMesh.ts";
+import {
+  buildReliefRaw,
+  dryAreaRaw,
+  finishVariantRaw,
+  refineRaw,
+  type PreEvaluatedGeology,
+  type RawSurveyMesh,
+  type SmoothFields,
+} from "../view/surveyMesh.ts";
 import { size as n } from "./domain.ts";
 
 export interface PreparedSurveyBase {
@@ -54,9 +62,22 @@ export function prepareSurveyBase(
 }
 
 /** Survey Part 2: apply 1024² geology, cuts, normals, row reordering, and Morton-style triangle binning. */
-export function finishSurvey(prepared: PreparedSurveyBase, fine?: Float32Array) {
+export function finishSurvey(
+  prepared: PreparedSurveyBase,
+  fine?: Float32Array,
+  precomputed?: { fields?: SmoothFields; preEvaluated?: PreEvaluatedGeology },
+) {
   const { key, terrain, mask, refined } = prepared;
-  const rock = finishVariantRaw(key, refined, terrain, mask, fine ?? generateTerrain(1024, key), true, true);
+  const rock = finishVariantRaw(
+    key,
+    refined,
+    terrain,
+    mask,
+    fine ?? generateTerrain(1024, key),
+    true,
+    true,
+    precomputed,
+  );
   const pa = rock.position;
   const uva = rock.uv;
   const count = pa.length / 3;
@@ -118,14 +139,32 @@ export function finishSurvey(prepared: PreparedSurveyBase, fine?: Float32Array) 
     indices[j + 2] = to[faces[i + 2]];
     bins[k] += 3;
   }
+  const position = reorder(pa, 3);
+  // Precompute exact bounding sphere in sim.worker so main thread skips lazy 448k-vertex scan on warm render.
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < position.length; i += 3) {
+    const x = position[i], y = position[i + 1], z = position[i + 2];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  const cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5, cz = (minZ + maxZ) * 0.5;
+  let maxR2 = 0;
+  for (let i = 0; i < position.length; i += 3) {
+    const dx = position[i] - cx, dy = position[i + 1] - cy, dz = position[i + 2] - cz;
+    const r2 = dx * dx + dy * dy + dz * dz;
+    if (r2 > maxR2) maxR2 = r2;
+  }
   return {
     rows,
     indices,
-    position: reorder(pa, 3),
+    position,
     uv: reorder(uva, 2),
     normal: reorder(rock.normal, 3),
     exposure: reorder(rock.exposure, 1),
     shoulder: reorder(rock.shoulder, 1),
+    boundingSphere: [cx, cy, cz, Math.sqrt(maxR2)] as [number, number, number, number],
   };
 }
 

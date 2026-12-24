@@ -179,6 +179,7 @@ export function opening({ basin, key, bearing, elevation = .06 }: Valley, wind: 
     // the same wordmark that was painted by the HTML.
     title.classList.add("lit");
     performance.mark("watershed-clouds");
+    window.dispatchEvent(new Event("watershed-clouds"));
   }
   function reveal(elapsed: number, glide: number, onBackdropClear?: () => void) {
     // Fade only the wash. If the live frame beat the cloud worker,
@@ -197,7 +198,7 @@ export function opening({ basin, key, bearing, elevation = .06 }: Valley, wind: 
       const k = 1 - alpha(Math.min(1, arc / duration));
       backdrop.style.opacity = String(k);
       mist.style.opacity = String(1 - alpha(Math.min(1, arc / mistDuration)));
-      if (!cleared && k < 0.35) {
+      if (!cleared && k < 0.20) {
         cleared = true;
         window.dispatchEvent(new Event("watershed-clear"));
       }

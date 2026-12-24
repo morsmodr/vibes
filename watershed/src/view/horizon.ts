@@ -14,16 +14,33 @@ export function rangeNoise(key: number) {
   };
 }
 
-// The country around the map is the same landform, evaluated past its edge.
-// What runoff added at the rim is averaged over a widening stretch of the
-// rim and fades with distance, so no single cell is ever drawn outwards.
-export function surroundings(key: number, basin: boolean, edge: Float32Array, n: number) {
-  const land = landform(key), half = (n - 1) / 2;
+/** Precompute landform(key) [min, max] on the 128² calibration grid (16 bytes) to avoid repeating 16,384 octaves in ranges.worker. */
+export function computeLandRange(key: number): [number, number] {
+  const land = landform(key);
   let min = Infinity, max = -Infinity;
   for (let j = 0; j < 128; j++) for (let i = 0; i < 128; i++) {
     const v = land(i / 128, j / 128);
-    min = Math.min(min, v);
-    max = Math.max(max, v);
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  return [min, max];
+}
+
+// The country around the map is the same landform, evaluated past its edge.
+// What runoff added at the rim is averaged over a widening stretch of the
+// rim and fades with distance, so no single cell is ever drawn outwards.
+export function surroundings(key: number, basin: boolean, edge: Float32Array, n: number, landRange?: readonly [number, number]) {
+  const land = landform(key), half = (n - 1) / 2;
+  let min: number, max: number;
+  if (landRange) {
+    [min, max] = landRange;
+  } else {
+    min = Infinity; max = -Infinity;
+    for (let j = 0; j < 128; j++) for (let i = 0; i < 128; i++) {
+      const v = land(i / 128, j / 128);
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
   }
   const base = (x: number, z: number) => {
     const t = Math.max(0, (land((x + half) / n, (z + half) / n) - min) / (max - min));
@@ -54,8 +71,8 @@ export function surroundings(key: number, basin: boolean, edge: Float32Array, n:
 }
 
 // Both resolutions sample the same folds, without loading the renderer in the worker.
-export function horizon({ key, basin, bearing, balance, warmth }: Omit<Valley, "pitch">, heights: Float32Array, n: number, edge = heights) {
-  const near = surroundings(key, basin, edge, n);
+export function horizon({ key, basin, bearing, balance, warmth }: Omit<Valley, "pitch">, heights: Float32Array, n: number, edge = heights, landRange?: readonly [number, number]) {
+  const near = surroundings(key, basin, edge, n, landRange);
   const saddle = bearing * 585;
   const noise = rangeNoise(key);
   // The relief under the headwaters gives each catchment its own skyline.

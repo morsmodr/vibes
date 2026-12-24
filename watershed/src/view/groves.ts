@@ -9,8 +9,9 @@ import { seededRandom } from "../random.ts";
 import { plantBreeze } from "./wind.ts";
 import { clock, daylight, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { basin, key } from "./place.ts";
-import { indexTrees, indexTreesAsync } from "./reflection.ts";
+import { indexTrees, indexTreesAsync, restoreCanopyData } from "./reflection.ts";
 import { scatter } from "./stone.ts";
+import type { InstancedBatchData } from "../engine/scenePrepCache.ts";
 
 // Four cutouts for a spray of needles or a leafy branch. Mipmaps merge
 // the small gaps in the canopy before individual leaves become subpixel.
@@ -136,6 +137,68 @@ function tree(low = false, lod = false) {
   return geometry;
 }
 
+export function* grovesFromCache(
+  n: number,
+  data: { trees: InstancedBatchData; scrub: InstancedBatchData; canopy: Uint8Array },
+) {
+  const material = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide, alphaTest: detailed && mode!=="stone" ? .26 : .29 });
+  material.userData.fastShadow = true;
+  const flex = attribute("flex", "vec2");
+  const exposure = texture(habitat, positionLocal.xz.div(n).add(.5)).level(float(0)).a;
+  const air = plantBreeze(positionLocal.xz, clock, storm, flex.y);
+  const bend = air.mul(flex.x).mul(exposure.mul(2.65).add(.86));
+  const movement = varying(bend.length().mul(5).min(1));
+  material.positionNode = positionLocal.add(vec3(bend.x, 0, bend.y));
+  const leaves = yield* foliageAsync();
+  surfaces.set(material, { kind: "tree", leaves: leaves.image });
+  const spray = texture(leaves);
+  material.opacityNode = spray.a;
+  material.colorNode = attribute("color", "vec3").mul(spray.r).mul(groundLight).mul(storm.mul(-0.22).add(1));
+  material.emissiveNode = attribute("color", "vec3").r.pow(2)
+    .mul(basin ? vec3(0.055, 0.052, 0.009) : vec3(0.035, 0.051, 0.022))
+    .mul(spray.r).mul(daylight.mul(sunshine).mul(movement.mul(2.7).add(1.6)).add(.24))
+    .add(attribute("color", "vec3").mul(spray.r).mul(vec3(.025, .039, .023))
+      .mul(movement.mul(1.2).add(.48)).mul(storm.mul(-.65).add(1)));
+
+  const treeCount = data.trees.ids.length;
+  const mesh = new THREE.InstancedMesh(tree(), material, Math.max(1, treeCount));
+  mesh.name = "Standing trees";
+  if (detailed && mode !== "stone") {
+    mesh.userData.lodGeometry = tree(false, true);
+    mesh.userData.lodPx = basin ? 14 : 18;
+    mesh.userData.lodPxCinematic = basin ? 6 : 7;
+  }
+  (mesh.instanceMatrix.array as Float32Array).set(data.trees.matrices);
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(treeCount ? data.trees.colors.slice() : new Float32Array(3), 3);
+  mesh.instanceColor.needsUpdate = true;
+
+  const scrubCount = data.scrub.ids.length;
+  const brush = new THREE.InstancedMesh(tree(true), material, Math.max(1, scrubCount));
+  brush.name = "Scrub";
+  (brush.instanceMatrix.array as Float32Array).set(data.scrub.matrices);
+  brush.instanceMatrix.needsUpdate = true;
+  brush.instanceColor = new THREE.InstancedBufferAttribute(scrubCount ? data.scrub.colors.slice() : new Float32Array(3), 3);
+  brush.instanceColor.needsUpdate = true;
+  yield;
+
+  const treeIds = Array.from(data.trees.ids);
+  const scrubIds = Array.from(data.scrub.ids);
+  const trees = scatter(mesh, treeIds, n), shrubs = scatter(brush, scrubIds, n);
+  brush.castShadow = false;
+  restoreCanopyData(data.canopy);
+  return {
+    mesh, brush,
+    treeIds, scrubIds,
+    patch(rect: Rect) {
+      const before = mesh.count;
+      trees.patch(rect);
+      if (mesh.count !== before) indexTrees(mesh);
+      shrubs.patch(rect);
+    },
+  };
+}
+
 export function* grovesAsync(n: number, cell: number, heights: Float32Array, depth: Float32Array,
   distance: Float32Array, surface: Float32Array) {
   const material = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide, alphaTest: detailed && mode!=="stone" ? .26 : .29 });
@@ -223,6 +286,7 @@ export function* grovesAsync(n: number, cell: number, heights: Float32Array, dep
   yield* indexTreesAsync(mesh);
   return {
     mesh, brush,
+    treeIds: indices, scrubIds: thickets,
     patch(rect: Rect) {
       const before = mesh.count;
       trees.patch(rect);

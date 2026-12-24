@@ -1,11 +1,13 @@
 import { basinRim } from "./basinRim.ts";
-import { Vector3 } from "three/src/math/Vector3.js";
+import { riverbedMask, valleyFloor } from "./downstreamFloor.ts";
 import { riverCell } from "./framing.ts";
-import { fitHomes } from "./landing.ts";
+import { fitHomes, type Vec3 } from "./landing.ts";
 import { lightPalette, optics, soilPalette, sandstonePixels, sectionHeight } from "./materials.ts";
+import { adoptRivers, type Rivers } from "./threads.ts";
 import { silhouettes } from "./woodland.ts";
 import { horizon } from "./horizon.ts";
 import { seededRandom } from "../random.ts";
+import type { Outlet } from "../reach/outfalls.ts";
 
 import { course, eyeAt, type Course, type Frame, type Surface, type Valley } from "./approach.ts";
 
@@ -18,10 +20,10 @@ export function survey({ heights, homes, frame, landmarks }: Surface & { frame: 
   const ground = (x: number, z: number) => heights[index(z) * n + index(x)];
   const at = riverCell(n, focus.x, depth);
   const x = at >= 0 ? at % n : focus.x, y = at >= 0 ? Math.floor(at / n) : focus.y;
-  const river = new Vector3((x - half) * cell, 29, (y - half) * cell);
-  const roofs = (homes ?? []).map(h => new Vector3((h.x - half) * cell,
-    heights[h.y * n + h.x] + 1.8, (h.y - half) * cell));
-  for (const p of landmarks ?? []) roofs.push(new Vector3(p.x, p.y, p.z));
+  const river: Vec3 = { x: (x - half) * cell, y: 29, z: (y - half) * cell };
+  const roofs: Vec3[] = (homes ?? []).map(h => ({ x: (h.x - half) * cell,
+    y: heights[h.y * n + h.x] + 1.8, z: (h.y - half) * cell }));
+  for (const p of landmarks ?? []) roofs.push({ x: p.x, y: p.y, z: p.z });
   const { eye, target } = fitHomes(river, roofs, ground, frame.cssWidth, frame.cssHeight,
     1 / Math.tan(27 * Math.PI / 180), -frame.inset);
   return course(eye, target);
@@ -231,11 +233,13 @@ export function prepareApproach(canvas: Canvas) {
         ground *= 1.-bare*.24*(1.-cut);
         ground += vec3(.17,.09,.044)*exposure*(.35+shine)*(.34+ledge+detail);
       }
+      vec2 q = world.xz/1024.+.5;
+      float outerRiver = texture(ranges,q).g * smoothstep(0.,.06,margin);
       float shore = max(soil.g,edge.a*1.35) + .044*detail;
       float bankLine = edge.b * (1.-smoothstep(.08,.55,shore));
       ground = mix(ground,ground*vec3(.73,1.04,.88),edge.g*.53);
       ground = mix(ground,vec3(.55,.49,.39)*(.62+.48*shine+detail*.18),bankLine*.69);
-      float channel = smoothstep(.05,.34,shore)*(1.-smoothstep(0.,.09,margin));
+      float channel = max(smoothstep(.05,.34,shore)*(1.-smoothstep(0.,.09,margin)), outerRiver);
       ground += vec3(.13,.09,.05)*smoothstep(.25,.59,shore)*shine;
       // Use the live refracted path length and absorption curve. At
       // survey distance the reflected sky is one broad moving facet.
@@ -243,7 +247,7 @@ export function prepareApproach(canvas: Canvas) {
       float wave = grain(ripples) + .32*grain(ripples*2.1+age*.17);
       vec3 reflectedRay = reflect(ray,normalize(vec3(.09*wave,1.,.068*detail)));
       float cosine = clamp(-ray.y+.07*wave,0.,1.);
-      float path = edge.a / (.6*sqrt(mix(1.,cosine*cosine,${optics.indexSquared})));
+      float path = max(edge.a, outerRiver * 1.35) / (.6*sqrt(mix(1.,cosine*cosine,${optics.indexSquared})));
       float deep = smoothstep(${optics.shallow},${optics.deep},path+wave*.16);
       vec3 body = mix(shallows,deepWater,deep)*(.66+.79*shine);
       // Even a sheltered reach reflects the cool sky above the warm horizon.
@@ -272,7 +276,6 @@ export function prepareApproach(canvas: Canvas) {
       vec3 haze = basin ? vec3(.81,.537,.364) : vec3(.56,.665,.79);
       // Filter the distant normals over two samples to soften the
       // coarse survey mesh. Keep the live sun direction across the seam.
-      vec2 q = world.xz/1024.+.5;
       float dx = textureOffset(ranges,q,ivec2(-1,0)).r-textureOffset(ranges,q,ivec2(1,0)).r;
       float dz = textureOffset(ranges,q,ivec2(0,-1)).r-textureOffset(ranges,q,ivec2(0,1)).r;
       vec3 normal = normalize(vec3(dx,12.8/170.,dz));
@@ -378,18 +381,35 @@ export function approach(canvas: Canvas, frame: Frame, valley: Valley, { heights
   }
   const { ridgeHeight, noise } = horizon(valley, heights, n);
   const size = 160;
-  const ridges = new Uint8ClampedArray(size * size);
-  function fillRidges(rim?: ReturnType<typeof basinRim>) {
-    for (let i = 0; i < ridges.length; i++) {
+  // RG8 outer ranges texture: R = carved elevation, G = extended downstream river mask.
+  const ridges = new Uint8ClampedArray(size * size * 2);
+  const dummyBanks = new Uint8Array(1);
+  const bedScratch = new Float32Array(1);
+  function fillRidges(rim?: ReturnType<typeof basinRim>, outlets?: Outlet[], outer?: Float32Array, rivers?: Rivers) {
+    const hasFlow = !!(outlets && outer && rivers);
+    if (hasFlow) adoptRivers(outlets, outer, rivers);
+    for (let i = 0; i < size * size; i++) {
       const x = (i % size + .5 - size / 2) * 1024 / size;
       const z = (Math.floor(i / size) + .5 - size / 2) * 1024 / size;
       const d = Math.max(Math.abs(x), Math.abs(z)) - 127.5;
-      if (d <= 0) continue;
-      const h = ridgeHeight(x, z, d);
-      ridges[i] = (rim ? rim(x, z, h, 0) : h) * 255 / 170;
+      if (d <= 0) {
+        ridges[2 * i] = 0;
+        ridges[2 * i + 1] = 0;
+        continue;
+      }
+      let h = ridgeHeight(x, z, d);
+      if (rim) h = rim(x, z, h, 0);
+      let waterMask = 0;
+      if (hasFlow) {
+        bedScratch[0] = -1e9;
+        h = valleyFloor(outlets, x, z, h, dummyBanks, 0, bedScratch);
+        if (bedScratch[0] > -1e8) waterMask = riverbedMask(bedScratch[0], h);
+      }
+      ridges[2 * i] = h * 255 / 170;
+      ridges[2 * i + 1] = waterMask * 255;
     }
   }
-  // No visible draw until wet(). Basin needs the settled survey first.
+  // Populate dry Alpine ridges immediately so the pre-water flyover shows peaks; Basin awaits settled rim in wet().
   if (!basin) fillRidges();
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     console.warn("Opening shader failed", gl.getProgramInfoLog(program));
@@ -408,7 +428,7 @@ export function approach(canvas: Canvas, frame: Frame, valley: Valley, { heights
   const uniform = (name: string) => gl.getUniformLocation(program, name);
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, size, size, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(ridges.buffer));
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, size, size, 0, gl.RG, gl.UNSIGNED_BYTE, new Uint8Array(ridges.buffer));
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -522,13 +542,13 @@ export function approach(canvas: Canvas, frame: Frame, valley: Valley, { heights
   }
   // The river changes two channels only. Keep the grid, ridge shadows,
   // seed and projection from the early pass, even on a delayed download.
-  function wet({ heights, depth, homes, frame, rim }: Surface & { frame: Frame }, course: Course) {
+  function wet({ heights, depth, homes, frame, rim, outlets, outer, rivers }: Surface & { frame: Frame }, course: Course) {
     route = course;
     if (!depth) return;
-    if (basin) {
-      fillRidges(rim && basinRim(127.5, noise, bearing, rim));
+    if (basin || (outlets && outer && rivers)) {
+      fillRidges(basin ? (rim && basinRim(127.5, noise, bearing, rim)) : undefined, outlets, outer, rivers);
       gl.activeTexture(gl.TEXTURE1);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, size, size, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(ridges.buffer));
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, size, size, gl.RG, gl.UNSIGNED_BYTE, new Uint8Array(ridges.buffer));
     }
     wetAt = performance.timeOrigin + performance.now() - start;
     const { cover, vertices } = silhouettes(valley, { heights, depth, homes });

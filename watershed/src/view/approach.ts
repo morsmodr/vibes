@@ -1,4 +1,6 @@
 import type { Rim } from "./basinRim.ts";
+import type { Outlet } from "../reach/outfalls.ts";
+import type { Rivers } from "./threads.ts";
 
 export type Valley = { key: number; basin: boolean; bearing: number; pitch: number; balance: number; warmth: number; elevation?: number };
 export type Frame = { width: number; height: number; inset: number; cssWidth: number; cssHeight: number; start: number };
@@ -41,4 +43,14 @@ export function eyeAt(ms: number, route: Course) {
 // The preview and the renderer receive the same settled grid. Key its
 // survey by identity so closing a valley also releases the profiles.
 export const rimByBed = new WeakMap<Float32Array, Rim>();
-export type Surface = { rim?: Rim; landmarks?: { x:number; y:number; z:number }[]; heights: Float32Array; depth?: Float32Array; homes?: { x: number; y: number }[] };
+export const riversByBed = new WeakMap<Float32Array, { outlets: Outlet[]; outer: Float32Array; rivers: Rivers }>();
+export type Surface = {
+  rim?: Rim;
+  outlets?: Outlet[];
+  outer?: Float32Array;
+  rivers?: Rivers;
+  landmarks?: { x: number; y: number; z: number }[];
+  heights: Float32Array;
+  depth?: Float32Array;
+  homes?: { x: number; y: number }[];
+};

@@ -29,8 +29,10 @@ export function createRanges(
   outlets?: Outlet[],
   sheet?: THREE.DataTexture,
   allocation?: Allocation,
-  landFiller?: { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial },
+  landFiller?: { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial } | (() => { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial } | undefined),
+  landRange?: readonly [number, number],
 ) {
+  const resolveLandFiller = () => (typeof landFiller === "function" ? landFiller() : landFiller);
   const half = (n - 1) * cell / 2;
   const edge: number[] = [];
   for (let i = 0; i < n - 1; i++) edge.push(i);
@@ -40,9 +42,11 @@ export function createRanges(
   const width = edge.length;
 
   const { rings, outerHalf } = layRings(n, cell, !!outerBed);
-  if (outerBed && outlets) surveyMouths(outlets, outerBed);
+  if (outerBed && outlets && !surveyed(outlets)) surveyMouths(outlets, outerBed);
   // The same array the water is drawn from, filled by its first frame.
-  const river = (sheet ?? filmSheet)?.image.data as Float32Array | undefined;
+  // Capture filmSheet synchronously before filmLand.ts's endLand() clears it.
+  const activeSheet = sheet ?? filmSheet;
+  const river = activeSheet?.image.data as Float32Array | undefined;
 
   const geometry = new THREE.BufferGeometry();
   geometry.userData.horizon = true;
@@ -92,6 +96,7 @@ export function createRanges(
             outlets: rim.outlets,
           }
         : undefined,
+      landRange,
       palette,
       withBuckets: !!allocation,
     };
@@ -107,13 +112,18 @@ export function createRanges(
     geometry.setAttribute("riverbed", new THREE.BufferAttribute(result.riverbed, 1));
     geometry.setAttribute("exposure", new THREE.BufferAttribute(result.exposure, 1));
     geometry.setIndex(new THREE.BufferAttribute(result.indices, 1));
+    if (result.boundingSphere) {
+      const [cx, cy, cz, r] = result.boundingSphere;
+      geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), r);
+    }
     const survey = outlets && surveyed(outlets);
     if (survey && result.banks && result.washes) {
       survey.banks = result.banks;
       survey.washes = result.washes;
     }
     built = true;
-    patch();
+    // Initial applyBuilt matches worker heights/bucketData already; skip redundant 570k-index refreshBounds.
+    patch(true);
     initCullingAndRvt(result.bucketData);
   }
 
@@ -226,7 +236,7 @@ export function createRanges(
 
   // Only the shared row follows editing. Copy its normals too so grazing
   // light cannot trace a square, and leave the rest of the range untouched.
-  function patch() {
+  function patch(initial = false) {
     if (!built || !posAttr || !colorAttr || !normalAttr) return;
     for (let j = 0; j < width; j++) {
       const i = edge[j];
@@ -238,7 +248,7 @@ export function createRanges(
       attr.addUpdateRange(0, width * 3);
       attr.needsUpdate = true;
     }
-    rangesCulleBoundsDirty = true;
+    if (!initial) rangesCulleBoundsDirty = true;
     rangesRvt?.invalidate();
   }
   // Carry the same wet soil a short distance past the simulated edge.
@@ -255,25 +265,28 @@ export function createRanges(
   let rangeBakeMat: THREE.NodeMaterial | undefined;
   let rangesRvtMat: THREE.MeshStandardNodeMaterial | undefined;
   let rangesCulleBoundsDirty = false;
-  if (allocation) {
-    rangesRvt = createTerrainRvtCache([
-      { halfExtent: 512, resolution: 2048 },
-      { halfExtent: outerHalf, resolution: 1024 },
-    ]);
-    // The cache holds gravel pigment. Apply the same live darkening on
-    // both sides of the culling split without rebaking during play.
-    const submerged = sampleSubmerged(sheet ?? filmSheet, attribute("riverbed", "float"));
-    const liveWet = soaked(damp.r, submerged, beyond);
-    rangesRvtMat = createRangesRvtMaterial(rangesRvt, liveWet, grit());
-    rangeBakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), damp.g, beyond, undefined, sheet));
-    allocation.onDispose(() => {
-      rangesRvt?.dispose();
-      rangeBakeMat?.dispose();
-    });
-  }
 
   function initCullingAndRvt(sorted?: CompactedBucketData) {
-    if (!sorted || !allocation || !rangesRvt || !rangeBakeMat || !rangesRvtMat) return;
+    if (!sorted || !allocation) return;
+    // Defer RVT cache and heavy TSL bake/read graph construction until ranges.worker completes
+    // so synchronous createLand() on terrain arrival stays lightweight.
+    if (!rangesRvt) {
+      rangesRvt = createTerrainRvtCache([
+        { halfExtent: 512, resolution: 2048 },
+        { halfExtent: outerHalf, resolution: 1024 },
+      ]);
+      // The cache holds gravel pigment. Apply the same live darkening on
+      // both sides of the culling split without rebaking during play.
+      const submerged = sampleSubmerged(activeSheet, attribute("riverbed", "float"));
+      const liveWet = soaked(damp.r, submerged, beyond);
+      rangesRvtMat = createRangesRvtMaterial(rangesRvt, liveWet, grit());
+      rangeBakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), damp.g, beyond, undefined, activeSheet));
+      allocation.onDispose(() => {
+        rangesRvt?.dispose();
+        rangeBakeMat?.dispose();
+      });
+    }
+    if (!rangeBakeMat || !rangesRvtMat) return;
     const culler = new CompactedMeshIndex(
       geometry,
       RANGES_BUCKETS,
@@ -337,7 +350,7 @@ export function createRanges(
         mesh,
         rangeBakeMat!,
         () => culler.showAll(geometry),
-        landFiller,
+        resolveLandFiller(),
         stepOnly ? 1 : Infinity,
       ) > 0;
     });
@@ -377,7 +390,7 @@ export function createRanges(
     invalidateRvt: () => rangesRvt?.invalidate(),
     compileBake: async (renderer: THREE.WebGPURenderer) => {
       if (readyPromise) await readyPromise;
-      if (rangesRvt && rangeBakeMat) await rangesRvt.compileBake(renderer, mesh, rangeBakeMat, landFiller);
+      if (rangesRvt && rangeBakeMat) await rangesRvt.compileBake(renderer, mesh, rangeBakeMat, resolveLandFiller());
     },
   };
 }

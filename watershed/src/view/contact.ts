@@ -57,6 +57,12 @@ export function contacts(n: number, cell: number) {
   }
   return {
     map,
+    copyData: () => data.slice(),
+    restore(src: Uint8Array, totalCount: number) {
+      data.set(src);
+      count = totalCount;
+      map.needsUpdate = true;
+    },
     *updateAsync(trees: THREE.InstancedMesh, brush: THREE.InstancedMesh, stones: THREE.InstancedMesh) {
       if (count === trees.count + brush.count + stones.count) return;
       count = trees.count + brush.count + stones.count;

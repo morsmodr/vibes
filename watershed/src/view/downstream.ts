@@ -88,7 +88,8 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
   // A flood can move the main flow to a different mouth. Switch only
   // when the new weir has appreciably more head, or the old one dries.
   // Update only the distant rows. The seam always reads its own cells.
-  let placed = false, draped = false;
+  // If sim.worker already settled mouths before extendWater ran, rows already sit on final channels.
+  let placed = settled(outlets), draped = false;
   // The country falls away from the solver's floor in places. Lay the sheet
   // over the drawn land there, so a flood never hangs in the air, and let its
   // far shore soak away unevenly. In steps, because it runs while loading.

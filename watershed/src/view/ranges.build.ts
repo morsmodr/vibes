@@ -36,6 +36,7 @@ export interface RangesBuildInput {
   // The traced rivers, when the outlets have crossed to another thread.
   rivers?: Rivers;
   rim?: Rim;
+  landRange?: readonly [number, number];
   palette: RangesPalette;
   withBuckets: boolean;
 }
@@ -47,6 +48,7 @@ export interface RangesBuildOutput {
   riverbed: Float32Array;
   exposure: Float32Array;
   indices: Uint16Array | Uint32Array;
+  boundingSphere?: [number, number, number, number];
   bucketData?: CompactedBucketData;
   // For the water: how far each margin cell lies from a river, and which rivers are dry.
   banks?: Float32Array;
@@ -105,7 +107,7 @@ export function layRings(n: number, cell: number, hasOuterBed: boolean) {
 }
 
 export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void, RangesBuildOutput, void> {
-  const { n, cell, key, basin, bearing, balance, warmth, heights, outerBed, original, outlets, rivers, rim, palette, withBuckets } = input;
+  const { n, cell, key, basin, bearing, balance, warmth, heights, outerBed, original, outlets, rivers, rim, landRange, palette, withBuckets } = input;
   const half = (n - 1) * cell / 2;
   const width = 4 * (n - 1);
 
@@ -118,7 +120,7 @@ export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void
   const survey = outlets && surveyed(outlets);
   const margin = outerBed && outlets ? throat(outlets, outerBed) : undefined;
 
-  const { noise, ridgeHeight } = horizon({ key, basin, bearing, balance, warmth }, original ?? heights, n, heights);
+  const { noise, ridgeHeight } = horizon({ key, basin, bearing, balance, warmth }, original ?? heights, n, heights, landRange);
   const model = rim ? basinRim(half, noise, bearing, rim) : undefined;
   const budget = Math.max(count, 96000);
   const capacity = model ? budget + 32000 : budget;
@@ -339,6 +341,24 @@ export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void
   }
   yield;
 
+  // Precompute exact bounding sphere off-thread so main thread skips lazy 96k-vertex scan on warm render.
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < finalPos.length; i += 3) {
+    const x = finalPos[i], y = finalPos[i + 1], z = finalPos[i + 2];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  const cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5, cz = (minZ + maxZ) * 0.5;
+  let maxR2 = 0;
+  for (let i = 0; i < finalPos.length; i += 3) {
+    const dx = finalPos[i] - cx, dy = finalPos[i + 1] - cy, dz = finalPos[i + 2] - cz;
+    const r2 = dx * dx + dy * dy + dz * dz;
+    if (r2 > maxR2) maxR2 = r2;
+  }
+  const boundingSphere: [number, number, number, number] = [cx, cy, cz, Math.sqrt(maxR2)];
+
   const bucketData = withBuckets
     ? buildRangesBuckets(finalPos, finalNormal, finalIndices, half, basin)
     : undefined;
@@ -350,6 +370,7 @@ export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void
     riverbed: finalRiverbed,
     exposure: finalExposure,
     indices: finalIndices,
+    boundingSphere,
     bucketData,
     banks: survey?.banks,
     washes: survey?.washes,

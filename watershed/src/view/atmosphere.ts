@@ -209,6 +209,7 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
       }
       return skyCache.update(renderer, clock.value, storm.value, clearing.value, sky, camera.position, cinematic);
     };
+    scene.userData.compileSky = (renderer: THREE.WebGPURenderer) => skyCache.compile(renderer);
     scene.userData.invalidateSky = () => skyCache.invalidate();
     scene.userData.disposeSky = () => skyCache.dispose();
   }
@@ -216,6 +217,7 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
   const dome = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), material);
   dome.frustumCulled = false;
   dome.renderOrder = 1000;
+  scene.userData.skyDome = dome;
   scene.add(dome);
   const delta = positionWorld.sub(cameraPosition);
   const ray = normalize(delta);

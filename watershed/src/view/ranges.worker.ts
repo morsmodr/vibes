@@ -87,6 +87,7 @@ async function receive({ data }: MessageEvent<RangesBuildInput>) {
         riverbed: built.riverbed.slice(),
         exposure: built.exposure.slice(),
         indices: built.indices.slice(),
+        boundingSphere: built.boundingSphere?.slice() as [number, number, number, number] | undefined,
         bucketData: built.bucketData
           ? { buckets: built.bucketData.buckets, sourceIndices: built.bucketData.sourceIndices.slice() }
           : undefined,

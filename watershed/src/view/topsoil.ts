@@ -1,6 +1,7 @@
 import * as THREE from "three/webgpu";
 import { vec3 } from "three/tsl";
 import { loadImageIntoTexture, type rockSurface, type debris } from "./strata.ts";
+import { needSoilPbr } from "./startup.ts";
 import { wind } from "./light.ts";
 import { basin } from "./place.ts";
 import { physical } from "./studyMode.ts";
@@ -8,7 +9,7 @@ import type { Rect } from "../terrain.ts";
 
 // The physical material loads colour and roughness / height / occlusion together
 // asynchronously without top-level await so WebGPU init & simulation overlap downloads.
-function pendingLayer(name: string, neutralColorRgba: readonly [number, number, number, number]) {
+function pendingLayer(name: string, neutralColorRgba: readonly [number, number, number, number], active = true) {
   const color = new THREE.Texture();
   color.colorSpace = THREE.SRGBColorSpace;
   color.wrapS = color.wrapT = THREE.RepeatWrapping;
@@ -16,20 +17,33 @@ function pendingLayer(name: string, neutralColorRgba: readonly [number, number, 
   const rha = new THREE.Texture();
   rha.wrapS = rha.wrapT = THREE.RepeatWrapping;
   rha.flipY = false;
-  const ready = Promise.all([
-    loadImageIntoTexture(new URL(`./surfaces/${name}_color.jpg`, import.meta.url).href, color, neutralColorRgba),
-    loadImageIntoTexture(new URL(`./surfaces/${name}_rha.jpg`, import.meta.url).href, rha, [204, 128, 255, 255]),
-  ]).then(() => {});
-  return { color, rha, ready };
+  if (!active) {
+    const resolved = Promise.resolve();
+    return { color, rha, colorReady: resolved, rhaReady: resolved, ready: resolved, active: false };
+  }
+  const colorReady = loadImageIntoTexture(new URL(`./surfaces/${name}_color.jpg`, import.meta.url).href, color, neutralColorRgba);
+  const rhaReady = loadImageIntoTexture(new URL(`./surfaces/${name}_rha.jpg`, import.meta.url).href, rha, [204, 128, 255, 255]);
+  const ready = Promise.all([colorReady, rhaReady]).then(() => {});
+  return { color, rha, colorReady, rhaReady, ready, active: true };
 }
 // Neutral sRGB fallbacks cancel each layer's channel gains (to linear 1.0) if offline.
 const layers = physical
   ? [
-      pendingLayer(basin ? "cliff_side" : "marble_cliff_04", basin ? [130, 99, 79, 255] : [195, 163, 142, 255]),
-      pendingLayer(basin ? "aerial_ground_rock" : "aerial_grass_rock", basin ? [131, 108, 93, 255] : [118, 102, 54, 255]),
+      pendingLayer(basin ? "cliff_side" : "marble_cliff_04", basin ? [130, 99, 79, 255] : [195, 163, 142, 255], true),
+      pendingLayer(basin ? "aerial_ground_rock" : "aerial_grass_rock", basin ? [131, 108, 93, 255] : [118, 102, 54, 255], needSoilPbr),
     ]
   : null;
 const maps = layers ? layers.map(({ color, rha }) => ({ color, rha })) : null;
+export const topsoilTextures: readonly { texture: THREE.Texture; ready: Promise<void> }[] = layers
+  ? layers.flatMap((l) =>
+      l.active
+        ? [
+            { texture: l.color, ready: l.colorReady },
+            { texture: l.rha, ready: l.rhaReady },
+          ]
+        : [],
+    )
+  : [];
 export const topsoilReady: Promise<void> = layers
   ? Promise.all(layers.map((l) => l.ready)).then(() => {})
   : Promise.resolve();
@@ -69,6 +83,7 @@ export function* bakeHabitat(
   depth: Float32Array,
   trees: THREE.InstancedMesh,
   stones: THREE.InstancedMesh[],
+  prebaked?: { horizonRA: Uint8Array; moisture: Uint8Array; gb?: Uint8Array },
 ) {
   // Look upwind along the mean flow in wind.ts. The 12-cell halo of
   // the sky bake also bounds every lee affected by a changed bank.
@@ -106,23 +121,42 @@ export function* bakeHabitat(
     for (let z = Math.max(12, rect.y0 - 12); z < bottom; z++) horizonRow(z, left, right);
     habitat.needsUpdate = true;
   }
-  for (let z = 12; z < 244; z++) {
-    if (z % 8 === 0) yield;
-    horizonRow(z, 12, 244);
+  if (prebaked) {
+    for (let i = 0; i < h.length; i++) {
+      field[4 * i] = prebaked.horizonRA[2 * i];
+      field[4 * i + 3] = prebaked.horizonRA[2 * i + 1];
+    }
+    if (prebaked.gb) {
+      for (let i = 0; i < h.length; i++) {
+        field[4 * i + 1] = prebaked.gb[2 * i];
+        field[4 * i + 2] = prebaked.gb[2 * i + 1];
+      }
+    }
+    habitat.needsUpdate = true;
+  } else {
+    for (let z = 12; z < 244; z++) {
+      if (z % 8 === 0) yield;
+      horizonRow(z, 12, 244);
+    }
+    habitat.needsUpdate = true;
+    yield;
   }
-  habitat.needsUpdate = true;
-  yield;
   // Initial moisture drives placement only. Keep it independent of
   // changing topography and transient water during a flood.
-  const moisture = new Uint8Array(h.length);
-  for (let i = 0; i < h.length; i++) if (depth[i] > 0.05) moisture[i] = 255;
-  for (let j = 0; j < 2; j++)
-    for (let k = 0; k < h.length; k++) {
-      const i = j ? h.length - 1 - k : k,
-        step = j ? -1 : 1;
-      const horizontal = k % size ? moisture[i - step] : 0;
-      moisture[i] = Math.max(moisture[i], horizontal - 19, (moisture[i - size * step] || 0) - 19);
-    }
+  let moisture: Uint8Array;
+  if (prebaked) {
+    moisture = prebaked.moisture.slice();
+  } else {
+    moisture = new Uint8Array(h.length);
+    for (let i = 0; i < h.length; i++) if (depth[i] > 0.05) moisture[i] = 255;
+    for (let j = 0; j < 2; j++)
+      for (let k = 0; k < h.length; k++) {
+        const i = j ? h.length - 1 - k : k,
+          step = j ? -1 : 1;
+        const horizontal = k % size ? moisture[i - step] : 0;
+        moisture[i] = Math.max(moisture[i], horizontal - 19, (moisture[i - size * step] || 0) - 19);
+      }
+  }
   function stamp(
     mesh: THREE.InstancedMesh,
     start: number,
@@ -209,9 +243,13 @@ export function* bakeHabitat(
     }
     habitat.needsUpdate = true;
   }
-  yield;
-  // Always stamp tree footprints (channel B) before populate() reads canopy density.
-  yield* stampContacts(false);
-  yield;
+  if (prebaked?.gb) {
+    count = trees.count + stones.reduce((n, m) => n + m.count, 0);
+  } else {
+    yield;
+    // Always stamp tree footprints (channel B) before populate() reads canopy density.
+    yield* stampContacts(false);
+    yield;
+  }
   return { contacts, stampContacts, horizon, field, moisture };
 }

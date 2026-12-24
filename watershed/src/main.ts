@@ -28,6 +28,7 @@ import { createStage, SIZE } from "./view/stage.ts";
 import { viewShiftPx } from "./view/framing.ts";
 import { floatTexture, type Land } from "./view/studyLand.ts";
 import { createWater, currentTexture } from "./view/water.ts";
+import { adoptRivers } from "./view/threads.ts";
 import { createMarkers, type Markers } from "./view/markers.ts";
 import { createHomeFocus } from "./hud/focus.ts";
 
@@ -82,7 +83,13 @@ let starting = false,
 let plan: Plan = { site: null, raised: [] };
 let dams: ReturnType<typeof buildDam>[] = [];
 let buildingDams = false;
+let damsDone = false;
+let markersDone = false;
 let pendingGame: State | null = null;
+scene.userData.awaitSites = true;
+const markSitesPlaced = () => {
+  if (damsDone && markersDone) scene.userData.sitesPlaced = true;
+};
 let gameReceived = 0;
 let edits = 0; // terrain patches shown, for headless checks
 
@@ -268,6 +275,7 @@ function begin() {
 function fail() {
   if (failed) return;
   failed = true;
+  scene.userData.sitesPlaced = true;
   interactive = false;
   document.getElementById("targets")?.remove();
   simulation().worker.terminate();
@@ -358,9 +366,19 @@ function workerSim() {
   // Split heavy terrain/water/marker construction across 3 rAF frames without reordering messages.
   const queue: FromWorker[] = [];
   let busy = false;
+  let resolvePreloadedTiles: ((tiles: import("./view/terrainDetail.build.ts").Tiles | null) => void) | undefined;
   function handleMessage(msg: FromWorker) {
     if (failed) return;
-    if (msg.type === "failed") return fail();
+    if (msg.type === "failed") {
+      resolvePreloadedTiles?.(null);
+      resolvePreloadedTiles = undefined;
+      return fail();
+    }
+    if (msg.type === "tiles") {
+      resolvePreloadedTiles?.(msg.cachedTiles);
+      resolvePreloadedTiles = undefined;
+      return;
+    }
     if (msg.type === "water" && msg.step < timing.step) {
       send({ type: "buffer", buffer: msg.buffer }, [msg.buffer]);
       return;
@@ -368,10 +386,18 @@ function workerSim() {
     if (msg.type === "ground") {
       original = msg.heights;
     } else if (msg.type === "terrain") {
-      const { n, mesh, outer, outlets } = msg;
+      const { n, mesh, outer, outlets, rivers, plungeFeet, landRange, cachedTiles, tilesPending, cachedScenePrep } = msg;
       depthData = new Float32Array(n * n);
       const tex = (depthTex = floatTexture(n, depthData));
       terrain = msg.terrain;
+      if (rivers) adoptRivers(outlets, outer, rivers);
+      scene.userData.preloadedTiles = tilesPending
+        ? new Promise<import("./view/terrainDetail.build.ts").Tiles | null>((resolve) => {
+            resolvePreloadedTiles = resolve;
+          })
+        : cachedTiles;
+      scene.userData.preloadedScenePrep = cachedScenePrep;
+      scene.userData.landRange = landRange;
 
       // Both backends need the coupled depth at the bank and on the
       // outer apron. The smaller marker grid stops before the outlets.
@@ -384,6 +410,7 @@ function workerSim() {
       busy = true;
       scheduleFrame(() => {
         if (failed) return;
+        const t0 = performance.now();
         const water = createWater(
           width,
           CELL,
@@ -391,7 +418,7 @@ function workerSim() {
           (x, y) => textureLoad(depth, ivec2(x, y)).r,
           current.map,
           0,
-          outlets, detail?.waves, detail?.churn, wavesOn,
+          outlets, detail?.waves, detail?.churn, wavesOn, plungeFeet,
         );
         const updateTiles = wetTiles(water.geometry, width);
         updateWater = (frame) => {
@@ -399,17 +426,27 @@ function workerSim() {
           water.updateOutlets?.(frame.river);
         };
         scene.add(water);
-        scheduleFrame(() => {
+        const finishSetup = () => {
           if (failed) return;
+          const t1 = performance.now();
           markers = createMarkers(scene, camera, n, CELL, heightAt, (x, y) => textureLoad(tex, ivec2(x, y)).r);
           busy = false;
           const drain = () => {
             if (failed || busy || !queue.length) return;
-            handleMessage(queue.shift()!);
+            const s0 = performance.now();
+            while (!failed && !busy && queue.length) {
+              handleMessage(queue.shift()!);
+              if (performance.now() - s0 >= 5) break;
+            }
             if (!busy && queue.length) scheduleFrame(drain);
           };
-          if (queue.length) scheduleFrame(drain);
-        });
+          if (queue.length) {
+            if (performance.now() - t1 < 4) drain();
+            else scheduleFrame(drain);
+          }
+        };
+        if (performance.now() - t0 < 2.5) finishSetup();
+        else scheduleFrame(finishSetup);
       });
       return;
     } else if (msg.type === "patch") {
@@ -448,15 +485,28 @@ function workerSim() {
         depthData.set(frame.depth);
         if (!dams.length && !buildingDams) {
           buildingDams = true;
-          let i = 0;
-          const nextDam = () => {
-            if (failed || !terrain || !depthData) return;
-            if (i < level.sites.length) {
-              dams.push(buildDam(scene, level.sites[i++], terrain, depthData, current.data));
-              if (i < level.sites.length) scheduleFrame(nextDam);
-            }
-          };
-          scheduleFrame(nextDam);
+          if (!level.sites.length) {
+            damsDone = true;
+            markSitesPlaced();
+          } else {
+            let i = 0;
+            const nextDam = () => {
+              if (failed || !terrain || !depthData) return;
+              const d0 = performance.now();
+              while (i < level.sites.length) {
+                dams.push(buildDam(scene, level.sites[i++], terrain, depthData, current.data));
+                if (i < level.sites.length && performance.now() - d0 >= 5) {
+                  scheduleFrame(nextDam);
+                  return;
+                }
+              }
+              if (i >= level.sites.length) {
+                damsDone = true;
+                markSitesPlaced();
+              }
+            };
+            scheduleFrame(nextDam);
+          }
         }
         current.data.set(frame.current);
         current.map.needsUpdate = true;
@@ -486,6 +536,8 @@ function workerSim() {
             const ready = pendingGame;
             pendingGame = null;
             showGame(ready);
+            markersDone = true;
+            markSitesPlaced();
           };
           scheduleFrame(stepMarkers);
         }
@@ -503,6 +555,11 @@ function workerSim() {
     }
   }
   listen((msg) => {
+    if (msg.type === "tiles") {
+      resolvePreloadedTiles?.(msg.cachedTiles);
+      resolvePreloadedTiles = undefined;
+      return;
+    }
     if (busy || queue.length) {
       queue.push(msg);
       return;
@@ -537,7 +594,10 @@ const scheduleSurveyPersist = () => {
   // Persist cached survey inside sim.worker only after arrival flight completes
   // (during idle planning mode) so it never competes with cold load or flight.
   setTimeout(() => {
-    if (!failed) send({ type: "persist" });
+    if (!failed) {
+      send({ type: "persist" });
+      scene.userData.persistScenePrep?.();
+    }
   }, 1500);
 };
 if (document.documentElement.dataset.landed === "true") scheduleSurveyPersist();
@@ -569,6 +629,7 @@ window.addEventListener("pagehide", (e) => {
       }
     }
   });
+  scene.userData.disposeStage?.();
   scene.userData.allocation?.dispose?.();
   scene.userData.disposeSky?.();
   renderer.dispose();

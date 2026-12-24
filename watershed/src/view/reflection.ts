@@ -38,6 +38,15 @@ export function indexTrees(mesh: THREE.InstancedMesh) {
   while (!gen.next().done) {}
 }
 
+export function copyCanopyData(): Uint8Array<ArrayBuffer> {
+  return data.slice();
+}
+
+export function restoreCanopyData(src: Uint8Array) {
+  data.set(src);
+  canopy.needsUpdate = true;
+}
+
 type Scalar = THREE.Node<"float">;
 
 // Intersect the disturbed mirror ray with tapered firs or rounded

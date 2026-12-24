@@ -9,6 +9,7 @@ import { basin } from "./place.ts";
 import * as THREE from "three/webgpu";
 import { extendWater } from "./downstream.ts";
 import { plungeMist } from "./mist.ts";
+import type { PlungeFoot } from "./plungeFeet.ts";
 import { surveyed } from "./threads.ts";
 import { pad } from "../reach/domain.ts";
 import { attribute, clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, mix, normalize, positionLocal, positionWorld, pow, reflect, select, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
@@ -32,7 +33,7 @@ const palette = lightPalette(basin);
 
 export function createWater(n: number, cell: number, terrainTex: THREE.DataTexture, depthAt: DepthAt,
   current: THREE.DataTexture, apron = 12, outlets?: Outlet[], detail?: THREE.DataTexture, churn?: THREE.DataTexture,
-  wavesOn?: THREE.Node<"float">) {
+  wavesOn?: THREE.Node<"float">, precomputedFeet?: PlungeFoot[]) {
   const last = int(n - 1);
   const clampI = clamp as unknown as (v: IntNode, lo: IntNode, hi: IntNode) => IntNode; // the typings only allow floats
   const clampXY = (x: IntNode, y: IntNode) => [clampI(x, int(0), last), clampI(y, int(0), last)] as const;
@@ -450,7 +451,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     extend(depth, recorded);
     const bed = landed ? undefined : surveyed(outlets)?.bed;
     landed = true;
-    const spray = bed && plungeMist(n, bed, depth, terrainTex, depthAt);
+    const spray = bed && plungeMist(n, bed, depth, terrainTex, depthAt, precomputedFeet);
     if (spray) mesh.add(spray);
   });
   return Object.assign(mesh, { updateOutlets });

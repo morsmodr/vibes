@@ -121,16 +121,33 @@ export function valleyFloor(outlets: Outlet[], x: number, z: number, height: num
     const along = o.side < 2 ? z : x;
     const d = (o.side < 2 ? x : z) * (o.side % 2 ? 1 : -1) - edge;
     if (d <= 0) continue;
-    const { center, span, fall, end } = profile(o, d);
-    const beside = Math.abs(along - center) - span;
-    if (beside >= 70 || d >= end + 35) continue;
+    const co = course(o);
+    const { end } = co;
+    if (d >= end + 35) continue;
+    // Compute profile bounds and nearest bank in a single channelAt pass (eliminates 2x trig work).
     const shore = wobble(along, d);
+    const bankScale = 0.9 + 0.075 * shore;
+    let lo = Infinity, hi = -Infinity;
     let bank = Infinity, across = 0, width = 1, deep = 1.8;
-    for (let k = 0; k < course(o).channels.length; k++) {
+    const chCount = co.channels.length;
+    for (let k = 0; k < chCount; k++) {
       const c = channelAt(o, k, d);
-      const b = Math.abs(along - c.axis) - c.width * (0.9 + 0.075 * shore);
-      if (b < bank) { bank = b; across = Math.abs(along - c.axis); width = c.width; deep = c.deep; }
+      const cLo = c.axis - c.width - 8;
+      const cHi = c.axis + c.width + 8;
+      if (cLo < lo) lo = cLo;
+      if (cHi > hi) hi = cHi;
+      const dx = Math.abs(along - c.axis);
+      const b = dx - c.width * bankScale;
+      if (b < bank) { bank = b; across = dx; width = c.width; deep = c.deep; }
     }
+    const t = smoothstep(d, 2, 22), wide = smoothstep(d, 0, 4), first = o.first - half, last = o.last - half;
+    lo = Math.min(lerp(first, lo, t), lerp(first, Math.min(first, lo + 5), wide));
+    hi = Math.max(lerp(last, hi, t), lerp(last, Math.max(last, hi - 5), wide));
+    const span = ((hi - lo) / 2) * (d > end + 12 ? 0.001 : 1);
+    const center = (lo + hi) / 2;
+    const beside = Math.abs(along - center) - span;
+    if (beside >= 70) continue;
+    const fall = fallAt(o, d);
     const level = o.level - fall;
     // Record the resting waterline only within the rendered strip. The
     // smoothed floor will decide which shelves and islands sit above it.

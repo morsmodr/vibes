@@ -7,7 +7,8 @@ import * as THREE from "three/webgpu";
 import { Fn, If, Loop, Return, float, instanceIndex, max, select, storage, uint, vec3 } from "three/tsl";
 import type { Survey } from "../reach/survey.ts";
 import { TILE, joinTiles, type Tiles } from "./terrainDetail.build.ts";
-import { SVT_TILE_COUNT, type SvtTileIndex } from "../engine/svtIndex.ts";
+import { type SvtTileIndex } from "../engine/svtIndex.ts";
+import { isValidCachedTiles } from "../engine/tilesCache.ts";
 import { readCache } from "../engine/valleyCache.ts";
 import { SHADOW_LAYER, type Allocation } from "./allocate.ts";
 
@@ -74,53 +75,17 @@ function persistTilesOffThread(cacheKey: string, joined: Tiles) {
   else send();
 }
 
-function isValidCachedTiles(v: Tiles | null): v is Tiles {
-  if (!v) return false;
-  if (
-    !Number.isInteger(v.side) ||
-    v.side <= 0 ||
-    !Number.isInteger(v.versions) ||
-    v.versions <= 0 ||
-    !(v.indices instanceof Uint32Array) ||
-    !(v.starts instanceof Uint32Array) ||
-    !(v.lengths instanceof Uint32Array) ||
-    !(v.steepLengths instanceof Uint32Array) ||
-    !(v.errors instanceof Float32Array) ||
-    !(v.floor instanceof Float32Array) ||
-    !(v.ceiling instanceof Float32Array) ||
-    !v.svtIndex ||
-    !(v.svtIndex.packed instanceof Uint32Array) ||
-    !(v.svtIndex.tileStarts instanceof Uint32Array) ||
-    !(v.svtIndex.tileCounts instanceof Uint32Array)
-  ) return false;
-  const tileCount = v.side * v.side;
-  const totalSlots = tileCount * v.versions;
-  return (
-    v.indices.length > 0 &&
-    v.indices.length % 3 === 0 &&
-    v.starts.length === totalSlots &&
-    v.lengths.length === totalSlots &&
-    v.steepLengths.length === totalSlots &&
-    v.errors.length === totalSlots &&
-    v.floor.length === tileCount &&
-    v.ceiling.length === tileCount &&
-    v.svtIndex.packed.length > 0 &&
-    v.svtIndex.packed.length % 3 === 0 &&
-    v.svtIndex.tileStarts.length === SVT_TILE_COUNT &&
-    v.svtIndex.tileCounts.length === SVT_TILE_COUNT
-  );
-}
-
 /**
  * Kick off background worker tile simplification as soon as the survey arrives,
  * running in parallel with dry terrain, ranges, groves, and habitat setup.
- * Checks deterministic IndexedDB cache first for instant repeat visits.
+ * Uses preloadedTiles fetched off-thread by sim.worker when available (0 ms main-thread IDB).
  */
 export function startLandTiles(
   survey: Survey,
   n: number,
   seedKey?: number,
   onSnapshotDone?: () => void,
+  preloadedTiles?: Tiles | null | Promise<Tiles | null>,
 ): Promise<Tiles | null> {
   const begun = performance.now();
   const cacheKey = seedKey !== undefined ? `tiles:${seedKey}:${n}` : undefined;
@@ -132,8 +97,14 @@ export function startLandTiles(
   };
   return (async () => {
     try {
-      if (cacheKey) {
-        const cached = await readCache<Tiles>(cacheKey);
+      const preloaded = preloadedTiles !== undefined ? await preloadedTiles : undefined;
+      if (isValidCachedTiles(preloaded)) {
+        notifySnapshot();
+        performance.measure("land tiles", { start: begun, detail: { parts: 0, cached: true } });
+        return preloaded;
+      }
+      if (preloadedTiles === undefined && cacheKey) {
+        const cached = await readCache<Tiles>(cacheKey, 600);
         if (isValidCachedTiles(cached)) {
           notifySnapshot();
           performance.measure("land tiles", { start: begun, detail: { parts: 0, cached: true } });
@@ -288,7 +259,15 @@ export function landDetail(
     for (const [name, attribute] of Object.entries(full.attributes)) geometry.setAttribute(name, attribute);
     await maybeYield();
 
-    const caster = new THREE.Mesh(full, mesh.material);
+    // Use a 0-tap depth-only material on the SHADOW_LAYER-only land caster (copying only
+    // positionNode for exact wet-margin silhouettes) so Three r187 does not compile or execute
+    // the 44-tap PBR ground fragment graph inside the 4096² shadow pass.
+    const landMat = mesh.material as THREE.NodeMaterial;
+    const shadowMat = new THREE.MeshBasicNodeMaterial();
+    if (landMat instanceof THREE.NodeMaterial && landMat.positionNode) {
+      shadowMat.positionNode = landMat.positionNode;
+    }
+    const caster = new THREE.Mesh(full, shadowMat);
     caster.name = "Land shadow";
     caster.castShadow = true;
     caster.layers.set(SHADOW_LAYER);

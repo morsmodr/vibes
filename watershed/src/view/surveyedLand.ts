@@ -30,6 +30,10 @@ export function* surveyedLandAsync(source: THREE.BufferGeometry, mesh: Survey, n
     ["relief", relief, 1],
   ] as const)
     geometry.setAttribute(name, new THREE.BufferAttribute(data, stride, name === "penumbra"));
+  if (mesh.boundingSphere) {
+    const [cx, cy, cz, r] = mesh.boundingSphere;
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), r);
+  }
 
   const grid = source.attributes;
   const heights = grid.position.array,
@@ -104,6 +108,7 @@ export function* surveyedLandAsync(source: THREE.BufferGeometry, mesh: Survey, n
   function refresh(rect?: Rect, preserve = false) {
     const g = refreshGen(rect, preserve);
     while (!g.next().done) {}
+    if (rect && !preserve) geometry.boundingSphere = null;
   }
   yield* refreshGen();
   return { geometry, patch: refresh };

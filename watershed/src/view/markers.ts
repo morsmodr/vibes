@@ -45,33 +45,40 @@ function bagRing() {
   return mergeGeometries(parts);
 }
 
-// A broken reflection around the foot of the cottage. Share the light pattern,
-// but drape each one over the actual bank and water surface every frame.
-function lamplight() {
+// A broken reflection around the foot of the cottage. Paint lazily when a flood
+// warning or post-landing idle fires, using the final 256×256 backing canvas size
+// upfront so WebGPU never hits a dimension mismatch on texture upload.
+function createLazyLamplight() {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 256;
-  const c = canvas.getContext("2d")!;
-  c.translate(128, 128);
-  const glow = c.createRadialGradient(0, 0, 0, 0, 0, 128);
-  glow.addColorStop(0, "#fffad4");
-  glow.addColorStop(0.31, "#ffdc77ce");
-  glow.addColorStop(0.56, "#ffad3e78");
-  glow.addColorStop(1, "#ffa63600");
-  c.fillStyle = glow;
-  c.fillRect(-128, -128, 256, 256);
-  c.lineCap = "round";
-  c.strokeStyle = "#fff3b0";
-  for (let k = 0; k < 12; k++) {
-    const angle = k * 2.4;
-    c.globalAlpha = 1 - k / 15;
-    c.lineWidth = 7 - k * 0.37;
-    c.beginPath();
-    c.ellipse(0, 0, 44 + k * 5, 41 + k * 5, 0, angle, angle + 0.95 + 0.5 * Math.sin(k));
-    c.stroke();
-  }
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  return map;
+  let painted = false;
+  function ensure() {
+    if (painted) return;
+    painted = true;
+    const c = canvas.getContext("2d")!;
+    c.translate(128, 128);
+    const glow = c.createRadialGradient(0, 0, 0, 0, 0, 128);
+    glow.addColorStop(0, "#fffad4");
+    glow.addColorStop(0.31, "#ffdc77ce");
+    glow.addColorStop(0.56, "#ffad3e78");
+    glow.addColorStop(1, "#ffa63600");
+    c.fillStyle = glow;
+    c.fillRect(-128, -128, 256, 256);
+    c.lineCap = "round";
+    c.strokeStyle = "#fff3b0";
+    for (let k = 0; k < 12; k++) {
+      const angle = k * 2.4;
+      c.globalAlpha = 1 - k / 15;
+      c.lineWidth = 7 - k * 0.37;
+      c.beginPath();
+      c.ellipse(0, 0, 44 + k * 5, 41 + k * 5, 0, angle, angle + 0.95 + 0.5 * Math.sin(k));
+      c.stroke();
+    }
+    map.needsUpdate = true;
+  }
+  return { map, ensure };
 }
 
 // Live markers use the same vectors as planning. Keep them at display
@@ -106,7 +113,11 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
   const cropMaterial = primeCrops(scene, n, cell, depthAt);
 
   const markYard = markYards(n, cell, basin);
-  const cottage = village(key, basin), finishes = houseTexture(), bags = bagRing();
+  const cottage = village(key, basin), finishes = houseTexture();
+  // Defer building the 32-sphere merged sandbag ring until post-landing idle or first sandbag.
+  const emptyBagsGeo = new THREE.BufferGeometry();
+  let bagsGeo: THREE.BufferGeometry | undefined;
+  const ensureBags = () => (bagsGeo ??= bagRing());
   // Match gridGeometry's diagonal even on a freshly moved bank.
   function surface(u: number, v: number) {
     const i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
@@ -165,7 +176,15 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     return yaw;
   }
 
-  const lightMap = lamplight();
+  const { map: lightMap, ensure: ensureLightMap } = createLazyLamplight();
+  const warmIdleMarkers = () => {
+    setTimeout(() => {
+      ensureLightMap();
+      ensureBags();
+    }, 1800);
+  };
+  if (typeof document !== "undefined" && document.documentElement?.dataset?.landed === "true") warmIdleMarkers();
+  else if (typeof window !== "undefined") window.addEventListener("watershed-landed", warmIdleMarkers, { once: true });
   let smoke: ReturnType<typeof chimneySmoke>;
   const reach = 6;
   // Share one compiled MeshStandardNodeMaterial across all 5 homes (matching crops.ts)
@@ -208,6 +227,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
       if (light.value < 0.01) light.value = 0;
       reflection.visible = light.value > 0;
       if (!reflection.visible || !waterDepth) return;
+      ensureLightMap();
       reflection.material.opacity = light.value;
       let i = 0;
       for (let y = h.y - reach; y <= h.y + reach; y++) {
@@ -245,7 +265,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
     const house = new THREE.Mesh(site.shape, material);
     house.userData.homeState = state;
     house.userData.panes = { light, lamp };
-    const wall = new THREE.Mesh(bags, material);
+    const wall = new THREE.Mesh(emptyBagsGeo, material);
     wall.userData.homeState = state;
     wall.visible = false;
     wall.receiveShadow = true;
@@ -412,6 +432,7 @@ export function createMarkers(scene: THREE.Scene, camera: THREE.Camera, n: numbe
         // Show a placement only after the worker accepts it. Keep the bags
         // on the ground even when a later flood overtops the doorstep.
         if (h.sandbag && !site.wall.visible) {
+          if (site.wall.geometry === emptyBagsGeo) site.wall.geometry = ensureBags();
           site.wall.visible = true;
           site.placed = still.matches ? 0 : 1;
         }

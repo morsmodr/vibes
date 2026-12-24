@@ -35,6 +35,7 @@ export function riversOf(outlets: Outlet[]): Rivers | undefined {
   return survey && { threads: survey.threads, lift: survey.lift, mouths: outlets.map(mouthsOf) };
 }
 export function adoptRivers(outlets: Outlet[], bed: Float32Array, { threads, lift, mouths: own }: Rivers) {
+  if (surveys.get(outlets)?.settled) return;
   surveyMouths(outlets, bed);
   Object.assign(surveys.get(outlets)!, { threads, lift, settled: true });
   for (const [k, o] of outlets.entries()) mouths.set(o, own[k]);
