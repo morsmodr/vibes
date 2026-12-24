@@ -17,9 +17,9 @@ import type { InstancedBatchData } from "../engine/scenePrepCache.ts";
 // Four cutouts for a spray of needles or a leafy branch. Mipmaps merge
 // the small gaps in the canopy before individual leaves become subpixel.
 function* foliageAsync() {
-  // 512x512 per branch spray (4x linear / 16x area resolution) so needles and
-  // leaves stay razor-sharp on 1080p/4K displays without pixelated card cutouts.
-  const scale = 4;
+  // 256x256 per branch spray (1024x256 total): 3-6x oversampled even at max Retina zoom
+  // while cutting Canvas2D rasterization, GPU upload, mip generation, and RAM/VRAM by 4x (-7 MB).
+  const scale = 2;
   const canvas = document.createElement("canvas");
   canvas.width = 512 * scale;
   canvas.height = 128 * scale;
@@ -67,7 +67,7 @@ function* foliageAsync() {
   ctx.fillRect(0, 0, 8 * scale, 8 * scale); // solid wood at the trunk UV
   const map = new THREE.CanvasTexture(canvas);
   map.flipY = false;
-  map.anisotropy = 16;
+  map.anisotropy = 4;
   return map;
 }
 

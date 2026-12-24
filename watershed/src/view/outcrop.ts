@@ -21,6 +21,11 @@ import { basin } from "./place.ts";
 import { fractures } from "./stone.ts";
 import { rockSurface } from "./strata.ts";
 
+const webgpuCapable =
+  typeof navigator !== "undefined" &&
+  !!navigator.gpu &&
+  !(typeof location !== "undefined" && new URLSearchParams(location.search).has("cpu"));
+
 // Follow a fractured perimeter up through recessed courses. Adjacent
 // courses share a joint but split apart where the shale has worn away.
 export function block(seed: number, loose: boolean) {
@@ -49,7 +54,7 @@ export function block(seed: number, loose: boolean) {
         [0.95, 0.84],
         [1, 0.57],
       ];
-  const sides = loose ? 10 : 16;
+  const sides = loose ? (webgpuCapable ? 10 : 6) : (webgpuCapable ? 16 : 12);
   const p = Array.from({ length: sides }, (_, i) => {
     const a = ((i + 0.22 + random() * 0.39) * 2 * Math.PI) / sides;
     const x = Math.cos(a),
@@ -159,7 +164,8 @@ export function grassTuft() {
     colors: number[] = [],
     ix: number[] = [];
   const random = seededRandom(193);
-  for (let i = 0; i < 17; i++) {
+  const blades = webgpuCapable ? 17 : 10;
+  for (let i = 0; i < blades; i++) {
     const a = i * 2.399,
       x = Math.cos(a),
       z = Math.sin(a),

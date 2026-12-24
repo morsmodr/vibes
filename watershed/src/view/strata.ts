@@ -55,7 +55,7 @@ export function loadImageIntoTexture(
 function pendingTile(url: URL) {
   const map = new THREE.Texture();
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.anisotropy = 16;
+  map.anisotropy = 8;
   map.flipY = false;
   const ready = loadImageIntoTexture(url.href, map, [128, 128, 128, 255]);
   return { map, ready };

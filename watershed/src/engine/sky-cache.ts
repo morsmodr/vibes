@@ -10,8 +10,8 @@
 import * as THREE from "three/webgpu";
 import { atan, clamp, cos, float, positionLocal, sin, sqrt, texture, vec2, vec3, vec4 } from "three/tsl";
 
-export const SKY_LUT_WIDTH = 1536;
-export const SKY_LUT_HEIGHT = 768;
+export const SKY_LUT_WIDTH = 1024;
+export const SKY_LUT_HEIGHT = 512;
 
 export interface SkyDomeCache {
   readonly target: THREE.RenderTarget;

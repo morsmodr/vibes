@@ -1,4 +1,4 @@
-import { configure, nativeRatio, type Quality } from "./quality.ts";
+import { configure, nativeRatio, requested, type Quality } from "./quality.ts";
 import { attachReturnLight, daylight } from "./sunbreak.ts";
 import { assetsReady, assetTextures } from "./assetsReady.ts";
 import { compileShadows, compileOutput, pacePipelines, waitForDraw } from "./warmup.ts";
@@ -11,7 +11,7 @@ import { descent, firstPaint, matchEye, previewElapsed } from "./flyover.ts";
 import { frameBudget } from "./resolution.ts";
 import { allocation, SHADOW_LAYER } from "./allocate.ts";
 import { allocationView } from "./allocationView.ts";
-import { createPainterlyPipeline, type PainterlyPipeline } from "../engine/painterly.ts";
+import type { PainterlyPipeline } from "../engine/painterly.ts";
 import { basin, study, integrated } from "./place.ts";
 // The stage: renderer, camera, light and sky. Everything the view draws goes into its scene.
 
@@ -33,15 +33,23 @@ export const sunDir = uniform(SUN_DIR);
 
 export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   firstPaint();
+  const urlParams = new URLSearchParams(location.search);
+  // Zero-waterfall lazy code-splitting: download painterly.ts in parallel with renderer.init()
+  // ONLY when Cinematic or ?tune is active (0 KB cold-load JS for Performance, WebGL2 & mobile!).
+  let painterlyModPromise: Promise<typeof import("../engine/painterly.ts")> | undefined;
+  const loadPainterlyMod = () => (painterlyModPromise ??= import("../engine/painterly.ts"));
+  if (gpu && !study && (requested === "cinematic" || urlParams.has("tune"))) {
+    void loadPainterlyMod();
+  }
   // The last texture load resumes module evaluation. Let the browser
   // present a frame before Three creates either graphics context.
   const tasks = (globalThis as { scheduler?: { yield?(): Promise<void> } }).scheduler;
   const yieldTask = () => tasks?.yield?.() ?? new Promise<void>(resolve => setTimeout(resolve, 0));
   if (!study) await yieldTask();
   // ?gpu-time records GPU time per frame at a fixed resolution, for checks.
-  const timed = new URLSearchParams(location.search).has("gpu-time");
+  const timed = urlParams.has("gpu-time");
   // ?allocation shows what the GPU chose to draw.
-  const shown = new URLSearchParams(location.search).has("allocation");
+  const shown = urlParams.has("allocation");
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: !integrated, forceWebGL: !gpu, trackTimestamp: timed || shown });
   if (!study && !gpu) await yieldTask();
   await renderer.init();
@@ -215,37 +223,47 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   scene.userData.allocation = allocated;
   if (allocated && shown) allocationView(renderer, allocated);
 
-  const urlParams = new URLSearchParams(location.search);
   let painterly: PainterlyPipeline | undefined;
+  let painterlyInitPromise: Promise<PainterlyPipeline | undefined> | undefined;
   const drawSizeVec = new THREE.Vector2();
-  function ensurePainterly(): PainterlyPipeline | undefined {
-    if (fallback || study || !quality.gameplay) return undefined;
-    if (!painterly) {
-      renderer.getDrawingBufferSize(drawSizeVec);
-      const splitVal = Number(urlParams.get("split") ?? "0");
-      painterly = createPainterlyPipeline(
-        Math.max(2, drawSizeVec.x || innerWidth),
-        Math.max(2, drawSizeVec.y || innerHeight),
-        {
-          enabled: urlParams.get("painterly") !== "0",
-          split: Number.isFinite(splitVal) ? Math.min(1, Math.max(0, splitVal)) : 0,
-        },
-      );
-      scene.userData.painterly = painterly;
-      scene.userData.disposePainterly = () => {
-        painterly?.dispose();
-        painterly = undefined;
-      };
-    }
-    return painterly;
+  function ensurePainterlyAsync(): Promise<PainterlyPipeline | undefined> {
+    if (fallback || study || !quality.gameplay || stageDisposed) return Promise.resolve(undefined);
+    if (painterly) return Promise.resolve(painterly);
+    painterlyInitPromise ??= loadPainterlyMod().then(({ createPainterlyPipeline }) => {
+      if (stageDisposed) return undefined;
+      if (!painterly) {
+        renderer.getDrawingBufferSize(drawSizeVec);
+        const splitVal = Number(urlParams.get("split") ?? "0");
+        painterly = createPainterlyPipeline(
+          Math.max(2, drawSizeVec.x || innerWidth),
+          Math.max(2, drawSizeVec.y || innerHeight),
+          {
+            enabled: urlParams.get("painterly") !== "0",
+            split: Number.isFinite(splitVal) ? Math.min(1, Math.max(0, splitVal)) : 0,
+          },
+        );
+        scene.userData.painterly = painterly;
+        scene.userData.disposePainterly = () => {
+          painterly?.dispose();
+          painterly = undefined;
+          painterlyInitPromise = undefined;
+        };
+      }
+      return painterly;
+    });
+    return painterlyInitPromise;
   }
+  scene.userData.ensurePainterlyAsync = ensurePainterlyAsync;
 
   // The sun changes intensity but never direction. Keep the shadow map
   // until a caster appears, disappears, moves or is reshaped by the brush.
   sun.shadow.autoUpdate = false;
   const casters = new Map<THREE.Object3D, THREE.Matrix4>();
   const activeCasters = new Set<THREE.Object3D>();
+  let compilingShadowSkip = false;
   scene.onBeforeRender = () => {
+    // Never mutate shadow casters or trigger shadow rebuilds while precompiling hidden meshes!
+    if (compilingShadowSkip || (renderer as unknown as { _precompilationState?: unknown })._precompilationState) return;
     activeCasters.clear();
     scene.traverseVisible(object => {
       if (!object.castShadow) return;
@@ -269,7 +287,9 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   let compiledHdr = false;
   let painterlyCompiled = false;
   let activeRenderMode: Quality = quality.mode;
+  let pendingQuality: Quality | undefined;
   let switchGen = 0;
+  let releaseTimer: ReturnType<typeof setTimeout> | undefined;
   let compileChain: Promise<void> = Promise.resolve();
   function enqueueWarm<T>(task: () => Promise<T>): Promise<T> {
     const next = compileChain.then(task, task);
@@ -318,23 +338,28 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     return { lights, lightTargets, heavyTargets, shadowProbe };
   }
 
-  function compileObjectLive(obj: THREE.Object3D, target: THREE.RenderTarget | null) {
+  async function compileObjectLive(obj: THREE.Object3D, target: THREE.RenderTarget | null) {
+    if (stageDisposed) return;
     const prevCulled = obj.frustumCulled;
     const prevVisible = obj.visible;
     const prevCount = obj instanceof THREE.InstancedMesh ? obj.count : -1;
     const prevTarget = renderer.getRenderTarget();
+    compilingShadowSkip = true;
     obj.frustumCulled = false;
     obj.visible = true;
     if (obj instanceof THREE.InstancedMesh && obj.count === 0 && obj.instanceMatrix.count > 0) {
       obj.count = 1;
     }
     renderer.setRenderTarget(target);
-    const promise = renderer.compileAsync(obj, camera, scene);
-    renderer.setRenderTarget(prevTarget);
-    if (obj instanceof THREE.InstancedMesh && prevCount >= 0) obj.count = prevCount;
-    obj.visible = prevVisible;
-    obj.frustumCulled = prevCulled;
-    return promise;
+    try {
+      await renderer.compileAsync(obj, camera, scene);
+    } finally {
+      renderer.setRenderTarget(prevTarget);
+      if (obj instanceof THREE.InstancedMesh && prevCount >= 0) obj.count = prevCount;
+      obj.visible = prevVisible;
+      obj.frustumCulled = prevCulled;
+      compilingShadowSkip = false;
+    }
   }
 
   // Strictly serialized, race-free live per-object async pipeline warmer for Performance <-> Cinematic:
@@ -345,36 +370,57 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     const targets = [...lightTargets, ...heavyTargets];
     let sliceStart = performance.now();
     for (let i = 0; i < targets.length; i++) {
-      if (gen !== switchGen) return;
+      if (stageDisposed || gen !== switchGen) return;
       await compileObjectLive(targets[i], target);
-      if (gen !== switchGen) return;
+      if (stageDisposed || gen !== switchGen) return;
       const isHeavy = i >= lightTargets.length;
       if (isHeavy || performance.now() - sliceStart >= 3.5) {
         await nextFrame();
+        if (stageDisposed || gen !== switchGen) return;
         sliceStart = performance.now();
       }
     }
   }
 
   // Serialized async shader warmer for late-spawning dynamic objects (rain, birds) so they compile
-  // against the active render target (RGBA16F in Cinematic, bgra8unorm in Performance) without
+  // against the active render target (HDR in Cinematic, bgra8unorm in Performance) without
   // racing live mode switches.
   scene.userData.warmObject = (obj: THREE.Object3D) =>
     enqueueWarm(async () => {
-      const target = activeRenderMode === "cinematic" ? ensurePainterly()?.sceneTarget ?? null : null;
+      if (stageDisposed) return;
+      const p = activeRenderMode === "cinematic" ? await ensurePainterlyAsync() : painterly;
+      if (stageDisposed) return;
+      const target = activeRenderMode === "cinematic" ? p?.sceneTarget ?? null : null;
       await compileObjectLive(obj, target);
-      if (compiledHdr && compiledCanvas) {
-        const other = target ? null : ensurePainterly()?.sceneTarget ?? null;
+      if (stageDisposed) return;
+      if (compiledHdr && compiledCanvas && p) {
+        const other = target ? null : p.sceneTarget;
         if (other !== target) {
           await nextFrame();
+          if (stageDisposed) return;
           await compileObjectLive(obj, other);
         }
       }
     });
 
   function applyLiveMode(targetQuality: Quality) {
+    if (stageDisposed) return;
     activeRenderMode = targetQuality;
     const isFull = targetQuality === "cinematic";
+    if (releaseTimer !== undefined) {
+      clearTimeout(releaseTimer);
+      releaseTimer = undefined;
+    }
+    if (!isFull && painterly) {
+      // Reclaim 65-89 MB of idle painterly HDR/storage VRAM 2 s after switching to Performance,
+      // while keeping compiled compute/render pipelines hot if the user toggles back.
+      releaseTimer = setTimeout(() => {
+        releaseTimer = undefined;
+        if (!stageDisposed && activeRenderMode === "performance") {
+          painterly?.releaseBuffers();
+        }
+      }, 2000);
+    }
     useAdaptive = integrated && !timed && quality.adaptive;
     if (useAdaptive) {
       if (!budget) budget = frameBudget(renderer, quality.limit, false);
@@ -399,8 +445,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   }
-  function setQuality(next: Quality) {
-    if (fallback || quality.mode === next) return quality;
+  function setQuality(next: Quality, forceTransition = false) {
+    if (fallback || (!forceTransition && quality.mode === next)) return quality;
     quality = configure(true, next);
     scene.userData.quality = quality;
     const gen = ++switchGen;
@@ -413,48 +459,68 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       sun.shadow.needsUpdate = true;
     }
 
+    // If prepare() is mid-flight, defer the render-mode transition until startup === "ready"
+    // so Stage 1/2 compiledKeys & render targets never mix bgra8unorm and HDR formats!
+    if (startup === "warming") {
+      pendingQuality = next;
+      if (quality.full) void ensurePainterlyAsync();
+      return quality;
+    }
+
+    if (startup === "idle") {
+      const nextFmt = quality.full ? "hdr" : "canvas";
+      if (compiledKeysFormat !== nextFmt) {
+        compiledKeys.clear();
+        compiledKeysFormat = nextFmt;
+      }
+      if (quality.full) void ensurePainterlyAsync();
+      applyLiveMode(next);
+      return quality;
+    }
+
     if (quality.full) {
-      const p = ensurePainterly();
-      if (startup !== "ready" || (compiledHdr && painterlyCompiled)) {
+      if (compiledHdr && painterlyCompiled && painterly) {
         applyLiveMode("cinematic");
-      } else if (p) {
-        // Warm compute kernels + RGBA16F scene pipelines across animation frames so the live
+      } else {
+        // Warm compute kernels + HDR scene pipelines across animation frames so the live
         // Performance -> Cinematic promotion never drops or freezes a single frame.
         enqueueWarm(async () => {
-          if (gen !== switchGen) return;
+          if (stageDisposed || gen !== switchGen) return;
+          const p = await ensurePainterlyAsync();
+          if (stageDisposed || !p || gen !== switchGen) return;
           await nextFrame();
-          if (gen !== switchGen) return;
+          if (stageDisposed || gen !== switchGen) return;
           renderer.getDrawingBufferSize(drawSizeVec);
           if (drawSizeVec.x >= 2 && drawSizeVec.y >= 2) {
             p.setSize(drawSizeVec.x, drawSizeVec.y, Math.max(1, renderer.getPixelRatio()));
           }
           if (!painterlyCompiled) {
-            await p.compileAsync(renderer, nextFrame);
-            if (gen !== switchGen) return;
+            await p.compileAsync(renderer, nextFrame, () => stageDisposed || gen !== switchGen);
+            if (stageDisposed || gen !== switchGen) return;
             painterlyCompiled = true;
           }
           if (!compiledHdr) {
             await warmSceneForTargetLive(p.sceneTarget, gen);
-            if (gen !== switchGen) return;
+            if (stageDisposed || gen !== switchGen) return;
             compiledHdr = true;
           }
-          if (gen === switchGen) applyLiveMode("cinematic");
+          if (!stageDisposed && gen === switchGen) applyLiveMode("cinematic");
         });
       }
     } else {
-      if (startup !== "ready" || compiledCanvas) {
+      if (compiledCanvas) {
         applyLiveMode("performance");
       } else {
         // Warm bgra8unorm canvas scene pipelines across animation frames before dropping
         // the painterly pipeline so Cinematic -> Performance never stalls for 150 ms.
         enqueueWarm(async () => {
-          if (gen !== switchGen) return;
+          if (stageDisposed || gen !== switchGen) return;
           await nextFrame();
-          if (gen !== switchGen) return;
+          if (stageDisposed || gen !== switchGen) return;
           await warmSceneForTargetLive(null, gen);
-          if (gen !== switchGen) return;
+          if (stageDisposed || gen !== switchGen) return;
           compiledCanvas = true;
-          if (gen === switchGen) applyLiveMode("performance");
+          if (!stageDisposed && gen === switchGen) applyLiveMode("performance");
         });
       }
     }
@@ -462,14 +528,19 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   }
   addEventListener("resize", resize);
   resize();
-  if (quality.full) ensurePainterly();
 
   if (!quality.gameplay) await assetsReady;
 
   let startup: "idle" | "warming" | "ready" = quality.gameplay ? "idle" : "ready";
   let stageDisposed = false;
+  if (quality.full) void ensurePainterlyAsync();
   scene.userData.disposeStage = () => {
     stageDisposed = true;
+    removeEventListener("resize", resize);
+    if (releaseTimer !== undefined) {
+      clearTimeout(releaseTimer);
+      releaseTimer = undefined;
+    }
     outputDispose?.();
     outputDispose = undefined;
   };
@@ -481,6 +552,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
 
   const COMPILE_LAYER = 30;
   const compiledKeys = new Set<string>();
+  let compiledKeysFormat: "canvas" | "hdr" = quality.full ? "hdr" : "canvas";
   const EARLY_SKIP_NAMES = new Set(["Standing trees", "Scrub", "Loose stone", "Interior detail", "Land RVT", "Ranges RVT", "Ranges RVT Far", "Land shadow"]);
   let slowCpu = false;
   let skyCompiled = false;
@@ -519,8 +591,10 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     return keys;
   };
 
-  const compileSubset = async (objs: (THREE.Mesh | THREE.Sprite | THREE.Line)[]) => {
+  const compileSubset = async (objs: (THREE.Mesh | THREE.Sprite | THREE.Line)[], useHdr = activeRenderMode === "cinematic") => {
     if (!objs.length || stageDisposed) return;
+    const activePainterly = useHdr ? await ensurePainterlyAsync() : undefined;
+    if (stageDisposed) return;
     camera.updateMatrixWorld();
     const activeLights: THREE.Light[] = [];
     scene.traverseVisible((o) => {
@@ -530,6 +604,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     const prevCulled = objs.map((o) => o.frustumCulled);
     const prevCounts = objs.map((o) => (o instanceof THREE.InstancedMesh ? o.count : -1));
     const hiddenRevealed: THREE.Object3D[] = [];
+    compilingShadowSkip = true;
     for (const l of activeLights) l.layers.enable(COMPILE_LAYER);
     for (const o of objs) {
       o.layers.enable(COMPILE_LAYER);
@@ -545,7 +620,6 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       }
     }
     camera.layers.set(COMPILE_LAYER);
-    const activePainterly = quality.full ? ensurePainterly() : undefined;
     if (activePainterly) {
       renderer.getDrawingBufferSize(drawSizeVec);
       if (drawSizeVec.x >= 2 && drawSizeVec.y >= 2) activePainterly.setSize(drawSizeVec.x, drawSizeVec.y, Math.max(1, renderer.getPixelRatio()));
@@ -553,7 +627,9 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     }
     try {
       await renderer.compileAsync(scene, camera);
-      for (const o of objs) for (const k of materialKeysFor(o)) compiledKeys.add(k);
+      if ((useHdr ? "hdr" : "canvas") === compiledKeysFormat) {
+        for (const o of objs) for (const k of materialKeysFor(o)) compiledKeys.add(k);
+      }
     } finally {
       if (activePainterly) renderer.setRenderTarget(null);
       camera.layers.mask = prevCamMask;
@@ -566,6 +642,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       }
       for (const h of hiddenRevealed) h.visible = false;
       for (const l of activeLights) l.layers.disable(COMPILE_LAYER);
+      compilingShadowSkip = false;
     }
   };
 
@@ -636,13 +713,13 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         }
         // In Cinematic mode, precompile the 5 painterly compute shaders + finalQuad during
         // Stage 0 while sim.worker builds terrain off-thread (0 ms added to cold-load wall time!).
-        if (!stageDisposed && startup === "idle" && quality.full && !painterlyCompiled) {
-          const activePainterly = ensurePainterly();
-          if (activePainterly) {
+        if (!stageDisposed && startup === "idle" && activeRenderMode === "cinematic" && !painterlyCompiled) {
+          const activePainterly = await ensurePainterlyAsync();
+          if (activePainterly && !stageDisposed && startup === "idle") {
             await nextFrame();
             if (stageDisposed || startup !== "idle") return;
-            await activePainterly.compileAsync(renderer, nextFrame);
-            painterlyCompiled = true;
+            await activePainterly.compileAsync(renderer, nextFrame, () => stageDisposed || startup !== "idle");
+            if (!stageDisposed && startup === "idle") painterlyCompiled = true;
           }
         }
       })
@@ -659,14 +736,17 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
 
   async function prepare() {
     startup = "warming";
+    const prepareHdr = activeRenderMode === "cinematic";
     // Keep the browser from waiting on an unfinished swap chain while
     // it composites the clouds. Pace final scene prep, compiles, and
     // offscreen bakes across animation frames so the preview stays at 60 fps.
     canvas.style.visibility = "hidden";
     try {
       await scene.userData.beforeFirstFrame?.();
+      if (stageDisposed) return;
       // Finish any in-flight Stage 0 compile or texture upload cleanly before touching layers.
       await gpuQueue;
+      if (stageDisposed) return;
       let lastFrameAt = performance.now();
       let sliceStart = lastFrameAt;
       const yieldCompileFrame = async () => {
@@ -794,30 +874,45 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         }
         // Compile heavy terrain & water meshes individually without child RVT coupling.
         for (let i = 0; i < heavyTargets.length; i++) {
+          if (stageDisposed) return;
           const heavyStart = performance.now();
-          await compileSubset([heavyTargets[i]]);
+          await compileSubset([heavyTargets[i]], prepareHdr);
+          if (stageDisposed) return;
           if (performance.now() - heavyStart >= 12) slowCpu = true;
           if (i + 1 < heavyTargets.length || slowCpu) await yieldIfNeeded(6);
         }
       } else {
         await renderer.compileAsync(scene, camera);
       }
-      if (quality.full) compiledHdr = true;
+      if (stageDisposed) return;
+      if (prepareHdr) compiledHdr = true;
       else compiledCanvas = true;
       await yieldIfNeeded(7);
+      if (stageDisposed) return;
       if (!skyCompiled && scene.userData.compileSky) {
         await scene.userData.compileSky(renderer);
+        if (stageDisposed) return;
         skyCompiled = true;
         await yieldIfNeeded(7);
       }
+      if (stageDisposed) return;
       performance.mark("watershed-shadows");
-      await compileShadows(renderer, scene, sun, study ? undefined : nextFrame);
+      compilingShadowSkip = true;
+      try {
+        await compileShadows(renderer, scene, sun, study ? undefined : nextFrame);
+      } finally {
+        compilingShadowSkip = false;
+      }
+      if (stageDisposed) return;
       await yieldIfNeeded(7);
+      if (stageDisposed) return;
       await scene.userData.compileTerrainBakes?.(renderer);
-      if (quality.full && !painterlyCompiled) {
-        const activePainterly = ensurePainterly();
-        if (activePainterly) {
-          await activePainterly.compileAsync(renderer, study ? undefined : nextFrame);
+      if (stageDisposed) return;
+      if (prepareHdr && !painterlyCompiled) {
+        const activePainterly = await ensurePainterlyAsync();
+        if (activePainterly && !stageDisposed) {
+          await activePainterly.compileAsync(renderer, study ? undefined : nextFrame, () => stageDisposed);
+          if (stageDisposed) return;
           painterlyCompiled = true;
         }
       }
@@ -825,16 +920,20 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       // Ensure every valley JPEG & procedural tile is decoded and uploaded to the GPU
       // (paced within budget for stragglers) BEFORE Sky LUT, RVT/SVT bakes, and Visible Frame 0.
       await assetsReady;
+      if (stageDisposed) return;
       sliceStart = lastFrameAt = performance.now();
       for (const entry of assetTextures) {
+        if (stageDisposed) return;
         if (!uploadedTextures.has(entry.texture) && entry.texture.image) {
           uploadedTextures.add(entry.texture);
           renderer.initTexture(entry.texture);
           await yieldIfNeeded(5);
         }
       }
+      if (stageDisposed) return;
       if (!study) await yieldIfNeeded(6);
       else await yieldTask();
+      if (stageDisposed) return;
       // Align camera to the opening descent pose before warming Sky LUT, SVT pages,
       // and culling so Visible Frame 0 hits warm caches with zero teleport re-bakes.
       if (!study && !still.matches) poseReveal?.();
@@ -849,7 +948,9 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         } catch (error) {
           console.warn("WebGL warm-up unavailable, drawing directly", error);
         }
+        if (stageDisposed) return;
         if (!study) await nextFrame();
+        if (stageDisposed) return;
         const previous = renderer.getRenderObjectFunction();
         const seen = new Set<THREE.Material>();
         renderer.setRenderObjectFunction((...args) => {
@@ -863,18 +964,22 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         try { renderer.render(scene, camera); }
         finally { renderer.setRenderObjectFunction(previous); }
       } else {
-        scene.userData.updateSky?.(renderer, camera, quality.full);
+        scene.userData.updateSky?.(renderer, camera, prepareHdr);
         if (!study) await nextFrame();
+        if (stageDisposed) return;
         // Warm up Ranges RVT (1 layer/rAF) and Land SVT (Tier-0 + 1 Tier-1 tile) FIRST so
         // heavy terrain geometry buffers upload across separate frames before the shadow draw.
         delete scene.userData.svtWarmStep;
         if (allocated) {
           await allocated.warmBakes(camera, !!scene.userData.fullDetail, study ? yieldTask : nextFrame);
+          if (stageDisposed) return;
         }
+        const activePainterly = prepareHdr ? await ensurePainterlyAsync() : undefined;
+        if (stageDisposed) return;
         // Split the 4096^2 cached shadow pass (Frame A) from the main indirect-buffer
-        // warmup draw (Frame B) on slow CPUs AND Cinematic cold load so shadow map baking
-        // never stacks onto full-res painterly scene + compute warmup on one frame.
-        if (!study && (slowCpu || quality.full) && shadowProbe && lights.length) {
+        // warmup draw (Frame B) on slow CPUs AND Cinematic cold load, binding sceneTarget
+        // in Cinematic so Frame A hits the already-compiled HDR pipeline with 0 stall!
+        if (!study && (slowCpu || prepareHdr) && shadowProbe && lights.length) {
           camera.updateMatrixWorld();
           const prevCamMask = camera.layers.mask;
           const prevShadowMask = sun.shadow.camera.layers.mask;
@@ -888,9 +993,17 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
           shadowProbe.layers.enable(COMPILE_LAYER);
           shadowProbe.frustumCulled = false;
           camera.layers.set(COMPILE_LAYER);
+          if (activePainterly) {
+            renderer.getDrawingBufferSize(drawSizeVec);
+            if (drawSizeVec.x >= 2 && drawSizeVec.y >= 2) {
+              activePainterly.setSize(drawSizeVec.x, drawSizeVec.y, Math.max(1, renderer.getPixelRatio()));
+            }
+            renderer.setRenderTarget(activePainterly.sceneTarget);
+          }
           try {
             renderer.render(scene, camera);
           } finally {
+            if (activePainterly) renderer.setRenderTarget(null);
             camera.layers.mask = prevCamMask;
             shadowProbe.frustumCulled = prevProbeCulled;
             shadowProbe.layers.disable(COMPILE_LAYER);
@@ -898,16 +1011,18 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
             sun.shadow.camera.layers.mask = prevShadowMask;
           }
           await nextFrame();
+          if (stageDisposed) return;
         }
         // Hidden warmup draw creates indirect buffers with the cached 4096² shadow map already warm.
-        const activePainterly = quality.full ? ensurePainterly() : undefined;
         if (activePainterly) activePainterly.render(renderer, scene, camera);
         else renderer.render(scene, camera);
         performance.mark("watershed-warm-render");
         if (!study) await nextFrame();
+        if (stageDisposed) return;
         // Compile & warm GPU compute culling/LOD passes before Visible Frame 0.
         if (allocated) {
           await allocated.warmCompute(camera, !!scene.userData.fullDetail, study ? yieldTask : nextFrame);
+          if (stageDisposed) return;
         }
         performance.mark("watershed-warm-compute");
       }
@@ -925,6 +1040,11 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       performance.mark("watershed-live");
       canvas.style.visibility = "";
       startup = "ready";
+      if (pendingQuality && !stageDisposed) {
+        const next = pendingQuality;
+        pendingQuality = undefined;
+        if (next !== activeRenderMode) setQuality(next, true);
+      }
     }
   }
   let showers: ReturnType<typeof fallingRain> | undefined;
@@ -1011,12 +1131,31 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       // Stagger heavy shadow re-renders (e.g. dam placement) away from terrain RVT/SVT bakes.
       scene.userData.deferBakes = sun.shadow.needsUpdate;
       allocated?.frame(camera, scene.userData.fullDetail);
-      const activePainterly = activeRenderMode === "cinematic" ? ensurePainterly() : undefined;
-      if (activePainterly) {
-        activePainterly.render(renderer, scene, camera);
-      } else {
-        renderer.setRenderTarget(null);
-        renderer.render(scene, camera);
+      // Enforce canonical live renderer state around draw so a suspended finalQuad precompile
+      // during live Performance -> Cinematic promotion can never corrupt live frames.
+      const prevTone = renderer.toneMapping;
+      const prevSpace = renderer.outputColorSpace;
+      const prevAutoClear = renderer.autoClear;
+      const prevShadow = renderer.shadowMap.enabled;
+      const prevTarget = renderer.getRenderTarget();
+      const activePainterly = activeRenderMode === "cinematic" ? painterly : undefined;
+      renderer.shadowMap.enabled = true;
+      renderer.autoClear = true;
+      renderer.toneMapping = palette ? THREE.NeutralToneMapping : THREE.NoToneMapping;
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      try {
+        if (activePainterly) {
+          activePainterly.render(renderer, scene, camera);
+        } else {
+          renderer.setRenderTarget(null);
+          renderer.render(scene, camera);
+        }
+      } finally {
+        renderer.shadowMap.enabled = prevShadow;
+        renderer.autoClear = prevAutoClear;
+        renderer.toneMapping = prevTone;
+        renderer.outputColorSpace = prevSpace;
+        renderer.setRenderTarget(prevTarget);
       }
       if (timed || shown) {
         void renderer.resolveTimestampsAsync("render");

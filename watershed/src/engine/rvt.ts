@@ -74,7 +74,7 @@ function makeRvtMrtTarget(resolution: number): THREE.RenderTarget {
     samples: 0,
   });
   for (const tex of rt.textures) {
-    tex.anisotropy = 16;
+    tex.anisotropy = 8;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
   }
   return rt;

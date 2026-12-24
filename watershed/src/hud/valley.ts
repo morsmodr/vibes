@@ -34,6 +34,7 @@ const basinArt = `<svg viewBox="0 0 140 56" aria-hidden="true">
 
 export interface ValleyPickerOptions {
   onSwitchGraphics?: (next: Quality, saved: boolean) => void;
+  getActiveQuality?: () => Quality;
 }
 
 export function createValleyPicker(
@@ -107,6 +108,7 @@ export function createValleyPicker(
   const select = () => form.querySelector<HTMLInputElement>("input[name=landscape]:checked")!.value;
 
   function explain() {
+    if (options.getActiveQuality) active = options.getActiveQuality();
     const fallback = document.documentElement.dataset.backend === "webgl2";
     const forcedCpu = new URLSearchParams(location.search).has("cpu");
     const activeChoice: Quality = fallback ? "performance" : active;
@@ -122,7 +124,7 @@ export function createValleyPicker(
       : storageBlocked
         ? "Active for this visit. This browser blocks saved preferences."
         : activeChoice === "cinematic"
-          ? "4× MSAA, painterly matte finish, contact shadows, and full native detail. Press P to tune or H for clean print view."
+          ? "Painterly gallery finish, contact shadows, sunlit halation, and full native detail. Press P to tune or H for clean print view."
           : "Crisp native 1080p+, smoother motion, and lighter battery use. Targets 60+ fps.";
   }
 

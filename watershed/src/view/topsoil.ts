@@ -13,11 +13,11 @@ function pendingLayer(name: string, neutralColorRgba: readonly [number, number, 
   const color = new THREE.Texture();
   color.colorSpace = THREE.SRGBColorSpace;
   color.wrapS = color.wrapT = THREE.RepeatWrapping;
-  color.anisotropy = 16;
+  color.anisotropy = 8;
   color.flipY = false;
   const rha = new THREE.Texture();
   rha.wrapS = rha.wrapT = THREE.RepeatWrapping;
-  rha.anisotropy = 16;
+  rha.anisotropy = 8;
   rha.flipY = false;
   if (!active) {
     const resolved = Promise.resolve();

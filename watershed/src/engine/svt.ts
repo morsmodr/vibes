@@ -87,7 +87,7 @@ function makeMrtTarget(resolution: number, autoMips = true): THREE.RenderTarget 
     samples: 0,
   });
   for (const tex of rt.textures) {
-    tex.anisotropy = 16;
+    tex.anisotropy = 8;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.mipmapsAutoUpdate = autoMips;
   }
@@ -438,7 +438,9 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
     // stacks Tier-0 fallback + Tier-1 bakes on the same frame. Only headless ?still / reduced-motion
     // captures burst up to 32 pages in one shot.
     const landed = typeof document !== "undefined" && document.documentElement.dataset.landed === "true";
-    const allowBurst = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const allowBurst =
+      (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) ||
+      (typeof location !== "undefined" && new URLSearchParams(location.search).has("still"));
     const needLandedBurst = landed && (!hasLandedBurst || lastTeleport);
     const burstBudget = lastTeleport || !hasStreamedDuringFlight ? 32 : 4;
     const defaultBudget = options?.maxPages ?? (allowBurst && needLandedBurst ? burstBudget : 1);

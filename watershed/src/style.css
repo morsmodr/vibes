@@ -196,6 +196,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #targets {position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity 380ms cubic-bezier(.25,.65,.3,1)}
 #targets.shown {opacity:1}
 #targets[inert] {visibility:hidden}
+/* Clean gallery-print frame (?print or H key): fully hides & disables HUD, pins, and studio drawer. */
+.print-mode #hud,.print-mode #targets,.print-mode #painterly-studio {opacity:0 !important;visibility:hidden !important;pointer-events:none !important}
+.print-mode #hud *,.print-mode #targets *,.print-mode #painterly-studio * {pointer-events:none !important}
 @media(prefers-reduced-motion:reduce) { #targets {transition:none} }
 /* The disc animates inside a stable 48px hit area. */
 .target {
