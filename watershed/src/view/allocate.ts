@@ -47,6 +47,24 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
   // A buffer must be drawn once before a compute pass writes it, so three
   // creates it with every usage it needs. Hold new passes for a frame.
   const waiting: THREE.ComputeNode[] = [];
+  type AtomicCounter = { element(i: number): THREE.Node<"uint"> };
+  const pendingResets: AtomicCounter[] = [];
+  function flushWaiting() {
+    if (pendingResets.length) {
+      // Pack up to 7 atomic counters per reset shader (WebGPU maxStorageBuffersPerShaderStage = 8),
+      // cutting 7 per-mesh reset pipelines on Alpine down to 2 (4 -> 1 on Basin).
+      const batch = pendingResets.splice(0);
+      for (let i = 0; i < batch.length; i += 7) {
+        const chunk = batch.slice(i, i + 7);
+        passes.push(
+          Fn(() => {
+            for (const c of chunk) atomicStore(c.element(1), uint(0));
+          })().compute(1),
+        );
+      }
+    }
+    if (waiting.length) passes.push(...waiting.splice(0));
+  }
   /** What each indirect draw holds: triangles drawn are args[slot] * per, out of most. */
   const counts: { name: string; args: THREE.IndirectStorageBufferAttribute; slot: number; per: number; most: number }[] = [];
   const updates: (() => boolean)[] = [];
@@ -191,10 +209,8 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
     const to1 = twinLod1 && storage(twinLod1.instanceMatrix, "mat4", capacity);
     const tinted1 = twinLod1 && colors && storage(twinLod1.instanceColor!, "vec3", capacity);
     const counter1 = argsLod1 && storage(argsLod1, "uint", 5).toAtomic();
-    const reset = Fn(() => {
-      atomicStore(counter.element(1), uint(0));
-      if (counter1) atomicStore(counter1.element(1), uint(0));
-    })().compute(1);
+    pendingResets.push(counter);
+    if (counter1) pendingResets.push(counter1);
     const size = blades && storage(blades, "float", capacity).toReadOnly();
     const pass = Fn(() => {
       If(instanceIndex.greaterThanEqual(count), () => {
@@ -278,7 +294,7 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
       }
       return changed;
     });
-    waiting.push(reset, pass);
+    waiting.push(pass);
     counts.push({ name: mesh.name, args, slot: 1, per: first / 3, most: capacity * (first / 3) });
     if (argsLod1) counts.push({ name: mesh.name, args: argsLod1, slot: 1, per: firstLod1 / 3, most: 0 });
   }
@@ -351,8 +367,9 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
      * Step 1 of warmup (safe BEFORE first main render): upload Ranges + Land vertex buffers
      * and bake initial RVT/SVT offscreen caches 1 layer per animation frame.
      */
-    async warmBakes(camera: THREE.PerspectiveCamera, full: boolean, nextFrame: () => Promise<void>) {
+    async warmBakes(camera: THREE.PerspectiveCamera, full: boolean, nextFrame: () => Promise<void>, slowCpu = false) {
       camera.updateMatrixWorld();
+      let sliceStart = performance.now();
       for (let i = 0; i < bakeHooks.length; i++) {
         const bake = bakeHooks[i];
         let guard = 0;
@@ -360,21 +377,24 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
         while (more && guard < 8) {
           more = !!bake(renderer, camera, full, true);
           guard++;
-          // Only yield when another bake step or hook follows, eliminating wasted trailing rAFs.
-          if (more || i + 1 < bakeHooks.length) await nextFrame();
+          // Time-budget yields on fast 1x GPUs (6 ms slice) while keeping 1 step/rAF on slow/4x CPUs.
+          if ((more || i + 1 < bakeHooks.length) && (slowCpu || performance.now() - sliceStart >= 6)) {
+            await nextFrame();
+            sliceStart = performance.now();
+          }
         }
       }
     },
     /**
      * Step 2 of warmup (runs AFTER first hidden render creates indirect buffers):
-     * compile GPU compute pipelines asynchronously, then execute initial spatial cull.
+     * compile GPU compute pipelines asynchronously in paced batches, then execute initial spatial cull.
      */
-    async warmCompute(camera: THREE.PerspectiveCamera, full: boolean, nextFrame: () => Promise<void>) {
+    async warmCompute(camera: THREE.PerspectiveCamera, full: boolean, nextFrame: () => Promise<void>, slowCpu = false) {
       camera.updateMatrixWorld();
       const isLossless = view.lossless.value === 1;
       for (const cullFn of cullHooks) cullFn(camera, full, isLossless);
       for (const update of updates) update();
-      if (waiting.length) passes.push(...waiting.splice(0));
+      flushWaiting();
       if (passes.length) {
         matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
         const pixels = renderer.getDrawingBufferSize(size).y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
@@ -385,12 +405,25 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
         view.full.value = full ? 1 : 0;
         const e = camera.matrixWorldInverse.elements;
         view.depth.value.set(e[2], e[6], e[10], e[14]);
-        // Precompile all compute pipelines asynchronously off the main thread before dispatch.
+        // Precompile compute pipelines asynchronously in paced batches so TSL->WGSL codegen
+        // never triggers a single-frame burst on Alpine's instanced cull passes.
         const compileCompute = (renderer as unknown as { compileComputeAsync?: (nodes: THREE.ComputeNode[]) => Promise<void> }).compileComputeAsync;
         if (compileCompute) {
-          const t0 = performance.now();
-          await compileCompute.call(renderer, passes);
-          if (performance.now() - t0 >= 4) await nextFrame();
+          let sliceSync = 0;
+          const batchSize = slowCpu ? 2 : 4;
+          for (let i = 0; i < passes.length; ) {
+            const batch = passes.slice(i, i + batchSize);
+            const t0 = performance.now();
+            const pending = compileCompute.call(renderer, batch);
+            sliceSync += performance.now() - t0;
+            await pending;
+            i += batch.length;
+            if (i < passes.length && (slowCpu || sliceSync >= 5)) {
+              await nextFrame();
+              sliceSync = 0;
+            }
+          }
+          if (slowCpu || sliceSync >= 5) await nextFrame();
         }
         let sliceStart = performance.now();
         for (const pass of passes) {
@@ -415,11 +448,11 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
       await this.warmCompute(camera, full, nextFrame);
     },
     /** Decide this frame's work from the camera. Skip redundant compute when camera and scene are stationary. */
-    frame(camera: THREE.PerspectiveCamera, full = false) {
+    frame(camera: THREE.PerspectiveCamera, full = false, flying = false) {
       camera.updateMatrixWorld();
       // Pass A: Update cached sky LUT and any pending dirty RVT terrain bakes first.
       const isLossless = view.lossless.value === 1;
-      scene.userData.updateSky?.(renderer, camera, isLossless);
+      scene.userData.updateSky?.(renderer, camera, isLossless, flying);
       let baked = false;
       for (const bake of bakeHooks) if (bake(renderer, camera, full)) baked = true;
 
@@ -446,8 +479,8 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
         lastFull = fullInt;
         dirty = false;
       }
-      if (waiting.length) {
-        passes.push(...waiting.splice(0));
+      if (waiting.length || pendingResets.length) {
+        flushWaiting();
         dirty = true;
       }
     },

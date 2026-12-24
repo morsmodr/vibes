@@ -3,6 +3,7 @@
 // Return only the buffers the live renderer needs. The lattice vertices
 // are the bed for the rules, picking, water and edits.
 import { generateTerrain } from "../terrain.ts";
+import type { TerrainKernel } from "./terrainKernel.ts";
 import { landscapeOf } from "../view/landscape.ts";
 import { grade, rawGrid } from "../view/gridData.ts";
 import {
@@ -65,7 +66,7 @@ export function prepareSurveyBase(
 export function finishSurvey(
   prepared: PreparedSurveyBase,
   fine?: Float32Array,
-  precomputed?: { fields?: SmoothFields; preEvaluated?: PreEvaluatedGeology },
+  precomputed?: { fields?: SmoothFields; preEvaluated?: PreEvaluatedGeology; kernel?: TerrainKernel },
 ) {
   const { key, terrain, mask, refined } = prepared;
   const rock = finishVariantRaw(
@@ -131,6 +132,10 @@ export function finishSurvey(
     bins[k] = start;
     start += length;
   }
+  // Each 16-cell tile row (tz = 0..15) is a contiguous span of 16*n Morton bins (4*n per 4-row strip).
+  const tileRowOffsets = new Uint32Array(17);
+  for (let tz = 0; tz < 16; tz++) tileRowOffsets[tz] = bins[tz * 16 * n];
+  tileRowOffsets[16] = faces.length;
   const indices = new Uint32Array(faces.length);
   for (let i = 0; i < faces.length; i += 3) {
     const k = keys[i / 3], j = bins[k];
@@ -165,6 +170,7 @@ export function finishSurvey(
     exposure: reorder(rock.exposure, 1),
     shoulder: reorder(rock.shoulder, 1),
     boundingSphere: [cx, cy, cz, Math.sqrt(maxR2)] as [number, number, number, number],
+    tileRowOffsets,
   };
 }
 

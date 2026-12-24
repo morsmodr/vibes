@@ -8,9 +8,11 @@ export function rangeNoise(key: number) {
   return function noise(x: number, z: number) {
     const a = Math.floor(x), b = Math.floor(z);
     const l = a & 255, r = (a + 1) & 255, t = (b & 255) * 256, d = ((b + 1) & 255) * 256;
-    const { smoothstep, lerp } = math;
-    const u = smoothstep(x - a, 0, 1), v = smoothstep(z - b, 0, 1);
-    return 2 * lerp(lerp(lattice[t + l], lattice[t + r], u), lerp(lattice[d + l], lattice[d + r], u), v) - 1;
+    const fx = x - a, fz = z - b;
+    const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
+    const top = lattice[t + l] + (lattice[t + r] - lattice[t + l]) * u;
+    const bot = lattice[d + l] + (lattice[d + r] - lattice[d + l]) * u;
+    return 2 * (top + (bot - top) * v) - 1;
   };
 }
 

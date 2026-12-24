@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { RANGES_BUCKETS } from "../src/engine/buckets.ts";
 import { isValidScenePrepCache, scenePrepTransferables, type ScenePrepCache } from "../src/engine/scenePrepCache.ts";
-import { buildSvtTileIndex, SVT_TILE_COUNT } from "../src/engine/svtIndex.ts";
+import { buildSvtTileIndex, joinSvtTileIndices, SVT_TILE_COUNT } from "../src/engine/svtIndex.ts";
 import { readCache, writeCache } from "../src/engine/valleyCache.ts";
 import { levels, resolve } from "../src/reach/calendar.ts";
 import { headwaters } from "../src/reach/headwaters.ts";
@@ -16,7 +16,7 @@ import { createTerrainKernel } from "../src/reach/terrainKernel.ts";
 import { generateTerrain, withTerrainKernel } from "../src/terrain.ts";
 import { createIncision, incision } from "../src/view/cuts.ts";
 import { buildRangesGeometry } from "../src/view/ranges.build.ts";
-import { applyGeologyRange, evalGeologySlice, smooth1024 } from "../src/view/surveyMesh.ts";
+import { applyGeologyRange, evalGeologySlice, findActiveGeologyMidpoint, smooth1024 } from "../src/view/surveyMesh.ts";
 
 test("ranges.build produces valid geometry, unit normals, and complete spatial partition", () => {
   const n = 256;
@@ -157,6 +157,8 @@ test("terrain.wasm matches JS generateTerrain(256) and generateTerrain(1024) bit
   const wasmMod = await WebAssembly.compile(readFileSync(new URL("../src/reach/terrain.wasm", import.meta.url)));
   const tk = createTerrainKernel(wasmMod);
   for (const [n, seed] of [
+    [255, 20280403],
+    [255, 7668520166],
     [256, 20280403],
     [256, 7668520166],
     [1024, 20280403],
@@ -187,7 +189,7 @@ test("2-way parallel finishSurvey matches single-threaded finishSurvey bit-for-b
   const parBase = prepareSurveyBase(seed, src.bed, src.mask, year.game.homes);
   const fields = { local: smooth1024(fine, 1), mass: smooth1024(fine, 3), region: smooth1024(fine, 7) };
   const count = parBase.refined.position.length / 3;
-  const mid = count >> 1;
+  const mid = findActiveGeologyMidpoint(parBase.refined.uv, parBase.mask);
   const secondHalf = evalGeologySlice(
     seed,
     mid,
@@ -204,13 +206,25 @@ test("2-way parallel finishSurvey matches single-threaded finishSurvey bit-for-b
   const mix = new Float32Array(count);
   const cut = new Float32Array(count);
   applyGeologyRange(seed, 0, mid, parBase.refined, parBase.mask, fine, fields, mix, cut);
-  const parallel = finishSurvey(parBase, fine, { fields, preEvaluated: { mix, cut, secondHalf } });
+  const parallel = finishSurvey(parBase, fine, { fields, preEvaluated: { mix, cut, secondHalf }, kernel: tk });
 
   assert.deepEqual(parallel.rows, single.rows);
   assert.deepEqual(parallel.indices, single.indices);
   assert.deepEqual(parallel.position, single.position);
+  assert.equal(parallel.normal.length, single.normal.length);
   assert.deepEqual(parallel.normal, single.normal);
   assert.deepEqual(parallel.boundingSphere, single.boundingSphere);
+  assert.deepEqual(parallel.tileRowOffsets, single.tileRowOffsets);
+
+  // Also verify 6-way parallel stripe SVT tile index matches single-threaded buildSvtTileIndex bit-for-bit.
+  const fullSvt = buildSvtTileIndex(single.position, single.indices, 127.5);
+  const partials = Array.from({ length: 6 }, (_, p) =>
+    buildSvtTileIndex(single.position, single.indices, 127.5, p, 6, single.tileRowOffsets),
+  );
+  const joinedSvt = joinSvtTileIndices(partials);
+  assert.deepEqual(joinedSvt.tileStarts, fullSvt.tileStarts);
+  assert.deepEqual(joinedSvt.tileCounts, fullSvt.tileCounts);
+  assert.deepEqual(joinedSvt.packed, fullSvt.packed);
 });
 
 test("optimized pipes.wasm + terrain.wasm match pure JS replay bit-for-bit across Alpine & Basin", async () => {

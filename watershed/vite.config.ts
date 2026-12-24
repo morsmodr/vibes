@@ -52,6 +52,63 @@ function splitLevelsPlugin(): Plugin {
   };
 }
 
+// Inject modulepreload/preload hints into built index.html for critical cold-load workers
+// and WASM kernels (~77 kB gz total) so approach.worker, sim.worker, terrain.wasm, and
+// pipes.wasm never starve at [VeryLow] behind main.ts chunks on Fast 4G. Also inject
+// a tiny inline global mapping for secondary workers (terrainDetail & ranges) so arrival.ts
+// can low-priority preload them right after watershed-terrain.
+function preloadCriticalWorkersPlugin(): Plugin {
+  let base = "/";
+  let preloadLinks: string[] = [];
+  let secondaryWorkers: string[] = [];
+  return {
+    name: "watershed-preload-workers",
+    configResolved(config) {
+      base = config.base.endsWith("/") ? config.base : `${config.base}/`;
+    },
+    generateBundle(_options, bundle) {
+      preloadLinks = [];
+      secondaryWorkers = [];
+      for (const fileName of Object.keys(bundle)) {
+        if (/(?:^|\/)(?:approach|sim)\.worker-[^/]+\.js$/.test(fileName)) {
+          preloadLinks.push(`    <link rel="modulepreload" crossorigin href="${base}${fileName}" />`);
+        } else if (/(?:^|\/)(?:terrain|pipes)-[^/]+\.wasm$/.test(fileName)) {
+          preloadLinks.push(`    <link rel="preload" as="fetch" crossorigin href="${base}${fileName}" />`);
+        } else if (/(?:^|\/)(?:terrainDetail|ranges)\.worker-[^/]+\.js$/.test(fileName)) {
+          secondaryWorkers.push(`${base}${fileName}`);
+        }
+      }
+      preloadLinks.sort();
+      secondaryWorkers.sort();
+    },
+    transformIndexHtml(html) {
+      const tags = [...preloadLinks];
+      if (secondaryWorkers.length) {
+        tags.push(`    <script>window.__wsWorkers=${JSON.stringify(secondaryWorkers)};</script>`);
+      }
+      if (!tags.length) return html;
+      return html.replace("</head>", `${tags.join("\n")}\n  </head>`);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [splitLevelsPlugin()],
+  plugins: [splitLevelsPlugin(), preloadCriticalWorkersPlugin()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            // Consolidate tiny shared entry micro-chunks into one ~16 kB chunk so index.html
+            // fits all entry JS + worker/WASM preloads in a single HTTP/1.1 RTT on Fast 4G.
+            {
+              name: "arrival-core",
+              test: /[\\/]src[\\/](?:view[\\/](?:arrival|flyover|startup|approach|place|light|framing|landscape|cloudbank|tiles|title|levelSeeds)\.ts|reach[\\/]plan\.ts)$/,
+              priority: 20,
+            },
+          ],
+        },
+      },
+    },
+  },
 });

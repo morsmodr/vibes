@@ -167,6 +167,7 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
   let hasLandedBurst = false;
   let lastTeleport = false;
   let frameCounter = 0;
+  let lastBakeTime = 0;
   let lastEvalCamX = NaN, lastEvalCamY = NaN, lastEvalCamZ = NaN;
   const lastEvalMat = new THREE.Matrix4();
   const curEvalMat = new THREE.Matrix4();
@@ -404,11 +405,15 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
     proxy.material = bakeMat;
     proxy.matrix.copy(mesh.matrixWorld);
     proxy.matrixWorld.copy(mesh.matrixWorld);
+    const prevDepth = renderer.depth;
     renderer.shadowMap.enabled = false;
+    // Match fallbackTarget's depthBuffer: false so Three r187 compileAsync caches the exact d:none pipeline.
+    renderer.depth = false;
     try {
       renderer.setRenderTarget(fallbackTarget);
       await renderer.compileAsync(bakeScene, orthoCam);
     } finally {
+      renderer.depth = prevDepth;
       renderer.shadowMap.enabled = prevShadow;
       renderer.setRenderTarget(prevTarget);
     }
@@ -433,13 +438,16 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
       if (dirtySlots.length > 1) dirtySlots.sort((a, b) => slots[b].priority - slots[a].priority);
     }
 
-    // Progressive pacing: stream 2 micro-tiles/frame during live arrival descent or smooth orbit,
-    // burst up to 32 pages ONLY for ?still / instant teleports, and cap post-flight settle bursts
-    // to 4 pages/frame so landing never causes a 4x-CPU frame spike.
+    // Progressive pacing: stream 2 micro-tiles/frame during smooth 60 fps flight (adapting to
+    // 1 page/frame on slow/4x-CPU frames >20 ms), burst up to 32 pages ONLY for ?still / instant
+    // teleports, and cap post-flight settle bursts to 4 pages/frame.
+    const now = performance.now();
+    const slowFlightFrame = lastBakeTime > 0 && now - lastBakeTime > 20;
+    lastBakeTime = now;
     const landed = typeof document !== "undefined" && document.documentElement.dataset.landed === "true";
     const needLandedBurst = landed && (!hasLandedBurst || lastTeleport);
     const burstBudget = lastTeleport || !hasStreamedDuringFlight ? 32 : 4;
-    const defaultBudget = options?.maxPages ?? (needLandedBurst ? burstBudget : 2);
+    const defaultBudget = options?.maxPages ?? (needLandedBurst ? burstBudget : (slowFlightFrame ? 1 : 2));
     const pagesToBake = skipTier1 ? 0 : Math.min(dirtySlots.length, defaultBudget);
     const needFallback = fallbackDirtyFull || fallbackDirtyRect !== null;
 

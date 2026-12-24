@@ -5,7 +5,7 @@
 // hide a shallow sheet. Tile borders are locked so neighbours at
 // different versions meet without cracks.
 import { MeshoptSimplifier } from "three/examples/jsm/libs/meshopt_simplifier.module.js";
-import type { SvtTileIndex } from "../engine/svtIndex.ts";
+import { joinSvtTileIndices, type SvtTileIndex } from "../engine/svtIndex.ts";
 
 /** Cells along one side of a tile. */
 export const TILE = 16;
@@ -61,22 +61,68 @@ function partitionSteep(part: Uint32Array, normal: Float32Array): { indices: Uin
 }
 
 /** Build the tiles whose row is part modulo parts, so a pool of workers can share the map. */
-export async function buildTiles(position: Float32Array, normal: Float32Array, faces: Uint32Array, n: number, part = 0, parts = 1): Promise<Tiles> {
+export async function buildTiles(
+  position: Float32Array,
+  normal: Float32Array,
+  faces: Uint32Array,
+  n: number,
+  part = 0,
+  parts = 1,
+  tileRowOffsets?: Uint32Array,
+): Promise<Tiles> {
   await MeshoptSimplifier.ready;
   const side = Math.ceil((n - 1) / TILE), half = (n - 1) / 2;
   const mine = (t: number) => Math.floor(t / side) % parts === part;
-  const tileOf = new Uint16Array(faces.length / 3), counts = new Uint32Array(side * side + 1);
-  for (let f = 0; f < faces.length; f += 3) {
-    const a = faces[f] * 3, b = faces[f + 1] * 3, c = faces[f + 2] * 3;
-    const x = Math.min(n - 2, Math.floor((position[a] + position[b] + position[c]) / 3 + half));
-    const z = Math.min(n - 2, Math.floor((position[a + 2] + position[b + 2] + position[c + 2]) / 3 + half));
-    const t = Math.floor(z / TILE) * side + Math.floor(x / TILE);
-    tileOf[f / 3] = t;
-    if (mine(t)) counts[t + 1] += 3;
+  const counts = new Uint32Array(side * side + 1);
+  let sorted: Uint32Array;
+  if (tileRowOffsets && tileRowOffsets.length === side + 1) {
+    // Fast path: survey.ts Morton-sorted faces into contiguous 16-cell tile rows,
+    // so this worker scans ONLY its own tile rows instead of all 857k triangles.
+    let ownedFaces = 0;
+    for (let tz = part; tz < side; tz += parts) ownedFaces += tileRowOffsets[tz + 1] - tileRowOffsets[tz];
+    const tileOfOwned = new Uint16Array(ownedFaces / 3);
+    let idx = 0;
+    for (let tz = part; tz < side; tz += parts) {
+      const rowBase = tz * side;
+      const start = tileRowOffsets[tz], end = tileRowOffsets[tz + 1];
+      for (let f = start; f < end; f += 3) {
+        const a = faces[f] * 3, b = faces[f + 1] * 3, c = faces[f + 2] * 3;
+        const x = Math.min(n - 2, Math.floor((position[a] + position[b] + position[c]) / 3 + half));
+        const t = rowBase + (x >> 4);
+        tileOfOwned[idx++] = t;
+        counts[t + 1] += 3;
+      }
+    }
+    for (let t = 0; t < side * side; t++) counts[t + 1] += counts[t];
+    sorted = new Uint32Array(counts[side * side]);
+    const cursor = counts.slice();
+    idx = 0;
+    for (let tz = part; tz < side; tz += parts) {
+      const start = tileRowOffsets[tz], end = tileRowOffsets[tz + 1];
+      for (let f = start; f < end; f += 3) {
+        const t = tileOfOwned[idx++];
+        const o = cursor[t];
+        sorted[o] = faces[f];
+        sorted[o + 1] = faces[f + 1];
+        sorted[o + 2] = faces[f + 2];
+        cursor[t] = o + 3;
+      }
+    }
+  } else {
+    const tileOf = new Uint16Array(faces.length / 3);
+    for (let f = 0; f < faces.length; f += 3) {
+      const a = faces[f] * 3, b = faces[f + 1] * 3, c = faces[f + 2] * 3;
+      const x = Math.min(n - 2, Math.floor((position[a] + position[b] + position[c]) / 3 + half));
+      const z = Math.min(n - 2, Math.floor((position[a + 2] + position[b + 2] + position[c + 2]) / 3 + half));
+      const t = Math.floor(z / TILE) * side + Math.floor(x / TILE);
+      tileOf[f / 3] = t;
+      if (mine(t)) counts[t + 1] += 3;
+    }
+    for (let t = 0; t < side * side; t++) counts[t + 1] += counts[t];
+    sorted = new Uint32Array(counts[side * side]);
+    const cursor = counts.slice();
+    for (let f = 0; f < faces.length; f += 3) if (mine(tileOf[f / 3])) sorted.set(faces.subarray(f, f + 3), (cursor[tileOf[f / 3]] += 3) - 3);
   }
-  for (let t = 0; t < side * side; t++) counts[t + 1] += counts[t];
-  const sorted = new Uint32Array(counts[side * side]), cursor = counts.slice();
-  for (let f = 0; f < faces.length; f += 3) if (mine(tileOf[f / 3])) sorted.set(faces.subarray(f, f + 3), (cursor[tileOf[f / 3]] += 3) - 3);
 
   const pieces: Uint32Array[] = [];
   const starts = new Uint32Array(side * side * VERSIONS), lengths = new Uint32Array(side * side * VERSIONS);
@@ -170,6 +216,9 @@ export function joinTiles(parts: Tiles[]): Tiles {
       at += p.lengths[k + v];
     }
   }
-  const svtIndex = parts.find((p) => p.svtIndex)?.svtIndex;
-  return { ...joined, indices: joined.indices.subarray(0, at), ...(svtIndex ? { svtIndex } : {}) };
+  const svtPartials = parts.map((p) => p.svtIndex);
+  const svtIndex = svtPartials.every((s): s is SvtTileIndex => !!s)
+    ? joinSvtTileIndices(svtPartials)
+    : svtPartials.find((s): s is SvtTileIndex => !!s);
+  return { ...joined, indices: new Uint32Array(joined.indices.buffer, 0, at), ...(svtIndex ? { svtIndex } : {}) };
 }

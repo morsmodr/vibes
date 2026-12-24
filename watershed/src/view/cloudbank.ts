@@ -152,8 +152,8 @@ export function opening({ basin, key, bearing, elevation = .06 }: Valley, wind: 
       const duration = i ? 3170 + (2 - i) * 840 : 24000;
       layer.style.transformOrigin = "50% 83%";
       if (!i && field instanceof ImageData) layer.style.maskImage = "linear-gradient(105deg,black 27%,#0004 49%,black 71%)";
-      const flight = layer.animate(Array.from({ length: 49 }, (_, j) => {
-        const offset = (j / 48) ** (i ? 1 : 2);
+      const flight = layer.animate(Array.from({ length: 25 }, (_, j) => {
+        const offset = (j / 24) ** (i ? 1 : 2);
         const t = i ? offset : .14 + .86 * (offset * 7 / (1 + offset * 6));
         const scale = 1.035 / (1 - .76 * t);
         const enter = Math.min(1, t / .41);

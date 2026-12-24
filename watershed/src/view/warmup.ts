@@ -186,7 +186,7 @@ export async function compileShadows(
     // restore global scene/target/layer state cleanly around any animation-frame yield.
     try {
       let idx = 0;
-      let sliceStart = performance.now();
+      let sliceSyncMs = 0;
       for (const variant of variants.values()) {
         for (const [object] of hidden) object.layers.disableAll();
         for (const object of variant.objects) object.layers.mask = hidden.get(object)!;
@@ -198,14 +198,19 @@ export async function compileShadows(
         depth.transparent = variant.transparent;
         depth.side = variant.side;
         depth.needsUpdate = true;
-        await renderer.compileAsync(scene, shadow.camera);
+        // Measure only synchronous main-thread TSL build time before the first await,
+        // not async GPU driver wall time, so fast CPUs avoid needless rAF gaps.
+        const syncStart = performance.now();
+        const compiling = renderer.compileAsync(scene, shadow.camera);
+        sliceSyncMs += performance.now() - syncStart;
+        await compiling;
         idx++;
-        if (yieldFrame && idx < variants.size && performance.now() - sliceStart >= 8) {
+        if (yieldFrame && idx < variants.size && sliceSyncMs >= 7) {
           renderer.setRenderTarget(target);
           scene.overrideMaterial = original;
           for (const [object, mask] of hidden) object.layers.mask = mask;
           await yieldFrame();
-          sliceStart = performance.now();
+          sliceSyncMs = 0;
           scene.overrideMaterial = depth;
           renderer.setRenderTarget(shadow.map);
         }
@@ -231,6 +236,7 @@ export async function compileShadows(
 
 export async function compileOutput(renderer: THREE.WebGPURenderer) {
   // Match Three's full-screen output pass with a one-texel stand-in.
+  // Keep renderer.depth intact: Three's default-canvas output pass renders with renderContext.depth = renderer.depth.
   const space = renderer.outputColorSpace;
   const pixel = new THREE.DataTexture(new Uint8Array(4), 1, 1);
   const material = new THREE.NodeMaterial();

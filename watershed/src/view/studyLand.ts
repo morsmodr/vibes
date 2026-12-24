@@ -4,7 +4,7 @@ import { seededRandom } from "../random.ts";
 import { createLand as original, waterDepth } from "./land.ts";
 import { block, blockLod, rockLodMaterial, rockMaterial } from "./outcrop.ts";
 import { basin, key, study } from "./place.ts";
-import { scatter } from "./stone.ts";
+import { attachOpaqueShadowProxy, scatter } from "./stone.ts";
 import { bakeHabitat } from "./topsoil.ts";
 import { detailed, occlusion, mode } from "./studyMode.ts";
 import type { InstancedBatchData, ScenePrepCache } from "../engine/scenePrepCache.ts";
@@ -29,7 +29,7 @@ export function createLand(...args: Parameters<typeof original>) {
       const now = performance.now();
       const dt = lastStart ? now - lastStart : 16.7;
       lastStart = now;
-      const until = now + (dt > 22 ? 4 : 8);
+      const until = now + (dt > 26 ? 6 : 8);
       for (let step = work.next(); !step.done; step = work.next()) {
         if (step.value === "wait") {
           if (typeof document !== "undefined" && document.hidden) setTimeout(resume, 0);
@@ -124,6 +124,9 @@ export function createLand(...args: Parameters<typeof original>) {
       }
     }
     stones.push(...patches.filter((b) => b.mesh.castShadow).map((b) => b.mesh));
+    if (!study && !scene.userData.allocation) {
+      for (const b of patches) attachOpaqueShadowProxy(scene, b.mesh);
+    }
     if (site && stones.length && !fullMatch) yield* site.stampContacts(true);
 
     // Restore or finish footprints contact map now that clearedGroupCount match is known.

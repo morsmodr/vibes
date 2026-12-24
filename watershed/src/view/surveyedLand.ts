@@ -89,6 +89,11 @@ export function* surveyedLandAsync(source: THREE.BufferGeometry, mesh: Survey, n
         // Fresh earth replaces sub-cell engraving within the stroke.
         relief[k] = exposure[k] = 0;
         position[k * 3 + 1] = bed;
+        if (geometry.boundingSphere) {
+          const c = geometry.boundingSphere.center;
+          const dist = Math.hypot(position[k * 3] - c.x, bed - c.y, position[k * 3 + 2] - c.z);
+          if (dist > geometry.boundingSphere.radius) geometry.boundingSphere.radius = dist;
+        }
         const normals = grid.normal.array;
         for (let c = 0; c < 3; c++)
           normal[k * 3 + c] =
@@ -108,7 +113,6 @@ export function* surveyedLandAsync(source: THREE.BufferGeometry, mesh: Survey, n
   function refresh(rect?: Rect, preserve = false) {
     const g = refreshGen(rect, preserve);
     while (!g.next().done) {}
-    if (rect && !preserve) geometry.boundingSphere = null;
   }
   yield* refreshGen();
   return { geometry, patch: refresh };

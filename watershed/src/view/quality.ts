@@ -16,7 +16,7 @@ const page = typeof location === "undefined" || !location.href ? null : new URL(
 const params = page?.searchParams;
 export const reel = !!page?.pathname.endsWith("/high-water-valley.html");
 const study = /\/(look|film-valley)\.html$/.test(page?.pathname ?? "");
-const film = reel || study;
+export const film = reel || study;
 function selected(): Quality {
   if (film) return reel && params?.has("raking") ? "cinematic" : "performance";
   const requested = params?.get("quality");

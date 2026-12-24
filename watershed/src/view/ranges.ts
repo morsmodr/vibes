@@ -71,7 +71,7 @@ export function createRanges(
   let colorAttr: THREE.BufferAttribute | undefined;
   let normalAttr: THREE.BufferAttribute | undefined;
 
-  function makeBuildInput(cloneBuffers: boolean): RangesBuildInput {
+  function makeBuildInput(cloneBuffers: boolean, skipCache = false): RangesBuildInput {
     const rim = basin && outerBed ? rimByBed.get(heights) : undefined;
     return {
       n,
@@ -99,6 +99,7 @@ export function createRanges(
       landRange,
       palette,
       withBuckets: !!allocation,
+      skipCache,
     };
   }
 
@@ -173,22 +174,46 @@ export function createRanges(
     });
   }
 
+  let persistWorker: Worker | undefined;
+  let persistPending = false;
+  function persist() {
+    persistPending = true;
+    const w = persistWorker;
+    persistWorker = undefined;
+    if (w) {
+      try { w.postMessage({ type: "persist" }); } catch { w.terminate(); }
+    }
+  }
+  function dispose() {
+    const w = persistWorker;
+    persistWorker = undefined;
+    w?.terminate();
+  }
+
   // Resolves to nothing wherever a worker cannot be had.
-  function inWorker(worker: Worker): Promise<RangesBuildOutput | undefined> {
+  function inWorker(worker: Worker, skipCache: boolean): Promise<RangesBuildOutput | undefined> {
     return new Promise((resolve) => {
       const begun = performance.now();
-      const settle = (result?: RangesBuildOutput) => {
-        // Worker stays alive briefly to finish deferred IndexedDB persistence; detach
-        // error hooks so a late background failure can never trigger a duplicate rebuild.
+      const settle = (result?: RangesWorkerResult) => {
         worker.onerror = worker.onmessageerror = worker.onmessage = null;
-        if (result) performance.measure("ranges worker", { start: begun });
-        else worker.terminate();
+        if (result) {
+          performance.measure("ranges worker", { start: begun });
+          if (!result.fromCache) {
+            if (persistPending) {
+              try { worker.postMessage({ type: "persist" }); } catch { worker.terminate(); }
+            } else {
+              persistWorker = worker;
+            }
+          }
+        } else {
+          worker.terminate();
+        }
         resolve(result);
       };
       worker.onerror = worker.onmessageerror = () => settle();
       worker.onmessage = ({ data }: MessageEvent<RangesWorkerResult>) => settle(data);
       try {
-        const job = makeBuildInput(true);
+        const job = makeBuildInput(true, skipCache);
         const transfers: Transferable[] = [job.heights.buffer];
         if (job.outerBed) transfers.push(job.outerBed.buffer);
         if (job.original) transfers.push(job.original.buffer);
@@ -203,10 +228,10 @@ export function createRanges(
   }
 
   let readyPromise: Promise<void> | undefined;
-  function startWorker(): Promise<void> {
-    return (readyPromise ??= start());
+  function startWorker(skipCache = false): Promise<void> {
+    return (readyPromise ??= start(skipCache));
   }
-  async function start() {
+  async function start(skipCache: boolean) {
     if (built) return;
     let worker: Worker | undefined;
     try {
@@ -214,7 +239,7 @@ export function createRanges(
       worker = new Worker(new URL("./ranges.worker.ts", import.meta.url), { type: "module" });
     } catch { /* build it here */ }
     await inSlices(trace(true));
-    const result = worker && await inWorker(worker);
+    const result = worker && await inWorker(worker, skipCache);
     applyBuilt(result ?? await inSlices(buildRangesGeometryGen(makeBuildInput(false))));
     await inSlices(drape());
   }
@@ -301,6 +326,7 @@ export function createRanges(
     for (const [name, attr] of Object.entries(geometry.attributes)) rvtGeo.setAttribute(name, attr);
     rvtGeo.setIndex(rvtIndexAttr);
     rvtGeo.setDrawRange(0, 0);
+    if (geometry.boundingSphere) rvtGeo.boundingSphere = geometry.boundingSphere.clone();
     const rvtMesh = new THREE.Mesh(rvtGeo, rangesRvtMat);
     rvtMesh.name = "Ranges RVT";
     rvtMesh.receiveShadow = !!outerBed;
@@ -315,6 +341,7 @@ export function createRanges(
     for (const [name, attr] of Object.entries(geometry.attributes)) rvtFarGeo.setAttribute(name, attr);
     rvtFarGeo.setIndex(rvtFarIndexAttr);
     rvtFarGeo.setDrawRange(0, 0);
+    if (geometry.boundingSphere) rvtFarGeo.boundingSphere = geometry.boundingSphere.clone();
     const rvtFarMesh = new THREE.Mesh(rvtFarGeo, rangesRvtMat);
     rvtFarMesh.name = "Ranges RVT Far";
     rvtFarMesh.receiveShadow = false;
@@ -387,10 +414,14 @@ export function createRanges(
     patch,
     build,
     startWorker,
+    persist,
+    dispose,
     invalidateRvt: () => rangesRvt?.invalidate(),
-    compileBake: async (renderer: THREE.WebGPURenderer) => {
+    compileBake: async (renderer: THREE.WebGPURenderer, includeFiller = true) => {
       if (readyPromise) await readyPromise;
-      if (rangesRvt && rangeBakeMat) await rangesRvt.compileBake(renderer, mesh, rangeBakeMat, resolveLandFiller());
+      if (rangesRvt && rangeBakeMat) {
+        await rangesRvt.compileBake(renderer, mesh, rangeBakeMat, includeFiller ? resolveLandFiller() : undefined);
+      }
     },
   };
 }

@@ -167,11 +167,15 @@ export function createTerrainRvtCache(
     } else {
       fillerProxy.visible = false;
     }
+    const prevDepth = renderer.depth;
     renderer.shadowMap.enabled = false;
+    // Match target's depthBuffer: false so Three r187 compileAsync caches the exact d:none pipeline.
+    renderer.depth = false;
     try {
       renderer.setRenderTarget(layers[0].target);
       await renderer.compileAsync(bakeScene, orthoCam);
     } finally {
+      renderer.depth = prevDepth;
       renderer.shadowMap.enabled = prevShadow;
       renderer.setRenderTarget(prevTarget);
     }

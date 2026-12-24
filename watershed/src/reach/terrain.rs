@@ -12,6 +12,9 @@ use core::arch::wasm32::*;
 
 const MAX_N: usize = 1024;
 const MAX_CELLS: usize = MAX_N * MAX_N;
+const MAX_MESH_VERTS: usize = 524_288;
+const MAX_CUTS_IDX_CHUNK: usize = 2_097_150;
+const MAX_NORM_IDX_CHUNK: usize = 1_048_575;
 const DIR_SIZE: usize = 32768;
 const MAX_WEIGHTS: usize = 512;
 const MAX_ROWS: usize = 64;
@@ -72,6 +75,26 @@ pub fn state_ptr() -> usize {
         }
     }
     core::ptr::addr_of!(STATE) as usize
+}
+
+#[no_mangle]
+pub fn softness_ptr() -> usize {
+    unsafe { core::ptr::addr_of!((*core::ptr::addr_of!(STATE)).softness) as usize }
+}
+
+#[no_mangle]
+pub fn bedrock_ptr() -> usize {
+    unsafe { core::ptr::addr_of!((*core::ptr::addr_of!(STATE)).bedrock) as usize }
+}
+
+#[no_mangle]
+pub fn bed078_ptr() -> usize {
+    unsafe { core::ptr::addr_of!((*core::ptr::addr_of!(STATE)).bed078) as usize }
+}
+
+#[no_mangle]
+pub fn seen_ptr() -> usize {
+    unsafe { core::ptr::addr_of!((*core::ptr::addr_of!(STATE)).seen) as usize }
 }
 
 #[inline(always)]
@@ -212,6 +235,156 @@ impl<const OCTAVES: usize, const RIDGED: bool> Field<OCTAVES, RIDGED> {
         }
         sum
     }
+
+    // 0-ULP f64x2 SIMD pair evaluation for two adjacent pixels on a row.
+    // Fast-paths the >91% case where both pixels share the same octave lattice cell.
+    #[inline(never)]
+    unsafe fn sample_pair(
+        &mut self,
+        st: *mut TerrainState,
+        x0: f64,
+        y0: f64,
+        x1: f64,
+        y1: f64,
+    ) -> (f64, f64) {
+        let xv = f64x2(x0, x1);
+        let yv = f64x2(y0, y1);
+        let one = f64x2_splat(1.0);
+        let half = f64x2_splat(0.5);
+        let two = f64x2_splat(2.0);
+        let six = f64x2_splat(6.0);
+        let fifteen = f64x2_splat(15.0);
+        let ten = f64x2_splat(10.0);
+        let f14 = f64x2_splat(1.4);
+        let mut sum = f64x2_splat(0.0);
+        let mut amp = half;
+        let mut freq = one;
+        let mut o = 0;
+        while o < OCTAVES {
+            let sx = f64x2_mul(xv, freq);
+            let sy = f64x2_mul(yv, freq);
+            let ix_f = f64x2_floor(sx);
+            let iy_f = f64x2_floor(sy);
+            let ix0 = f64x2_extract_lane::<0>(ix_f) as i32;
+            let iy0 = f64x2_extract_lane::<0>(iy_f) as i32;
+            let ix1 = f64x2_extract_lane::<1>(ix_f) as i32;
+            let iy1 = f64x2_extract_lane::<1>(iy_f) as i32;
+            let base = o * 8;
+            let (g0x, g0y, g1x, g1y, g2x, g2y, g3x, g3y) = if ix0 == ix1 && iy0 == iy1 {
+                if ix0 != self.x0[o] || iy0 != self.y0[o] {
+                    self.x0[o] = ix0;
+                    self.y0[o] = iy0;
+                    let s = self.seeds[o];
+                    let (c0, s0) = direction(st, ix0, iy0, s);
+                    let (c1, s1) = direction(st, ix0 + 1, iy0, s);
+                    let (c2, s2) = direction(st, ix0, iy0 + 1, s);
+                    let (c3, s3) = direction(st, ix0 + 1, iy0 + 1, s);
+                    self.g[base] = c0;
+                    self.g[base + 1] = s0;
+                    self.g[base + 2] = c1;
+                    self.g[base + 3] = s1;
+                    self.g[base + 4] = c2;
+                    self.g[base + 5] = s2;
+                    self.g[base + 6] = c3;
+                    self.g[base + 7] = s3;
+                }
+                (
+                    f64x2_splat(self.g[base]),
+                    f64x2_splat(self.g[base + 1]),
+                    f64x2_splat(self.g[base + 2]),
+                    f64x2_splat(self.g[base + 3]),
+                    f64x2_splat(self.g[base + 4]),
+                    f64x2_splat(self.g[base + 5]),
+                    f64x2_splat(self.g[base + 6]),
+                    f64x2_splat(self.g[base + 7]),
+                )
+            } else {
+                if ix0 != self.x0[o] || iy0 != self.y0[o] {
+                    self.x0[o] = ix0;
+                    self.y0[o] = iy0;
+                    let s = self.seeds[o];
+                    let (c0, s0) = direction(st, ix0, iy0, s);
+                    let (c1, s1) = direction(st, ix0 + 1, iy0, s);
+                    let (c2, s2) = direction(st, ix0, iy0 + 1, s);
+                    let (c3, s3) = direction(st, ix0 + 1, iy0 + 1, s);
+                    self.g[base] = c0;
+                    self.g[base + 1] = s0;
+                    self.g[base + 2] = c1;
+                    self.g[base + 3] = s1;
+                    self.g[base + 4] = c2;
+                    self.g[base + 5] = s2;
+                    self.g[base + 6] = c3;
+                    self.g[base + 7] = s3;
+                }
+                let a0 = self.g[base];
+                let a1 = self.g[base + 1];
+                let a2 = self.g[base + 2];
+                let a3 = self.g[base + 3];
+                let a4 = self.g[base + 4];
+                let a5 = self.g[base + 5];
+                let a6 = self.g[base + 6];
+                let a7 = self.g[base + 7];
+                self.x0[o] = ix1;
+                self.y0[o] = iy1;
+                let s = self.seeds[o];
+                let (c0, s0) = direction(st, ix1, iy1, s);
+                let (c1, s1) = direction(st, ix1 + 1, iy1, s);
+                let (c2, s2) = direction(st, ix1, iy1 + 1, s);
+                let (c3, s3) = direction(st, ix1 + 1, iy1 + 1, s);
+                self.g[base] = c0;
+                self.g[base + 1] = s0;
+                self.g[base + 2] = c1;
+                self.g[base + 3] = s1;
+                self.g[base + 4] = c2;
+                self.g[base + 5] = s2;
+                self.g[base + 6] = c3;
+                self.g[base + 7] = s3;
+                (
+                    f64x2(a0, c0),
+                    f64x2(a1, s0),
+                    f64x2(a2, c1),
+                    f64x2(a3, s1),
+                    f64x2(a4, c2),
+                    f64x2(a5, s2),
+                    f64x2(a6, c3),
+                    f64x2(a7, s3),
+                )
+            };
+            let fx = f64x2_sub(sx, ix_f);
+            let fy = f64x2_sub(sy, iy_f);
+            let u = f64x2_mul(
+                f64x2_mul(f64x2_mul(fx, fx), fx),
+                f64x2_add(f64x2_mul(fx, f64x2_sub(f64x2_mul(fx, six), fifteen)), ten),
+            );
+            let v = f64x2_mul(
+                f64x2_mul(f64x2_mul(fy, fy), fy),
+                f64x2_add(f64x2_mul(fy, f64x2_sub(f64x2_mul(fy, six), fifteen)), ten),
+            );
+            let fx1 = f64x2_sub(fx, one);
+            let fy1 = f64x2_sub(fy, one);
+            let a = f64x2_add(f64x2_mul(g0x, fx), f64x2_mul(g0y, fy));
+            let b = f64x2_add(f64x2_mul(g1x, fx1), f64x2_mul(g1y, fy));
+            let c = f64x2_add(f64x2_mul(g2x, fx), f64x2_mul(g2y, fy1));
+            let d = f64x2_add(f64x2_mul(g3x, fx1), f64x2_mul(g3y, fy1));
+            let value = f64x2_add(
+                f64x2_add(
+                    f64x2_add(a, f64x2_mul(f64x2_sub(b, a), u)),
+                    f64x2_mul(f64x2_sub(c, a), v),
+                ),
+                f64x2_mul(f64x2_mul(f64x2_add(f64x2_sub(f64x2_sub(a, b), c), d), u), v),
+            );
+            if RIDGED {
+                let r = f64x2_sub(one, f64x2_abs(f64x2_mul(value, f14)));
+                sum = f64x2_add(sum, f64x2_mul(f64x2_mul(amp, r), r));
+            } else {
+                sum = f64x2_add(sum, f64x2_mul(amp, value));
+            }
+            amp = f64x2_mul(amp, half);
+            freq = f64x2_mul(freq, two);
+            o += 1;
+        }
+        (f64x2_extract_lane::<0>(sum), f64x2_extract_lane::<1>(sum))
+    }
 }
 
 #[no_mangle]
@@ -233,11 +406,39 @@ pub fn relief_raw(n: usize, basin: u32, seed_mod11: f64) {
         if !is_basin {
             for y in 0..n {
                 let v = (y as f64) / inv_n;
+                let vy_x = v * 2.0 + 1.3;
+                let vy_y = v * 2.0 + 2.8;
                 let row = y * n;
-                for x in 0..n {
+                let mut x = 0usize;
+                while x + 1 < n {
+                    let u0 = (x as f64) / inv_n;
+                    let u1 = ((x + 1) as f64) / inv_n;
+                    let (wnx0, wnx1) = warp_x.sample_pair(st, u0 * 2.0 + 5.2, vy_x, u1 * 2.0 + 5.2, vy_x);
+                    let (wny0, wny1) = warp_y.sample_pair(st, u0 * 2.0 + 8.7, vy_y, u1 * 2.0 + 8.7, vy_y);
+                    let wx0 = u0 + 0.18 * wnx0;
+                    let wx1 = u1 + 0.18 * wnx1;
+                    let wy0 = v + 0.18 * wny0;
+                    let wy1 = v + 0.18 * wny1;
+                    let back0 = 1.0 - wy0;
+                    let back1 = 1.0 - wy1;
+                    let (r0, r1) = ridge.sample_pair(st, wx0 * 3.0, wy0 * 3.0, wx1 * 3.0, wy1 * 3.0);
+                    let (h0, h1) = hill.sample_pair(st, wx0 * 5.0, wy0 * 5.0, wx1 * 5.0, wy1 * 5.0);
+                    let m0 = r0 * smoothstep(0.2, 0.9, back0);
+                    let m1 = r1 * smoothstep(0.2, 0.9, back1);
+                    let v0 = (back0 * 0.45 + m0 * 0.5) + h0 * 0.22;
+                    let v1 = (back1 * 0.45 + m1 * 0.5) + h1 * 0.22;
+                    (*st).h[row + x] = v0 as f32;
+                    (*st).h[row + x + 1] = v1 as f32;
+                    if v0 < min_v { min_v = v0; }
+                    if v0 > max_v { max_v = v0; }
+                    if v1 < min_v { min_v = v1; }
+                    if v1 > max_v { max_v = v1; }
+                    x += 2;
+                }
+                if x < n {
                     let u = (x as f64) / inv_n;
-                    let wx = u + 0.18 * warp_x.sample(st, u * 2.0 + 5.2, v * 2.0 + 1.3);
-                    let wy = v + 0.18 * warp_y.sample(st, u * 2.0 + 8.7, v * 2.0 + 2.8);
+                    let wx = u + 0.18 * warp_x.sample(st, u * 2.0 + 5.2, vy_x);
+                    let wy = v + 0.18 * warp_y.sample(st, u * 2.0 + 8.7, vy_y);
                     let back = 1.0 - wy;
                     let mountains = ridge.sample(st, wx * 3.0, wy * 3.0) * smoothstep(0.2, 0.9, back);
                     let hills = hill.sample(st, wx * 5.0, wy * 5.0);
@@ -253,17 +454,82 @@ pub fn relief_raw(n: usize, basin: u32, seed_mod11: f64) {
             let mut row_wy = [0.0_f64; MAX_N];
             for y in 0..n {
                 let v = (y as f64) / inv_n;
+                let vy_x = v * 2.0 + 1.3;
+                let vy_y = v * 2.0 + 2.8;
                 let row = y * n;
-                for x in 0..n {
+                let mut x = 0usize;
+                while x + 1 < n {
+                    let u0 = (x as f64) / inv_n;
+                    let u1 = ((x + 1) as f64) / inv_n;
+                    let (wnx0, wnx1) = warp_x.sample_pair(st, u0 * 2.0 + 5.2, vy_x, u1 * 2.0 + 5.2, vy_x);
+                    let (wny0, wny1) = warp_y.sample_pair(st, u0 * 2.0 + 8.7, vy_y, u1 * 2.0 + 8.7, vy_y);
+                    let wx0 = u0 + 0.18 * wnx0;
+                    let wx1 = u1 + 0.18 * wnx1;
+                    let wy0 = v + 0.18 * wny0;
+                    let wy1 = v + 0.18 * wny1;
+                    row_wx[x] = wx0;
+                    row_wx[x + 1] = wx1;
+                    row_wy[x] = wy0;
+                    row_wy[x + 1] = wy1;
+                    (*st).row_trig[x] = 7.0 * wy0 + seed_mod11;
+                    (*st).row_trig[x + 1] = 7.0 * wy1 + seed_mod11;
+                    x += 2;
+                }
+                if x < n {
                     let u = (x as f64) / inv_n;
-                    let wx = u + 0.18 * warp_x.sample(st, u * 2.0 + 5.2, v * 2.0 + 1.3);
-                    let wy = v + 0.18 * warp_y.sample(st, u * 2.0 + 8.7, v * 2.0 + 2.8);
+                    let wx = u + 0.18 * warp_x.sample(st, u * 2.0 + 5.2, vy_x);
+                    let wy = v + 0.18 * warp_y.sample(st, u * 2.0 + 8.7, vy_y);
                     row_wx[x] = wx;
                     row_wy[x] = wy;
                     (*st).row_trig[x] = 7.0 * wy + seed_mod11;
                 }
                 sin_row(n);
-                for x in 0..n {
+                x = 0;
+                while x + 1 < n {
+                    let wx0 = row_wx[x];
+                    let wx1 = row_wx[x + 1];
+                    let wy0 = row_wy[x];
+                    let wy1 = row_wy[x + 1];
+                    let (r0, r1) = ridge.sample_pair(st, wx0 * 3.0, wy0 * 3.0, wx1 * 3.0, wy1 * 3.0);
+                    let (h0, h1) = hill.sample_pair(st, wx0 * 5.0, wy0 * 5.0, wx1 * 5.0, wy1 * 5.0);
+
+                    let back0 = 1.0 - wy0;
+                    let mountains0 = r0 * smoothstep(0.2, 0.9, back0);
+                    let wash0 = abs_f64((wx0 - 0.5) - 0.115 * (*st).row_trig[x]);
+                    let shelf0 = smoothstep(0.09, 0.29, wash0) * smoothstep(0.06, 0.52, back0);
+                    let rock0 = ((h0 + mountains0 * 0.25) + shelf0 * 0.42) + back0 * 0.12;
+                    let mesa0 = (0.18 * smoothstep(0.2, 0.31, rock0) + 0.19 * smoothstep(0.4, 0.52, rock0))
+                        + 0.13 * smoothstep(0.59, 0.69, rock0);
+                    let flat0 = 1.0 - smoothstep(0.32, 0.69, back0);
+                    let val0 = (((((0.3 + 0.08 * flat0) * (1.0 - v))
+                        + ((0.105 * (1.0 - 0.8 * flat0)) * h0))
+                        + (0.055 * mountains0))
+                        + (mesa0 * smoothstep(0.13, 0.33, back0)))
+                        + (0.08 * wash0);
+
+                    let back1 = 1.0 - wy1;
+                    let mountains1 = r1 * smoothstep(0.2, 0.9, back1);
+                    let wash1 = abs_f64((wx1 - 0.5) - 0.115 * (*st).row_trig[x + 1]);
+                    let shelf1 = smoothstep(0.09, 0.29, wash1) * smoothstep(0.06, 0.52, back1);
+                    let rock1 = ((h1 + mountains1 * 0.25) + shelf1 * 0.42) + back1 * 0.12;
+                    let mesa1 = (0.18 * smoothstep(0.2, 0.31, rock1) + 0.19 * smoothstep(0.4, 0.52, rock1))
+                        + 0.13 * smoothstep(0.59, 0.69, rock1);
+                    let flat1 = 1.0 - smoothstep(0.32, 0.69, back1);
+                    let val1 = (((((0.3 + 0.08 * flat1) * (1.0 - v))
+                        + ((0.105 * (1.0 - 0.8 * flat1)) * h1))
+                        + (0.055 * mountains1))
+                        + (mesa1 * smoothstep(0.13, 0.33, back1)))
+                        + (0.08 * wash1);
+
+                    (*st).h[row + x] = val0 as f32;
+                    (*st).h[row + x + 1] = val1 as f32;
+                    if val0 < min_v { min_v = val0; }
+                    if val0 > max_v { max_v = val0; }
+                    if val1 < min_v { min_v = val1; }
+                    if val1 > max_v { max_v = val1; }
+                    x += 2;
+                }
+                if x < n {
                     let wx = row_wx[x];
                     let wy = row_wy[x];
                     let back = 1.0 - wy;
@@ -646,7 +912,26 @@ pub fn erode_full(n: usize, rng_seed: u32, radius: f64, weight_sum: f64, row_cou
                     let u1 = if x + dx_max < (n_minus_1 as isize) { x + dx_max } else { n_minus_1 as isize };
                     let row = (v as usize) * n;
                     let mut u = u0;
-                    while u <= u1 {
+                    let one_v = f64x2_splat(1.0);
+                    let zero_v = f64x2_splat(0.0);
+                    let dy2_v = f64x2_splat(dy2);
+                    let r2_v = f64x2_splat(r2);
+                    let pow_v = f64x2_splat(power);
+                    let step_v = f64x2_splat(-2.0);
+                    let mut dx_v = f64x2((x - u) as f64, (x - (u + 1)) as f64);
+                    while u + 1 <= u1 {
+                        let t = f64x2_sub(one_v, f64x2_div(f64x2_add(f64x2_mul(dx_v, dx_v), dy2_v), r2_v));
+                        let pos_m = f64x2_gt(t, zero_v);
+                        let val = f64x2_mul(f64x2_mul(pow_v, t), t);
+                        let j = row + (u as usize);
+                        let cur = f64x2_promote_low_f32x4(v128_load64_zero(inc_ptr.add(j).cast()));
+                        let upd = v128_and(pos_m, f64x2_gt(val, cur));
+                        let merged = v128_bitselect(val, cur, upd);
+                        v128_store64_lane::<0>(f32x4_demote_f64x2_zero(merged), inc_ptr.add(j).cast());
+                        dx_v = f64x2_add(dx_v, step_v);
+                        u += 2;
+                    }
+                    if u <= u1 {
                         let dx = x - u;
                         let t = 1.0 - (((dx * dx) as f64) + dy2) / r2;
                         if t > 0.0 {
@@ -656,17 +941,309 @@ pub fn erode_full(n: usize, rng_seed: u32, radius: f64, weight_sum: f64, row_cou
                                 *inc_ptr.add(j) = val as f32;
                             }
                         }
-                        u += 1;
                     }
                 }
                 v += 1;
             }
         }
 
-        // Subtract incision from heights in f64 -> f32.
-        for i in 0..m {
+        // Subtract incision from heights in f64x2 SIMD -> f32.
+        let zero_v = f64x2_splat(0.0);
+        let mut i = 0usize;
+        while i + 2 <= m {
+            let hv = f64x2_promote_low_f32x4(v128_load64_zero(h_ptr.add(i).cast()));
+            let iv = f64x2_promote_low_f32x4(v128_load64_zero(inc_ptr.add(i).cast()));
+            let diff = f64x2_sub(hv, iv);
+            let clamped = v128_bitselect(diff, zero_v, f64x2_gt(diff, zero_v));
+            v128_store64_lane::<0>(f32x4_demote_f64x2_zero(clamped), h_ptr.add(i).cast());
+            i += 2;
+        }
+        while i < m {
             let diff = (*h_ptr.add(i) as f64) - (*inc_ptr.add(i) as f64);
             *h_ptr.add(i) = (if diff > 0.0 { diff } else { 0.0 }) as f32;
+            i += 1;
+        }
+    }
+}
+
+// --- 0-ULP Survey Mesh Accelerators (reuse existing TerrainState .bss with 0 extra memory) ---
+
+#[inline(always)]
+fn float_key(bits: u32) -> u32 {
+    bits ^ if (bits >> 31) != 0 { 0xffffffff } else { 0x80000000 }
+}
+
+// Memory layout for supportedCuts (strictly inside individual struct fields; never touches dir_*):
+//   h[0..524288]:             y (f32)
+//   h[524288..1048576]:       cut (f32)
+//   softness[0..2 MiB):       up (u32)
+//   softness[2..4 MiB):       down (u32)
+//   softness[4..6 MiB):       total (f32)
+//   softness[6..8 MiB):       floor (f32)
+//   seen[0..512 KiB):         count (u8)
+//   seen[512..768 KiB):       radix counts (65536 * u32)
+//   level[0..2 MiB):          order (u32)
+//   level[2..4 MiB):          scratch (u32)
+//   bed078[0..8 MiB):         indices chunk (up to 2,097,150 u32s)
+
+#[no_mangle]
+pub fn cuts_begin(n: usize) {
+    assert!(n <= MAX_MESH_VERTS);
+    let st = core::ptr::addr_of_mut!(STATE);
+    unsafe {
+        let y_ptr = core::ptr::addr_of!((*st).h) as *const f32;
+        let soft = core::ptr::addr_of_mut!((*st).softness) as *mut u32;
+        let up = soft;
+        let down = soft.add(MAX_MESH_VERTS);
+        let total = soft.add(MAX_MESH_VERTS * 2) as *mut f32;
+        let floor = soft.add(MAX_MESH_VERTS * 3) as *mut f32;
+        let count = core::ptr::addr_of_mut!((*st).seen) as *mut u8;
+        for i in 0..n {
+            *up.add(i) = i as u32;
+            *down.add(i) = i as u32;
+        }
+        core::slice::from_raw_parts_mut(total, n).fill(0.0);
+        core::ptr::copy_nonoverlapping(y_ptr, floor, n);
+        core::slice::from_raw_parts_mut(count, n).fill(0);
+    }
+}
+
+#[inline(always)]
+unsafe fn cuts_edge(
+    mut i: usize,
+    mut j: usize,
+    y: *const f32,
+    cut: *const f32,
+    up: *mut u32,
+    down: *mut u32,
+    total: *mut f32,
+    count: *mut u8,
+) {
+    *total.add(i) += *cut.add(j);
+    *total.add(j) += *cut.add(i);
+    *count.add(i) = (*count.add(i)).wrapping_add(1);
+    *count.add(j) = (*count.add(j)).wrapping_add(1);
+    let yi = *y.add(i);
+    let yj = *y.add(j);
+    if yi < yj {
+        let tmp = i;
+        i = j;
+        j = tmp;
+        if yj > *y.add(*up.add(j) as usize) {
+            *up.add(j) = i as u32;
+        }
+        if yi < *y.add(*down.add(i) as usize) {
+            *down.add(i) = j as u32;
+        }
+    } else {
+        if yi > *y.add(*up.add(j) as usize) {
+            *up.add(j) = i as u32;
+        }
+        if yj < *y.add(*down.add(i) as usize) {
+            *down.add(i) = j as u32;
+        }
+    }
+}
+
+#[no_mangle]
+pub fn cuts_edges(n: usize, idx_len: usize) {
+    assert!(n <= MAX_MESH_VERTS && idx_len <= MAX_CUTS_IDX_CHUNK && idx_len % 3 == 0);
+    let st = core::ptr::addr_of_mut!(STATE);
+    unsafe {
+        let h_ptr = core::ptr::addr_of!((*st).h) as *const f32;
+        let y = h_ptr;
+        let cut = h_ptr.add(MAX_MESH_VERTS);
+        let soft = core::ptr::addr_of_mut!((*st).softness) as *mut u32;
+        let up = soft;
+        let down = soft.add(MAX_MESH_VERTS);
+        let total = soft.add(MAX_MESH_VERTS * 2) as *mut f32;
+        let count = core::ptr::addr_of_mut!((*st).seen) as *mut u8;
+        let idx = core::ptr::addr_of!((*st).bed078) as *const u32;
+        let mut k = 0usize;
+        while k < idx_len {
+            let a = *idx.add(k) as usize;
+            let b = *idx.add(k + 1) as usize;
+            let c = *idx.add(k + 2) as usize;
+            if a >= n || b >= n || c >= n {
+                unreachable();
+            }
+            cuts_edge(a, b, y, cut, up, down, total, count);
+            cuts_edge(b, c, y, cut, up, down, total, count);
+            cuts_edge(c, a, y, cut, up, down, total, count);
+            k += 3;
+        }
+    }
+}
+
+#[inline(always)]
+unsafe fn cuts_limit(y: *const f32, floor: *mut f32, low: usize, high: usize) {
+    if low == high {
+        return;
+    }
+    let yh = *y.add(high) as f64;
+    let yl = *y.add(low) as f64;
+    let fl = *floor.add(low) as f64;
+    let fh = *floor.add(high) as f64;
+    let r1 = 0.28 * (yh - yl);
+    let af = abs_f64(fl);
+    let r2 = (if af > 1.0 { af } else { 1.0 }) * 1.1920928955078125e-7; // exact 2^-23
+    let rise = if r1 > r2 { r1 } else { r2 };
+    let cand = fl + rise;
+    let hi_cand = if fh > cand { fh } else { cand };
+    *floor.add(high) = (if yh < hi_cand { yh } else { hi_cand }) as f32;
+}
+
+#[no_mangle]
+pub fn cuts_finish(n: usize) {
+    assert!(n <= MAX_MESH_VERTS);
+    let st = core::ptr::addr_of_mut!(STATE);
+    unsafe {
+        let y = core::ptr::addr_of!((*st).h) as *const f32;
+        let y_bits = y as *const u32;
+        let soft = core::ptr::addr_of_mut!((*st).softness) as *mut u32;
+        let up = soft;
+        let down = soft.add(MAX_MESH_VERTS);
+        let floor = soft.add(MAX_MESH_VERTS * 3) as *mut f32;
+        let lvl = core::ptr::addr_of_mut!((*st).level) as *mut u32;
+        let order = lvl;
+        let scratch = lvl.add(MAX_MESH_VERTS);
+        let radix = (core::ptr::addr_of_mut!((*st).seen) as *mut u8).add(MAX_MESH_VERTS) as *mut u32;
+
+        // Pass 0 (low 16 bits): stable scatter 0..n into scratch.
+        core::slice::from_raw_parts_mut(radix, 65536).fill(0);
+        for i in 0..n {
+            let d = (float_key(*y_bits.add(i)) & 0xffff) as usize;
+            *radix.add(d) += 1;
+        }
+        let mut at = 0u32;
+        for k in 0..65536 {
+            let c = *radix.add(k);
+            *radix.add(k) = at;
+            at += c;
+        }
+        for i in 0..n {
+            let d = (float_key(*y_bits.add(i)) & 0xffff) as usize;
+            let p = *radix.add(d) as usize;
+            *radix.add(d) = (p + 1) as u32;
+            *scratch.add(p) = i as u32;
+        }
+
+        // Pass 1 (high 16 bits): stable scatter scratch into order.
+        core::slice::from_raw_parts_mut(radix, 65536).fill(0);
+        for i in 0..n {
+            let d = (float_key(*y_bits.add(i)) >> 16) as usize;
+            *radix.add(d) += 1;
+        }
+        at = 0;
+        for k in 0..65536 {
+            let c = *radix.add(k);
+            *radix.add(k) = at;
+            at += c;
+        }
+        for k in 0..n {
+            let i = *scratch.add(k) as usize;
+            let d = (float_key(*y_bits.add(i)) >> 16) as usize;
+            let p = *radix.add(d) as usize;
+            *radix.add(d) = (p + 1) as u32;
+            *order.add(p) = i as u32;
+        }
+
+        // Route-preserving height limit pass.
+        for k in 0..n {
+            let i = *order.add(k) as usize;
+            cuts_limit(y, floor, *down.add(i) as usize, i);
+            cuts_limit(y, floor, i, *up.add(i) as usize);
+        }
+    }
+}
+
+// Memory layout for accumulate_normals (strictly inside individual struct fields):
+//   softness[0..6 MiB): position (f32 * 3) during accum; before (f32 * 3) during blend
+//   bed078[0..6 MiB):   normal accumulator / blended output (f32 * 3)
+//   bedrock[0..4 MiB):  indices chunk (up to 1,048,575 u32s)
+//   h[0..2 MiB):        mix weights (f32) during blend
+
+#[no_mangle]
+pub fn normals_begin(n: usize) {
+    assert!(n <= MAX_MESH_VERTS);
+    let st = core::ptr::addr_of_mut!(STATE);
+    unsafe {
+        let na = core::ptr::addr_of_mut!((*st).bed078) as *mut f32;
+        core::slice::from_raw_parts_mut(na, n * 3).fill(0.0);
+    }
+}
+
+#[no_mangle]
+pub fn normals_accum(n: usize, idx_len: usize) {
+    assert!(n <= MAX_MESH_VERTS && idx_len <= MAX_NORM_IDX_CHUNK && idx_len % 3 == 0);
+    let st = core::ptr::addr_of_mut!(STATE);
+    unsafe {
+        let pa = core::ptr::addr_of!((*st).softness) as *const f32;
+        let na = core::ptr::addr_of_mut!((*st).bed078) as *mut f32;
+        let idx = core::ptr::addr_of!((*st).bedrock) as *const u32;
+        let mut k = 0usize;
+        while k < idx_len {
+            let i0 = *idx.add(k) as usize;
+            let i1 = *idx.add(k + 1) as usize;
+            let i2 = *idx.add(k + 2) as usize;
+            if i0 >= n || i1 >= n || i2 >= n {
+                unreachable();
+            }
+            let va = i0 * 3;
+            let vb = i1 * 3;
+            let vc = i2 * 3;
+            let pax = *pa.add(va) as f64;
+            let pay = *pa.add(va + 1) as f64;
+            let paz = *pa.add(va + 2) as f64;
+            let pbx = *pa.add(vb) as f64;
+            let pby = *pa.add(vb + 1) as f64;
+            let pbz = *pa.add(vb + 2) as f64;
+            let pcx = *pa.add(vc) as f64;
+            let pcy = *pa.add(vc + 1) as f64;
+            let pcz = *pa.add(vc + 2) as f64;
+            let cbx = pcx - pbx;
+            let cby = pcy - pby;
+            let cbz = pcz - pbz;
+            let abx = pax - pbx;
+            let aby = pay - pby;
+            let abz = paz - pbz;
+            let nx = cby * abz - cbz * aby;
+            let ny = cbz * abx - cbx * abz;
+            let nz = cbx * aby - cby * abx;
+            *na.add(va) = ((*na.add(va) as f64) + nx) as f32;
+            *na.add(va + 1) = ((*na.add(va + 1) as f64) + ny) as f32;
+            *na.add(va + 2) = ((*na.add(va + 2) as f64) + nz) as f32;
+            *na.add(vb) = ((*na.add(vb) as f64) + nx) as f32;
+            *na.add(vb + 1) = ((*na.add(vb + 1) as f64) + ny) as f32;
+            *na.add(vb + 2) = ((*na.add(vb + 2) as f64) + nz) as f32;
+            *na.add(vc) = ((*na.add(vc) as f64) + nx) as f32;
+            *na.add(vc + 1) = ((*na.add(vc + 1) as f64) + ny) as f32;
+            *na.add(vc + 2) = ((*na.add(vc + 2) as f64) + nz) as f32;
+            k += 3;
+        }
+    }
+}
+
+#[no_mangle]
+pub fn normals_blend(n: usize) {
+    assert!(n <= MAX_MESH_VERTS);
+    let st = core::ptr::addr_of_mut!(STATE);
+    unsafe {
+        let before = core::ptr::addr_of!((*st).softness) as *const f32;
+        let na = core::ptr::addr_of_mut!((*st).bed078) as *mut f32;
+        let mix = core::ptr::addr_of!((*st).h) as *const f32;
+        for i in 0..n {
+            let i3 = i * 3;
+            let x = *na.add(i3) as f64;
+            let y = *na.add(i3 + 1) as f64;
+            let z = *na.add(i3 + 2) as f64;
+            let len = sqrt_f64((x * x + y * y) + z * z);
+            let inv = if len > 0.0 { 1.0 / len } else { 0.0 };
+            let w = *mix.add(i) as f64;
+            let one_m_w = 1.0 - w;
+            *na.add(i3) = (one_m_w * (*before.add(i3) as f64) + w * (x * inv)) as f32;
+            *na.add(i3 + 1) = (one_m_w * (*before.add(i3 + 1) as f64) + w * (y * inv)) as f32;
+            *na.add(i3 + 2) = (one_m_w * (*before.add(i3 + 2) as f64) + w * (z * inv)) as f32;
         }
     }
 }

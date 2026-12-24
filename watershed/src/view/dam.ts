@@ -5,27 +5,23 @@ import { centre, index, point, type Site } from "../reach/plan.ts";
 import { at } from "../reach/domain.ts";
 import { SEASON_STEPS } from "../tuning.ts";
 import { basin } from "./place.ts";
+import { resolvedTiles, tiles } from "./tiles.ts";
 
 const stone = basin ? 0xb07c55 : 0x837e71;
 const timber = basin ? 0x874728 : 0x714735;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 // A tileable wood texture in board space. Board UVs stay attached as
-// the stoplogs slide. A mip chain filters out unresolved grain at distance.
+// the stoplogs slide. Pixel synthesis runs off-thread in tiles.worker.ts.
 let cedarMap: THREE.DataTexture | undefined;
 function cedar() {
   if (cedarMap) return cedarMap;
   const n = 256, data = new Uint8Array(n * n * 4);
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const u = i * 2 * Math.PI / n, v = j * 2 * Math.PI / n;
-    const fibre = v * 8 + .67 * Math.sin(u + v * 2) + .36 * Math.sin(2 * u - v) + .14 * Math.cos(5 * u + 4 * v);
-    const knot = Math.exp(4 * (Math.cos(u - v) - 1) + 9 * (Math.cos(v - .4) - 1));
-    const grain = 221 + 12 * Math.cos(fibre) + 8 * Math.sin(fibre * 3 + u) + 6 * Math.cos(53 * v + 5 * u) - 26 * knot;
-    const o = 4 * (j * n + i);
-    data[o] = grain;
-    data[o + 1] = grain - 5;
-    data[o + 2] = grain - 13;
-    data[o + 3] = 255;
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = 221;
+    data[i + 1] = 216;
+    data[i + 2] = 208;
+    data[i + 3] = 255;
   }
   const map = new THREE.DataTexture(data, n, n);
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
@@ -33,6 +29,15 @@ function cedar() {
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
   map.needsUpdate = true;
+  const ready = resolvedTiles();
+  if (ready) {
+    data.set(ready.cedar);
+  } else {
+    void tiles().then(({ cedar: pixels }) => {
+      data.set(pixels);
+      map.needsUpdate = true;
+    });
+  }
   return (cedarMap = map);
 }
 

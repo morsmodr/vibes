@@ -2,7 +2,6 @@ import "./style.css";
 import { liveDetail } from "./view/liveDetail.ts";
 import { contacts } from "./view/high-water/contact.ts";
 import { createLand } from "./view/filmLand.ts";
-import { returnLight, surfaceRecipe } from "./view/sunbreak.ts";
 import { action, change, forecast, outlook, valid, type Start, type Plan } from "./reach/plan.ts";
 import type { State } from "./reach/season.ts";
 import { historyFor, save } from "./reach/history.ts";
@@ -25,6 +24,7 @@ import { rainAt, SEASON_SECONDS, type Phase } from "./weather.ts";
 import { MAX_RAIN } from "./hud/year.ts";
 import { type Quality } from "./view/quality.ts";
 import { createStage, SIZE } from "./view/stage.ts";
+import { startLandTiles } from "./view/terrainDetail.ts";
 import { viewShiftPx } from "./view/framing.ts";
 import { floatTexture, type Land } from "./view/studyLand.ts";
 import { createWater, currentTexture } from "./view/water.ts";
@@ -56,9 +56,6 @@ document.documentElement.dataset.backend = WEBGPU ? "webgpu" : "webgl2";
 let cinematic = scene.userData.quality.full;
 const detail = WEBGPU ? liveDetail(scene, width) : undefined;
 const wavesOn = uniform(0);
-const surfaceReady = WEBGPU
-  ? import("../film/scene/trial.js").then((m) => m.prepare).catch(() => undefined)
-  : undefined;
 
 // --- World state: a copy of the worker's ---
 
@@ -130,7 +127,7 @@ async function gradeFarmsAsync() {
     if (i + 1 < level.farms.length && performance.now() - sliceStart >= budget) {
       await waitFrame();
       const now = performance.now();
-      budget = now - lastFrameAt > 22 ? 4 : 7;
+      budget = now - lastFrameAt > 26 ? 5 : 7;
       lastFrameAt = sliceStart = now;
     }
   }
@@ -153,13 +150,6 @@ scene.userData.beforeFirstFrame = async () => {
   await scene.userData.tilesSnapshotReady;
   if (failed) return;
   await gradeFarmsAsync();
-  if (failed) return;
-  const surface = surfaceReady ? await surfaceReady : undefined;
-  if (surface && depthData) {
-    surface({ scene, depth: depthData }, { fixed: true })(surfaceRecipe);
-    const fill = scene.children.find((o): o is THREE.HemisphereLight => o instanceof THREE.HemisphereLight)!;
-    returnLight(scene, fill);
-  }
 };
 
 function applyPatch(rect: Rect, deferGlobal = false) {
@@ -275,7 +265,9 @@ function begin() {
 function fail() {
   if (failed) return;
   failed = true;
+  delete scene.userData.deferGround;
   scene.userData.sitesPlaced = true;
+  scene.userData.surveyReady = true;
   interactive = false;
   document.getElementById("targets")?.remove();
   simulation().worker.terminate();
@@ -367,16 +359,42 @@ function workerSim() {
   const queue: FromWorker[] = [];
   let busy = false;
   let resolvePreloadedTiles: ((tiles: import("./view/terrainDetail.build.ts").Tiles | null) => void) | undefined;
+  let arrivedTiles: { value: import("./view/terrainDetail.build.ts").Tiles | null } | undefined;
+  const deliverTiles = (tiles: import("./view/terrainDetail.build.ts").Tiles | null) => {
+    if (resolvePreloadedTiles) {
+      resolvePreloadedTiles(tiles);
+      resolvePreloadedTiles = undefined;
+    } else if (!scene.userData.earlyLandTilesP) {
+      arrivedTiles = { value: tiles };
+    }
+  };
   function handleMessage(msg: FromWorker) {
     if (failed) return;
     if (msg.type === "failed") {
-      resolvePreloadedTiles?.(null);
-      resolvePreloadedTiles = undefined;
+      deliverTiles(null);
       return fail();
     }
+    if (msg.type === "survey") {
+      if (scene.userData.allocation && !scene.userData.earlyLandTilesP) {
+        arrivedTiles = undefined;
+        scene.userData.earlyLandTilesP = startLandTiles(
+          {
+            position: msg.position,
+            normal: msg.normal,
+            indices: msg.indices,
+            tileRowOffsets: msg.tileRowOffsets,
+          },
+          msg.n,
+          SEED,
+          undefined,
+          msg.tilesMiss ? null : undefined,
+          true,
+        );
+      }
+      return;
+    }
     if (msg.type === "tiles") {
-      resolvePreloadedTiles?.(msg.cachedTiles);
-      resolvePreloadedTiles = undefined;
+      deliverTiles(msg.cachedTiles);
       return;
     }
     if (msg.type === "water" && msg.step < timing.step) {
@@ -386,24 +404,34 @@ function workerSim() {
     if (msg.type === "ground") {
       original = msg.heights;
     } else if (msg.type === "terrain") {
-      const { n, mesh, outer, outlets, rivers, plungeFeet, landRange, cachedTiles, tilesPending, cachedScenePrep } = msg;
+      const { n, mesh, outer, outlets, rivers, plungeFeet, landRange, penumbra, cachedTiles, tilesPending, cachedScenePrep, cached } = msg;
       depthData = new Float32Array(n * n);
       const tex = (depthTex = floatTexture(n, depthData));
       terrain = msg.terrain;
       if (rivers) adoptRivers(outlets, outer, rivers);
-      scene.userData.preloadedTiles = tilesPending
-        ? new Promise<import("./view/terrainDetail.build.ts").Tiles | null>((resolve) => {
+      scene.userData.surveyFromCache = !!cached;
+      scene.userData.preloadedPenumbra = penumbra;
+      if (!scene.userData.earlyLandTilesP) {
+        if (arrivedTiles) {
+          scene.userData.preloadedTiles = arrivedTiles.value;
+        } else if (tilesPending) {
+          scene.userData.preloadedTiles = new Promise<import("./view/terrainDetail.build.ts").Tiles | null>((resolve) => {
             resolvePreloadedTiles = resolve;
-          })
-        : cachedTiles;
+          });
+        } else {
+          scene.userData.preloadedTiles = cachedTiles;
+        }
+      }
+      arrivedTiles = undefined;
       scene.userData.preloadedScenePrep = cachedScenePrep;
       scene.userData.landRange = landRange;
 
       // Both backends need the coupled depth at the bank and on the
       // outer apron. The smaller marker grid stops before the outlets.
+      // Defer dry() until after createWater() runs on the next frame so they never collide.
+      scene.userData.deferGround = true;
       land = createLand(scene, n, CELL, terrain, mesh, outer, original, outlets, depth);
       original = undefined;
-      land.prepareGround();
       phases = msg.phases;
       hud.setYear(phases);
 
@@ -426,6 +454,9 @@ function workerSim() {
           water.updateOutlets?.(frame.river);
         };
         scene.add(water);
+        // Kick off dry() + ranges.worker on the NEXT frame so createWater() never collides with dry().
+        delete scene.userData.deferGround;
+        land!.prepareGround();
         const finishSetup = () => {
           if (failed) return;
           const t1 = performance.now();
@@ -523,8 +554,14 @@ function workerSim() {
           let lastMarkerAt = 0;
           const stepMarkers = () => {
             if (failed || !pendingGame || !markers) return;
+            // Wait for dry() to finish its paced surveySampler build so addHome -> heightAt
+            // never triggers a synchronous 857k-triangle spatial-index build on slow CPUs.
+            if (!scene.userData.surveyReady) {
+              scheduleFrame(stepMarkers);
+              return;
+            }
             const now = performance.now();
-            const budget = lastMarkerAt && now - lastMarkerAt > 22 ? 4 : 7;
+            const budget = lastMarkerAt && now - lastMarkerAt > 26 ? 5 : 7;
             lastMarkerAt = now;
             const until = now + budget;
             while (markers.prepareOne(pendingGame)) {
@@ -555,9 +592,12 @@ function workerSim() {
     }
   }
   listen((msg) => {
+    if (msg.type === "survey") {
+      handleMessage(msg);
+      return;
+    }
     if (msg.type === "tiles") {
-      resolvePreloadedTiles?.(msg.cachedTiles);
-      resolvePreloadedTiles = undefined;
+      deliverTiles(msg.cachedTiles);
       return;
     }
     if (busy || queue.length) {
@@ -597,6 +637,7 @@ const scheduleSurveyPersist = () => {
     if (!failed) {
       send({ type: "persist" });
       scene.userData.persistScenePrep?.();
+      scene.userData.persistRanges?.();
     }
   }, 1500);
 };
@@ -630,6 +671,7 @@ window.addEventListener("pagehide", (e) => {
     }
   });
   scene.userData.disposeStage?.();
+  scene.userData.disposeRanges?.();
   scene.userData.allocation?.dispose?.();
   scene.userData.disposeSky?.();
   renderer.dispose();

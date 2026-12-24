@@ -145,14 +145,14 @@ export function prepareApproach(canvas: Canvas) {
         return;
       }
       vec2 p = world.xz / 256.;
-      float grow = smoothstep(.05,1.45,detailAge);
+      float grow = smoothstep(.05,.65,detailAge);
       if (finish != 0.) {
         bool roof = finish < -1.;
         vec3 timber = finish < 0. ? (roof ? vec3(.61,.256,.103) : vec3(.71,.56,.35)) * abs(finish)
                                   : sqrt(foliage)*finish*1.32;
         float fog = smoothstep(130.,480.,length(world-eye));
         vec3 tint = basin ? vec3(.55,.36,.245) : vec3(.286,.43,.52);
-        color = vec4(mix(timber,tint,.09+.72*fog),finish<0. ? smoothstep(.18,1.68,detailAge) : grow);
+        color = vec4(mix(timber,tint,.09+.72*fog),finish<0. ? smoothstep(.12,.78,detailAge) : grow);
         return;
       }
       vec4 edge = texture(banks,clamp(p+.5,.002,.998))*(1.-smoothstep(.487,.515,max(abs(p.x),abs(p.y))));

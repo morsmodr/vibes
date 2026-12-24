@@ -135,7 +135,7 @@ export function* bakeHabitat(
     habitat.needsUpdate = true;
   } else {
     for (let z = 12; z < 244; z++) {
-      if (z % 8 === 0) yield;
+      if (z % 2 === 0) yield;
       horizonRow(z, 12, 244);
     }
     habitat.needsUpdate = true;

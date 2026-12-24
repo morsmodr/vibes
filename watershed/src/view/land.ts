@@ -4,6 +4,7 @@ import { riverCell, surveyed } from "./framing.ts";
 import { contacts } from "./contact.ts";
 import { relief } from "./relief.ts";
 import { bearing, pitch } from "./light.ts";
+import { sweepRidgeLight, type RidgeLightData } from "./ridgeLight.ts";
 import { surveyedLandAsync, createSurveySampler } from "./surveyedLand.ts";
 import { landDetail, startLandTiles } from "./terrainDetail.ts";
 import type { Survey } from "../reach/survey.ts";
@@ -14,7 +15,7 @@ import { basin, study, key } from "./place.ts";
 import { nearestWater, nearestWaterAsync } from "../houses.ts";
 import { groves, grovesAsync, grovesFromCache } from "./groves.ts";
 import { copyCanopyData } from "./reflection.ts";
-import { talus, talusAsync, talusFromCache } from "./stone.ts";
+import { attachOpaqueShadowProxy, talus, talusAsync, talusFromCache } from "./stone.ts";
 import { ground, groundRvtBake } from "./ground.ts";
 import { filmSheet } from "./scene.ts";
 import { createRanges } from "./ranges.ts";
@@ -51,50 +52,18 @@ export function floatTexture(n: number, data: Float32Array) {
 // Sweep two sun elevations down the grid. The separation grows behind
 // a distant ridge and collapses at contact. Leave the regular shadow
 // map in charge of small casters and the ground immediately under them.
-function ridgeLight(n: number, cell: number, heights: Float32Array, geometry: THREE.BufferGeometry) {
+function ridgeLight(n: number, cell: number, heights: Float32Array, geometry: THREE.BufferGeometry, preloaded?: RidgeLightData) {
   // WebGPU requires a four-byte stride. Padding here lets a field edit
   // upload just its changed rows without Three repacking every vertex.
   const stride = 4;
-  const light = new Uint8Array(n * n * stride);
+  const light = preloaded && preloaded.light.length === n * n * stride ? preloaded.light : new Uint8Array(n * n * stride);
   const ramp = new THREE.BufferAttribute(light, stride, true);
   geometry.setAttribute("penumbra", ramp);
-  const lo = new Float32Array(n * n), hi = new Float32Array(n * n);
-  const reach = Math.abs(bearing);
-  const step = bearing < 0 ? -1 : 1;
-  const fall = pitch * cell, spread = 0.06 * cell;
-  return ({ x0, y0, w, h }: Rect) => {
-    let y = y0;
-    if (y === 0) {
-      lo.set(heights.subarray(0, n));
-      hi.set(heights.subarray(0, n));
-      y++;
-    }
-    // A stroke can affect cells downstream of its rectangle. Stop at
-    // the first unchanged horizon beyond it and upload just those rows.
-    for (; y < n; y++) {
-      let changed = false;
-      // Each row can carry a change one column farther from the sun.
-      const first = step > 0 ? Math.max(0, x0 - (y - y0)) : x0;
-      const end = step < 0 ? Math.min(n, x0 + w + y - y0) : x0 + w;
-      for (let x = first; x < end; x++) {
-        const i = y * n + x, prev = i - n;
-        const side = x + step < 0 || x + step >= n ? prev : prev + step;
-        const bottom = lo[prev] + reach * (lo[side] - lo[prev]) - fall - spread;
-        const top = hi[prev] + reach * (hi[side] - hi[prev]) - fall + spread;
-        const oldLo = lo[i], oldHi = hi[i];
-        lo[i] = Math.max(heights[i], bottom);
-        hi[i] = Math.max(heights[i], top);
-        if (lo[i] !== oldLo || hi[i] !== oldHi) changed = true;
-        const width = top - bottom;
-        const weight = Math.min(1, Math.max(0, (width / cell - 0.36) * 0.96));
-        const sun = Math.min(1, Math.max(0, (heights[i] - bottom) / width));
-        // Premultiply so the interpolated edge mixes cleanly with contact shadows.
-        light[i * stride] = weight * 255;
-        light[i * stride + 1] = weight * sun * 255;
-      }
-      if (!changed && y >= y0 + h) break;
-    }
-    ramp.addUpdateRange(stride * n * y0, stride * n * (Math.min(n, y + 1) - y0));
+  const lo = preloaded && preloaded.lo.length === n * n ? preloaded.lo : new Float32Array(n * n);
+  const hi = preloaded && preloaded.hi.length === n * n ? preloaded.hi : new Float32Array(n * n);
+  return (rect: Rect) => {
+    const endRow = sweepRidgeLight(n, cell, heights, bearing, pitch, light, lo, hi, rect);
+    ramp.addUpdateRange(stride * n * rect.y0, stride * n * (endRow - rect.y0));
     ramp.needsUpdate = true;
   };
 }
@@ -116,10 +85,18 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   // receipt of the carved grid, even if the 600 warm-up steps are pending.
   const all = { x0: 0, y0: 0, w: n, h: n };
   const syncBuild = study || !scene.userData.quality?.gameplay;
-  let prepared = false, preparing = false, changed = false;
+  let prepared = false, preparing = false, finishing = false, changed = false;
   let tilesPromise: ReturnType<typeof startLandTiles> | undefined;
   function launchLandTiles() {
     if (tilesPromise || !allocation || !survey) return;
+    const early = scene.userData.earlyLandTilesP as ReturnType<typeof startLandTiles> | undefined;
+    if (early) {
+      delete scene.userData.earlyLandTilesP;
+      delete scene.userData.preloadedTiles;
+      scene.userData.tilesSnapshotReady = Promise.resolve();
+      tilesPromise = early;
+      return;
+    }
     let resolveSnapshot!: () => void;
     scene.userData.tilesSnapshotReady = new Promise<void>((resolve) => {
       resolveSnapshot = resolve;
@@ -129,29 +106,37 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     tilesPromise = startLandTiles(survey, n, syncBuild ? undefined : key, resolveSnapshot, preloaded);
   }
   function* dry() {
+    // Launch ranges.worker on the first dry() frame (separate from synchronous createLand)
+    // so outer mountains build in parallel with dry() without stacking onto terrain arrival.
+    if (!syncBuild) {
+      scene.userData.rangesReady = ranges.startWorker(!scene.userData.surveyFromCache);
+      yield;
+    }
     // Kick off land tile LOD simplification + SVT tile partitioning immediately on terrain arrival,
     // running in parallel with dry(), ranges.worker, groves, talus, habitat, and populate.
     launchLandTiles();
     yield;
     ensureLandSvt();
     yield;
-    for (let y = 0; y < n; y += 32) {
-      update({ x0: 0, y0: y, w: n, h: Math.min(32, n - y) });
+    for (let y = 0; y < n; y += 12) {
+      update({ x0: 0, y0: y, w: n, h: Math.min(12, n - y) });
       yield;
     }
     if (syncBuild) {
-      refreshLight(all);
-      yield;
+      if (!hasPreloadedPenumbra) {
+        refreshLight(all);
+        yield;
+      }
       if (surveySampler) yield* surveySampler.build();
+      scene.userData.surveyReady = true;
       yield* ranges.build(!study);
     } else {
-      // Offload outer mountain range geometry & spatial indexing to ranges.worker.ts
-      // immediately after the 256² inner color grid is populated, without blocking finish().
-      scene.userData.rangesReady = ranges.startWorker();
-      yield;
-      refreshLight(all);
-      yield;
+      if (!hasPreloadedPenumbra) {
+        refreshLight(all);
+        yield;
+      }
       if (surveySampler) yield* surveySampler.build();
+      scene.userData.surveyReady = true;
     }
     prepared = true;
     if (changed) refreshGround();
@@ -242,6 +227,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       );
     }
     scene.add(stones.mesh, trees.mesh, trees.brush);
+    if (!syncBuild && !allocation) attachOpaqueShadowProxy(scene, stones.mesh);
     const debris = stones.mesh;
     scene.userData.footprintsApi = footprints;
     scene.userData.footprintsMeshes = { trees: stand.mesh, brush: stand.brush, debris };
@@ -283,9 +269,9 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       const now = performance.now();
       const dt = lastStart ? now - lastStart : 16.7;
       lastStart = now;
-      // Self-adaptive slice budget: stay tight on slow / 4x-throttled CPUs (4 ms)
+      // Self-adaptive slice budget: stay tight on slow / 4x-throttled CPUs (6 ms)
       // while using 8 ms on fast 60 fps devices so cold load stays both fast and jank-free.
-      const budget = dt > 22 ? 4 : 8;
+      const budget = dt > 26 ? 6 : 8;
       const until = now + budget;
       for (let step = work.next(); !step.done; step = work.next()) {
         // Give the worker's first water a turn. Continuations of a yield
@@ -303,6 +289,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     advance();
   }
   const prepareGround = () => {
+    if (preparing || prepared) return;
     if (study) {
       run(dry());
     } else {
@@ -312,9 +299,10 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     }
   };
   scene.userData.firstWater = () => {
-    if (preparing || !waterDepth) return;
+    if (scene.userData.deferGround || preparing || finishing || !waterDepth) return;
     if (!prepared) prepareGround();
     if (!prepared) return;
+    finishing = true;
     run(finish(waterDepth));
   };
   const geometry = gridGeometry(n, cell);
@@ -397,7 +385,10 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     const offset = attribute("relief", "float").mul(wetness.g.mul(8).min(1));
     material.positionNode = vec3(positionLocal.x, positionLocal.y.sub(offset), positionLocal.z);
   }
-  const refreshLight = ridgeLight(n, cell, heights, geometry);
+  const preloadedPenumbra = scene.userData.preloadedPenumbra as RidgeLightData | undefined;
+  delete scene.userData.preloadedPenumbra;
+  const hasPreloadedPenumbra = !!(preloadedPenumbra && preloadedPenumbra.light.length === n * n * 4);
+  const refreshLight = ridgeLight(n, cell, heights, geometry, preloadedPenumbra);
   const penumbra = attribute("penumbra", "vec4");
   // Three passes the filtered shadow here even though its type declares a zero-argument callback.
   Object.assign(material, {
@@ -517,12 +508,24 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const landRange = scene.userData.landRange as readonly [number, number] | undefined;
   delete scene.userData.landRange;
   const ranges = createRanges(n, cell, heights, colors, normal, wet, outerBed, original, outlets, undefined, allocation, () => landFiller, landRange);
+  scene.userData.persistRanges = ranges.persist;
+  scene.userData.disposeRanges = ranges.dispose;
+  let landBakeCompiled = false;
+  scene.userData.compileLandBake = async (renderer: THREE.WebGPURenderer) => {
+    ensureLandSvt();
+    if (!landBakeCompiled && landSvt && bakeMesh && landBakeMat) {
+      landBakeCompiled = true;
+      await landSvt.compileBake(renderer, bakeMesh, landBakeMat);
+    }
+  };
   scene.userData.compileTerrainBakes = async (renderer: THREE.WebGPURenderer) => {
     ensureLandSvt();
-    await ranges.compileBake(renderer);
+    await ranges.compileBake(renderer, !landBakeCompiled);
+    if (landFiller) landBakeCompiled = true;
     // ranges.compileBake already compiles landFiller (landBakeMat) against an identical
     // 2x RGBA8 depth-free MRT render target; only invoke landSvt.compileBake when absent.
-    if (landSvt && bakeMesh && landBakeMat && !landFiller) {
+    if (!landBakeCompiled && landSvt && bakeMesh && landBakeMat) {
+      landBakeCompiled = true;
       await landSvt.compileBake(renderer, bakeMesh, landBakeMat);
     }
   };

@@ -445,6 +445,14 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   surfaces.set(material, { kind: "water", depth: vDepth, offset, current: currentVector, layer });
   const geometry = gridGeometry(n + 2 * apron, cell);
   const extend = outlets && extendWater(geometry, outlets);
+  // Pre-set conservative bounds covering both the apron and extended downstream rivers
+  // (up to ~500 wu along south outlets) so Three skips the 83k+ vertex bounding scan without culling.
+  if (outlets) {
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 20, 100), 520);
+  } else {
+    const halfSpan = (n + 2 * apron) * cell * 0.5;
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 30, 0), Math.ceil(Math.hypot(halfSpan, halfSpan, 40)));
+  }
   const mesh = new THREE.Mesh(geometry, material);
   let landed = false;
   const updateOutlets = extend && ((depth: Float32Array, recorded?: Uint32Array) => {

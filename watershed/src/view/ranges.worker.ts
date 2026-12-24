@@ -73,9 +73,31 @@ function isValidCachedRanges(v: RangesBuildOutput | null, { withBuckets, outerBe
   return true;
 }
 
-async function receive({ data }: MessageEvent<RangesBuildInput>) {
+export type RangesWorkerRequest =
+  | (RangesBuildInput & { type?: "build" })
+  | { type: "persist" };
+
+let pendingPersist: { cacheKey: string; snapshot: RangesBuildOutput } | null = null;
+let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+
+function flushPersist() {
+  if (fallbackTimer !== undefined) {
+    clearTimeout(fallbackTimer);
+    fallbackTimer = undefined;
+  }
+  const job = pendingPersist;
+  pendingPersist = null;
+  if (job) void writeCache(job.cacheKey, job.snapshot).finally(() => self.close());
+  else self.close();
+}
+
+async function receive({ data }: MessageEvent<RangesWorkerRequest>) {
+  if (data.type === "persist") {
+    flushPersist();
+    return;
+  }
   const cacheKey = `ranges:${data.key}:${data.n}:${data.withBuckets ? 1 : 0}:${data.outerBed ? 1 : 0}:${data.rim ? 1 : 0}:${fingerprint(data)}`;
-  const cached = await readCache<RangesBuildOutput>(cacheKey);
+  const cached = data.skipCache ? null : await readCache<RangesBuildOutput>(cacheKey);
   const fromCache = isValidCachedRanges(cached, data);
   const built = fromCache ? cached : buildRangesGeometry(data);
   const snapshot: RangesBuildOutput | null = fromCache
@@ -108,12 +130,14 @@ async function receive({ data }: MessageEvent<RangesBuildInput>) {
   if (result.washes) transfers.push(result.washes.buffer);
   self.postMessage(result, transfers);
   if (snapshot) {
-    // Write to IndexedDB entirely off the main thread after cold-load handoff completes.
-    setTimeout(() => void writeCache(cacheKey, snapshot).finally(() => self.close()), 2200);
+    // Wait for explicit post-landing "persist" signal so the ~20 MB IDB write never hitches
+    // the 60 fps arrival flight (25 s safety timeout for headless ?still pages).
+    pendingPersist = { cacheKey, snapshot };
+    fallbackTimer = setTimeout(flushPersist, 25000);
   } else {
     self.close();
   }
 }
 // Rethrow outside the promise, or the page never hears of it and waits for ever.
-self.onmessage = (event: MessageEvent<RangesBuildInput>) =>
+self.onmessage = (event: MessageEvent<RangesWorkerRequest>) =>
   void receive(event).catch((error) => setTimeout(() => { throw error; }));

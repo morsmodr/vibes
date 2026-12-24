@@ -12,7 +12,7 @@ import { plantBreeze } from "./wind.ts";
 import { clock, daylight, field, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { yardMap } from "./yard.ts";
 import { fractures } from "./stone.ts";
-import { photographic } from "./quality.ts";
+import { film, photographic } from "./quality.ts";
 import { surfaceRecipe } from "./sunbreak.ts";
 
 let cachedSandstone: THREE.DataTexture | undefined;
@@ -454,6 +454,25 @@ function evalGroundSurface(
   return { base, pigment, incident, normalWorld, normalDelta, roughness, pores, bounce, saturation, mapped };
 }
 
+/** Static film/scene/trial.js surfaceRecipe pigment transform (chroma, rock joints, alpine snow). */
+function applyRecipePigment(base: THREE.Node<"vec3">) {
+  const p = positionWorld, n = normalWorldGeometry;
+  const steep = smoothstep(0.08, 0.57, n.y.oneMinus()).mul(smoothstep(4, 17, p.y));
+  const bed = p.y.add(p.x.mul(0.051)).sub(p.z.mul(0.024));
+  const axis = bed.mul(basin ? 0.067 : 0.032);
+  const sampleJoint = (x: THREE.Node<"float">) =>
+    texture(fractures, vec2(x.add(p.y.mul(basin ? 0.022 : 0.36)).mul(0.051), axis)).level(float(1));
+  const joints = mix(sampleJoint(p.x), sampleJoint(p.z), smoothstep(0.18, 0.84, n.x.abs()));
+  const relief = joints.b.sub(0.5).mul(1.8).add(joints.a.sub(0.5).mul(0.63));
+  const shade = steep.mul(surfaceRecipe.rock).mul(relief.clamp(-0.65, 0.8)).add(1);
+  const luminance = dot(base, vec3(0.2126, 0.7152, 0.0722));
+  const ice = smoothstep(50, 105, p.y).mul(steep).mul(smoothstep(0.24, 0.67, luminance));
+  const styled = mix(base, vec3(luminance), surfaceRecipe.chroma)
+    .mul(shade)
+    .mul(ice.mul(surfaceRecipe.snow).oneMinus());
+  return { styled, steep };
+}
+
 /** Evaluates ground()'s exact PBR pigment, roughness, AO, and Delta-Normal for top-down RVT baking. */
 export function groundRvtBake(
   wet: THREE.Node<"float">,
@@ -463,24 +482,7 @@ export function groundRvtBake(
   sheet: THREE.DataTexture | undefined = filmSheet,
 ) {
   const { pigment: rawPigment, normalDelta, roughness, pores } = evalGroundSurface(wet, shore, beyond, contact, sheet, true);
-  let pigment = rawPigment;
-  if (photographic) {
-    // Match film/scene/trial.js surfaceRecipe static pigment transform (chroma, rock joints, alpine snow).
-    const p = positionWorld, n = normalWorldGeometry;
-    const steep = smoothstep(0.08, 0.57, n.y.oneMinus()).mul(smoothstep(4, 17, p.y));
-    const bed = p.y.add(p.x.mul(0.051)).sub(p.z.mul(0.024));
-    const axis = bed.mul(basin ? 0.067 : 0.032);
-    const sampleJoint = (x: THREE.Node<"float">) =>
-      texture(fractures, vec2(x.add(p.y.mul(basin ? 0.022 : 0.36)).mul(0.051), axis)).level(float(1));
-    const joints = mix(sampleJoint(p.x), sampleJoint(p.z), smoothstep(0.18, 0.84, n.x.abs()));
-    const relief = joints.b.sub(0.5).mul(1.8).add(joints.a.sub(0.5).mul(0.63));
-    const shade = steep.mul(surfaceRecipe.rock).mul(relief.clamp(-0.65, 0.8)).add(1);
-    const luminance = dot(pigment, vec3(0.2126, 0.7152, 0.0722));
-    const ice = smoothstep(50, 105, p.y).mul(steep).mul(smoothstep(0.24, 0.67, luminance));
-    pigment = mix(pigment, vec3(luminance), surfaceRecipe.chroma)
-      .mul(shade)
-      .mul(ice.mul(surfaceRecipe.snow).oneMinus());
-  }
+  const pigment = photographic ? applyRecipePigment(rawPigment).styled : rawPigment;
   return { pigment, normalDelta, roughness, pores };
 }
 
@@ -490,11 +492,27 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     evalGroundSurface(wet, shore, beyond, contact, sheet, false, besideCache);
   const viewNormal = transformNormalToView(normalWorld);
   const kind = beyond ? "ranges" : "terrain";
+  // Live WebGPU gameplay applies constant surfaceRecipe directly here (no runtime trial.js
+  // dynamic import or material.needsUpdate invalidation). Film/study pages still drive trial.js.
+  const inlineRecipe = photographic && !film;
+  const shadeWithRecipe = (rawBase: THREE.Node<"vec3">) => {
+    const { styled, steep } = applyRecipePigment(rawBase);
+    const indirect = vec3(0.72, 0.81, 0.98).mul(surfaceRecipe.fill).mul(steep.mul(0.6).add(0.4));
+    const dusk = smoothstep(0.04, 0.8, dot(incident, vec3(0.2126, 0.7152, 0.0722))).oneMinus();
+    const bounceLight = vec3(0.95, 0.83, 0.78).mul(surfaceRecipe.bounce).mul(dusk);
+    return { pigment: styled, color: styled.mul(incident.add(indirect).add(bounceLight)) };
+  };
   if(mapped || (integrated && beyond)){
     const material = new THREE.MeshStandardNodeMaterial();
     material.normalNode = viewNormal;
-    material.colorNode = pigment.mul(incident);
-    sceneSurfaces.set(material, { kind, base: pigment, normal: normalWorld, roughness });
+    if (inlineRecipe) {
+      const styled = shadeWithRecipe(pigment);
+      material.colorNode = styled.color;
+      sceneSurfaces.set(material, { kind, base: styled.pigment, normal: normalWorld, roughness });
+    } else {
+      material.colorNode = pigment.mul(incident);
+      sceneSurfaces.set(material, { kind, base: pigment, normal: normalWorld, roughness });
+    }
     material.roughnessNode = roughness;
     material.aoNode = pores;
     material.emissiveNode = bounce;
@@ -502,9 +520,15 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
   }
   const material = new THREE.MeshPhongNodeMaterial({ shininess: 23 });
   material.normalNode = viewNormal;
-  material.colorNode = base.mul(incident);
+  if (inlineRecipe) {
+    const styled = shadeWithRecipe(base);
+    material.colorNode = styled.color;
+    sceneSurfaces.set(material, { kind, base: styled.pigment, normal: normalWorld, roughness: saturation.mul(-.55).add(.85) });
+  } else {
+    material.colorNode = base.mul(incident);
+    sceneSurfaces.set(material, { kind, base, normal: normalWorld, roughness: saturation.mul(-.55).add(.85) });
+  }
   if(occlusion) material.emissiveNode = bounce;
   material.specularNode = saturation.mul(.063).add(.002);
-  sceneSurfaces.set(material, { kind, base, normal: normalWorld, roughness: saturation.mul(-.55).add(.85) });
   return material;
 }

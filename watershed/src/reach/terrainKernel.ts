@@ -6,12 +6,23 @@ import { MAX_HEIGHT } from "../terrain.ts";
 
 const MAX_N = 1024;
 const MAX_CELLS = MAX_N * MAX_N;
+const MAX_MESH_VERTS = 524_288;
+const MAX_CUTS_IDX_CHUNK = 2_097_150;
+const MAX_NORM_IDX_CHUNK = 1_048_575;
 const DIR_SIZE = 32768;
 const MAX_WEIGHTS = 512;
 const MAX_ROWS = 64;
 
 export interface TerrainKernel {
   generate(n: number, seed: number): Float32Array;
+  supportedCuts(y: Float32Array, index: Uint32Array, cut: Float32Array): Float32Array | undefined;
+  accumulateNormals(
+    position: Float32Array,
+    indices: Uint32Array,
+    before: Float32Array,
+    mix: Float32Array,
+    out: Float32Array,
+  ): boolean;
 }
 
 export function createTerrainKernel(module: WebAssembly.Module): TerrainKernel {
@@ -38,8 +49,18 @@ export function createTerrainKernel(module: WebAssembly.Module): TerrainKernel {
   const exports = instance.exports as {
     memory: WebAssembly.Memory;
     state_ptr(): number;
+    softness_ptr(): number;
+    bedrock_ptr(): number;
+    bed078_ptr(): number;
+    seen_ptr(): number;
     relief_raw(n: number, basin: number, seedMod11: number): void;
     erode_full(n: number, rngSeed: number, radius: number, weightSum: number, rowCount: number): void;
+    cuts_begin(n: number): void;
+    cuts_edges(n: number, idxLen: number): void;
+    cuts_finish(n: number): void;
+    normals_begin(n: number): void;
+    normals_accum(n: number, idxLen: number): void;
+    normals_blend(n: number): void;
   };
   const base = exports.state_ptr();
   const buf = exports.memory.buffer;
@@ -61,6 +82,23 @@ export function createTerrainKernel(module: WebAssembly.Module): TerrainKernel {
   rowTrig = new Float64Array(buf, off, MAX_N);
   off += MAX_N * 8;
   softness = new Float64Array(buf, off, MAX_CELLS);
+
+  // Views aliasing TerrainState scratch fields for 0-ULP survey mesh acceleration.
+  const softOff = exports.softness_ptr();
+  const bedrockOff = exports.bedrock_ptr();
+  const bed078Off = exports.bed078_ptr();
+  const seenOff = exports.seen_ptr();
+  const cutsYView = new Float32Array(buf, base, MAX_MESH_VERTS);
+  const cutsCutView = new Float32Array(buf, base + MAX_MESH_VERTS * 4, MAX_MESH_VERTS);
+  const cutsTotalView = new Float32Array(buf, softOff + MAX_MESH_VERTS * 8, MAX_MESH_VERTS);
+  const cutsFloorView = new Float32Array(buf, softOff + MAX_MESH_VERTS * 12, MAX_MESH_VERTS);
+  const cutsCountView = new Uint8Array(buf, seenOff, MAX_MESH_VERTS);
+  const cutsIdxView = new Uint32Array(buf, bed078Off, MAX_CUTS_IDX_CHUNK);
+
+  const normPosView = new Float32Array(buf, softOff, MAX_MESH_VERTS * 3);
+  const normOutView = new Float32Array(buf, bed078Off, MAX_MESH_VERTS * 3);
+  const normIdxView = new Uint32Array(buf, bedrockOff, MAX_NORM_IDX_CHUNK);
+  const normMixView = new Float32Array(buf, base, MAX_MESH_VERTS);
 
   return {
     generate(n: number, seed: number): Float32Array {
@@ -117,6 +155,55 @@ export function createTerrainKernel(module: WebAssembly.Module): TerrainKernel {
       const rngSeed = (seed * 65537 + 17) >>> 0 || 1;
       exports.erode_full(n, rngSeed, radius, weightSum, rowCount);
       return hView.slice(0, m);
+    },
+
+    supportedCuts(y: Float32Array, index: Uint32Array, cut: Float32Array): Float32Array | undefined {
+      const n = y.length;
+      if (n > MAX_MESH_VERTS || cut.length !== n || index.length % 3 !== 0) return undefined;
+      cutsYView.set(y);
+      cutsCutView.set(cut);
+      exports.cuts_begin(n);
+      for (let offIdx = 0; offIdx < index.length; offIdx += MAX_CUTS_IDX_CHUNK) {
+        const len = Math.min(MAX_CUTS_IDX_CHUNK, index.length - offIdx);
+        cutsIdxView.set(index.subarray(offIdx, offIdx + len));
+        exports.cuts_edges(n, len);
+      }
+      // Exact V8 Math.tanh pass directly over WASM linear memory (0 copies, 0 ULP).
+      for (let i = 0; i < n; i++) {
+        const ci = cutsCutView[i];
+        const cnt = cutsCountView[i];
+        if (ci && cnt) {
+          const depth = (1 - 0.62) * ci + 0.62 * (cutsTotalView[i] / cnt);
+          cutsFloorView[i] -= 3 * Math.tanh(depth / 3);
+        }
+      }
+      exports.cuts_finish(n);
+      return cutsFloorView.slice(0, n);
+    },
+
+    accumulateNormals(
+      position: Float32Array,
+      indices: Uint32Array,
+      before: Float32Array,
+      mix: Float32Array,
+      out: Float32Array,
+    ): boolean {
+      const n = mix.length;
+      if (n > MAX_MESH_VERTS || position.length !== n * 3 || before.length !== n * 3 || out.length !== n * 3 || indices.length % 3 !== 0) {
+        return false;
+      }
+      normPosView.set(position);
+      exports.normals_begin(n);
+      for (let offIdx = 0; offIdx < indices.length; offIdx += MAX_NORM_IDX_CHUNK) {
+        const len = Math.min(MAX_NORM_IDX_CHUNK, indices.length - offIdx);
+        normIdxView.set(indices.subarray(offIdx, offIdx + len));
+        exports.normals_accum(n, len);
+      }
+      normPosView.set(before);
+      normMixView.set(mix);
+      exports.normals_blend(n);
+      out.set(normOutView.subarray(0, n * 3));
+      return true;
     },
   };
 }

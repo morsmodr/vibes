@@ -28,6 +28,30 @@ export const physicalSurfaces = [
     : []),
 ];
 
+// Single-flight fetch map shared by arrival.ts (cloud-gated preload) and strata.ts / topsoil.ts
+// so Fast 4G never downloads the same 1.8 MB of surface JPEGs twice.
+const surfaceBlobs = new Map<string, Promise<Blob>>();
+const startedSurfaces = new Set<string>();
+export function prefetchSurface(href: string): void {
+  if (typeof createImageBitmap !== "function" || startedSurfaces.has(href)) return;
+  void fetchSurfaceBlob(href).catch(() => {});
+}
+export function fetchSurfaceBlob(href: string): Promise<Blob> {
+  let pending = surfaceBlobs.get(href);
+  if (!pending) {
+    startedSurfaces.add(href);
+    pending = fetch(href, { priority: "low" } as RequestInit).then((res) => {
+      if (!res.ok) throw new Error(String(res.status));
+      return res.blob();
+    });
+    surfaceBlobs.set(href, pending);
+  }
+  return pending;
+}
+export function releaseSurfaceBlob(href: string): void {
+  surfaceBlobs.delete(href);
+}
+
 type Preview = (heights: Float32Array, depth?: Float32Array, homes?: { x: number; y: number }[]) => void;
 
 // Prepare spring while Three downloads. Planning is paused, so only the
@@ -97,16 +121,27 @@ function start() {
       // preview canvas keeps animating at 60 fps, coalescing the trivial 0.001 ms
       // "ground" assignment with the immediately following "terrain" message.
       const nextTick = (fn: () => void) => (typeof document !== "undefined" && document.hidden ? setTimeout(fn, 0) : requestAnimationFrame(fn));
+      let terrainDelivered = false;
       const drain = () => {
+        // Fast-deliver early "survey" messages first so "ground" + "terrain" still coalesce cleanly.
+        for (let i = 0; i < pending.length; ) {
+          if (pending[i].type === "survey") receive(pending.splice(i, 1)[0]);
+          else i++;
+        }
         const message = pending.shift();
         if (message) {
           receive(message);
+          if (message.type === "terrain") terrainDelivered = true;
           if (message.type === "ground" && pending[0]?.type === "terrain") {
             receive(pending.shift()!);
+            terrainDelivered = true;
           }
-          // Deliver off-thread tiles payload without waiting behind water/game rAF pacing.
-          for (let i = pending.length - 1; i >= 0; i--) {
-            if (pending[i].type === "tiles") receive(pending.splice(i, 1)[0]);
+          // Deliver off-thread tiles without waiting behind water/game rAF pacing once terrain has landed.
+          if (terrainDelivered) {
+            for (let i = 0; i < pending.length; ) {
+              if (pending[i].type === "tiles") receive(pending.splice(i, 1)[0]);
+              else i++;
+            }
           }
         }
         if (pending.length) nextTick(drain);

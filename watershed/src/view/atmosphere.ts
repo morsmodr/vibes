@@ -202,12 +202,12 @@ export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {
       return lut.rgb.add(disc.mul(lut.a).mul(sunshine));
     };
     const cachedSun = lowSun.value.clone();
-    scene.userData.updateSky = (renderer: THREE.WebGPURenderer, camera: THREE.Camera, cinematic = false) => {
+    scene.userData.updateSky = (renderer: THREE.WebGPURenderer, camera: THREE.Camera, cinematic = false, flying = false) => {
       if (!cachedSun.equals(lowSun.value)) {
         cachedSun.copy(lowSun.value);
         skyCache.invalidate();
       }
-      return skyCache.update(renderer, clock.value, storm.value, clearing.value, sky, camera.position, cinematic);
+      return skyCache.update(renderer, clock.value, storm.value, clearing.value, sky, camera.position, cinematic, flying);
     };
     scene.userData.compileSky = (renderer: THREE.WebGPURenderer) => skyCache.compile(renderer);
     scene.userData.invalidateSky = () => skyCache.invalidate();

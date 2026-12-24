@@ -113,10 +113,20 @@ fn advance<const N: usize, const W: usize, const SEALED: bool>(dt: f64, gain: f6
             let p = (y + 1) * W + 1 + x;
             let d = pair(depth, y * N + x);
             if !v128_any_true(d) {
-                put(l, p, zero);
-                put(r, p, zero);
-                put(t, p, zero);
-                put(b, p, zero);
+                // Skip dirtying L1/L2 cache lines when all 4 outgoing flux pairs are already zero.
+                // Derive fresh shared pointers locally so no raw pointer crosses a &mut reborrow.
+                let dirty = unsafe {
+                    l.as_ptr().add(p).cast::<u64>().read_unaligned()
+                        | r.as_ptr().add(p).cast::<u64>().read_unaligned()
+                        | t.as_ptr().add(p).cast::<u64>().read_unaligned()
+                        | b.as_ptr().add(p).cast::<u64>().read_unaligned()
+                };
+                if dirty != 0 {
+                    put(l, p, zero);
+                    put(r, p, zero);
+                    put(t, p, zero);
+                    put(b, p, zero);
+                }
                 continue;
             }
             let h = pair(s, p);
@@ -136,22 +146,22 @@ fn advance<const N: usize, const W: usize, const SEALED: bool>(dt: f64, gain: f6
         }
     }
     let mut deficit = 0.;
-    let gain_zero = gain == 0.;
+    let gain_nonpos = gain <= 0.;
     let gain_v = f64x2_splat(gain);
     let r_ptr = r.as_ptr();
     let l_ptr = l.as_ptr();
     let b_ptr = b.as_ptr();
     let t_ptr = t.as_ptr();
-    let dep_mut = depth.as_mut_ptr();
     for y in 0..N {
         for x in (0..N).step_by(2) {
             let i = y * N + x;
             let p = (y + 1) * W + 1 + x;
-            if gain_zero {
-                // When dry with zero incoming flux and gain == 0, Pass 2 already zeroed outgoing
-                // fluxes, so net == 0, depth stays +0.0, and deficit is unchanged (0 ULP exact).
+            if gain_nonpos {
+                // When dry with zero incoming flux and gain <= 0 (all 1,200 warmup steps + calm/drought
+                // gameplay), Pass 2 already zeroed outgoing fluxes: net == 0, depth stays +0.0, and
+                // two scalar subtractions preserve the exact IEEE-754 deficit order (0 ULP exact).
                 let active = unsafe {
-                    (dep_mut.add(i).cast::<u64>().read_unaligned()
+                    (depth.as_ptr().add(i).cast::<u64>().read_unaligned()
                         | r_ptr.add(p - 1).cast::<u64>().read_unaligned()
                         | l_ptr.add(p + 1).cast::<u64>().read_unaligned()
                         | b_ptr.add(p - W).cast::<u64>().read_unaligned()
@@ -159,6 +169,10 @@ fn advance<const N: usize, const W: usize, const SEALED: bool>(dt: f64, gain: f6
                         & 0x7fff_ffff_7fff_ffff
                 };
                 if active == 0 {
+                    if gain < 0. {
+                        deficit -= gain;
+                        deficit -= gain;
+                    }
                     continue;
                 }
             }

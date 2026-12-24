@@ -1,6 +1,7 @@
 // Pure TypedArray relief + geology survey mesh builder with zero Three.js dependency,
 // matching relief.ts + geology.ts bit-for-bit while stripping ~110 kB of Three.js from workers
 // and allowing survey() Part 1 (grid + relief + dryArea + refine) to overlap FineWorker.
+import type { TerrainKernel } from "../reach/terrainKernel.ts";
 import { createIncision, supportedCuts } from "./cuts.ts";
 import { landscapeOf } from "./landscape.ts";
 import { subdivide } from "./subdivide.ts";
@@ -592,6 +593,31 @@ export interface PreEvaluatedGeology {
   secondHalf?: GeologySliceResult;
 }
 
+/** Computes the 50/50 active-vertex split index so 2-way parallel geology finishes symmetrically. */
+export function findActiveGeologyMidpoint(uv: Float32Array, mask: Float32Array): number {
+  const count = uv.length >>> 1;
+  let totalActive = 0;
+  for (let i = 0; i < count; i++) {
+    const x = Math.round(uv[i * 2] * 1020) / 4;
+    const z = Math.round((1 - uv[i * 2 + 1]) * 1020) / 4;
+    if (x < 9 || x > 246 || z < 9 || z > 246) continue;
+    const ix = Math.floor(x), iz = Math.floor(z), idx = ix + iz * N;
+    if (mask[idx] || mask[idx + 1] || mask[idx + N] || mask[idx + N + 1]) totalActive++;
+  }
+  const target = totalActive >>> 1;
+  let seen = 0;
+  for (let i = 0; i < count; i++) {
+    const x = Math.round(uv[i * 2] * 1020) / 4;
+    const z = Math.round((1 - uv[i * 2 + 1]) * 1020) / 4;
+    if (x < 9 || x > 246 || z < 9 || z > 246) continue;
+    const ix = Math.floor(x), iz = Math.floor(z), idx = ix + iz * N;
+    if (mask[idx] || mask[idx + 1] || mask[idx + N] || mask[idx + N + 1]) {
+      if (++seen >= target) return i + 1;
+    }
+  }
+  return count >>> 1;
+}
+
 /** Applies geology, cuts, and indexed vertex normals onto an already-refined RawSurveyMesh. */
 export function finishVariantRaw(
   key: number,
@@ -601,7 +627,7 @@ export function finishVariantRaw(
   fine: Float32Array,
   rules: boolean,
   cuts: boolean,
-  precomputed?: { fields?: SmoothFields; preEvaluated?: PreEvaluatedGeology },
+  precomputed?: { fields?: SmoothFields; preEvaluated?: PreEvaluatedGeology; kernel?: TerrainKernel },
 ): RawSurveyMesh {
   const pa = refined.position;
   const na = refined.normal;
@@ -672,35 +698,37 @@ export function finishVariantRaw(
       y[i] = pa[i * 3 + 1];
       cut[i] *= mix[i];
     }
-    const floor = supportedCuts(y, refined.indices, cut);
+    const floor = precomputed?.kernel?.supportedCuts(y, refined.indices, cut) ?? supportedCuts(y, refined.indices, cut);
     for (let i = 0; i < count; i++) pa[i * 3 + 1] = floor[i];
   }
   const before = na.slice();
-  na.fill(0);
-  const idx = refined.indices;
-  for (let i = 0; i < idx.length; i += 3) {
-    const vA = idx[i] * 3, vB = idx[i + 1] * 3, vC = idx[i + 2] * 3;
-    const pAx = pa[vA], pAy = pa[vA + 1], pAz = pa[vA + 2];
-    const pBx = pa[vB], pBy = pa[vB + 1], pBz = pa[vB + 2];
-    const pCx = pa[vC], pCy = pa[vC + 1], pCz = pa[vC + 2];
-    const cbX = pCx - pBx, cbY = pCy - pBy, cbZ = pCz - pBz;
-    const abX = pAx - pBx, abY = pAy - pBy, abZ = pAz - pBz;
-    const nx = cbY * abZ - cbZ * abY;
-    const ny = cbZ * abX - cbX * abZ;
-    const nz = cbX * abY - cbY * abX;
-    na[vA] += nx; na[vA + 1] += ny; na[vA + 2] += nz;
-    na[vB] += nx; na[vB + 1] += ny; na[vB + 2] += nz;
-    na[vC] += nx; na[vC + 1] += ny; na[vC + 2] += nz;
-  }
-  for (let i = 0; i < count; i++) {
-    const i3 = i * 3;
-    const x = na[i3], y = na[i3 + 1], z = na[i3 + 2];
-    const len = Math.sqrt(x * x + y * y + z * z);
-    const inv = len > 0 ? 1 / len : 0;
-    const w = mix[i];
-    na[i3] = lerp(before[i3], x * inv, w);
-    na[i3 + 1] = lerp(before[i3 + 1], y * inv, w);
-    na[i3 + 2] = lerp(before[i3 + 2], z * inv, w);
+  if (!precomputed?.kernel?.accumulateNormals(pa, refined.indices, before, mix, na)) {
+    na.fill(0);
+    const idx = refined.indices;
+    for (let i = 0; i < idx.length; i += 3) {
+      const vA = idx[i] * 3, vB = idx[i + 1] * 3, vC = idx[i + 2] * 3;
+      const pAx = pa[vA], pAy = pa[vA + 1], pAz = pa[vA + 2];
+      const pBx = pa[vB], pBy = pa[vB + 1], pBz = pa[vB + 2];
+      const pCx = pa[vC], pCy = pa[vC + 1], pCz = pa[vC + 2];
+      const cbX = pCx - pBx, cbY = pCy - pBy, cbZ = pCz - pBz;
+      const abX = pAx - pBx, abY = pAy - pBy, abZ = pAz - pBz;
+      const nx = cbY * abZ - cbZ * abY;
+      const ny = cbZ * abX - cbX * abZ;
+      const nz = cbX * abY - cbY * abX;
+      na[vA] += nx; na[vA + 1] += ny; na[vA + 2] += nz;
+      na[vB] += nx; na[vB + 1] += ny; na[vB + 2] += nz;
+      na[vC] += nx; na[vC + 1] += ny; na[vC + 2] += nz;
+    }
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const x = na[i3], y = na[i3 + 1], z = na[i3 + 2];
+      const len = Math.sqrt(x * x + y * y + z * z);
+      const inv = len > 0 ? 1 / len : 0;
+      const w = mix[i];
+      na[i3] = lerp(before[i3], x * inv, w);
+      na[i3 + 1] = lerp(before[i3 + 1], y * inv, w);
+      na[i3 + 2] = lerp(before[i3 + 2], z * inv, w);
+    }
   }
   return refined;
 }

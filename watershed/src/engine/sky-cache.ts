@@ -25,6 +25,7 @@ export interface SkyDomeCache {
     skyColor: THREE.Color,
     cameraPos: THREE.Vector3,
     cinematic?: boolean,
+    flying?: boolean,
   ): boolean;
   sampleRay(ray: THREE.Node<"vec3">): THREE.Node<"vec4">;
   dispose(): void;
@@ -82,12 +83,16 @@ export function createSkyDomeCache(
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
     const prevShadow = renderer.shadowMap.enabled;
+    const prevDepth = renderer.depth;
     renderer.autoClear = false;
     renderer.shadowMap.enabled = false;
+    // Match target's depthBuffer: false so Three r187 compileAsync caches the exact d:none pipeline.
+    renderer.depth = false;
     try {
       renderer.setRenderTarget(target);
       await renderer.compileAsync(bakeScene, bakeCam);
     } finally {
+      renderer.depth = prevDepth;
       renderer.shadowMap.enabled = prevShadow;
       renderer.autoClear = prevAutoClear;
       renderer.setRenderTarget(prevTarget);
@@ -102,13 +107,15 @@ export function createSkyDomeCache(
     skyColor: THREE.Color,
     cameraPos: THREE.Vector3,
     cinematic = false,
+    flying = false,
   ): boolean {
     const camShiftSq =
       (cameraPos.x - lastCamX) ** 2 +
       (cameraPos.y - lastCamY) ** 2 +
       (cameraPos.z - lastCamZ) ** 2;
     const clockEps = cinematic ? 0.2 : 0.35;
-    const camShiftLimit = cinematic ? 625 : 1600; // 25 wu Cinematic, 40 wu Performance
+    // Loosen camera re-bake shift during rapid descent glide (40 wu) while keeping 25 wu once landed.
+    const camShiftLimit = !flying && cinematic ? 625 : 1600;
     const dirty =
       !hasBaked ||
       Math.abs(clockVal - lastClock) > clockEps ||

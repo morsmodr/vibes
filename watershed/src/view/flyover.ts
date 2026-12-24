@@ -96,7 +96,7 @@ export function firstPaint() {
     // The first visible relief now has exactly the same bearing, lens
     // and river as the rest of the trip. Never swap out a static view.
     ground.animate([{ opacity: 0 }, { opacity: 1 }],
-      { duration: 735, easing: "cubic-bezier(.25,.06,.45,1)", fill: "forwards" });
+      { duration: 480, easing: "cubic-bezier(.25,.06,.45,1)", fill: "forwards" });
     const dispose = stop;
     addEventListener("resize", resize);
     stop = () => { removeEventListener("resize", resize); dispose(); };

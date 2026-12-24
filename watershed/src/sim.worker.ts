@@ -6,13 +6,14 @@ import { surveyRim, type RimSignals } from "./view/basinRim.ts";
 import { computeLandRange, rangeNoise } from "./view/horizon.ts";
 import { landscapeOf } from "./view/landscape.ts";
 import { findPlungeFeet, type PlungeFoot } from "./view/plungeFeet.ts";
+import { computeRidgeLight, sunAngleFor, type RidgeLightData } from "./view/ridgeLight.ts";
 import { riversOf, settleMouths, surveyMouths, type Rivers } from "./view/threads.ts";
 import { surface, interval, type Detail } from "./view/flowDetail.ts";
 import { width } from "./reach/domain.ts";
 import type { Body } from "./view/high-water/wake.ts";
 import FineWorker from "./view/fine.worker.ts?worker&inline";
 import type { FineWorkerRequest, FineWorkerResponse } from "./view/fine.worker.ts";
-import { applyGeologyRange, smooth1024, type GeologySliceResult } from "./view/surveyMesh.ts";
+import { applyGeologyRange, findActiveGeologyMidpoint, smooth1024, type GeologySliceResult } from "./view/surveyMesh.ts";
 import { createTerrainKernel, loadTerrainModule } from "./reach/terrainKernel.ts";
 import type { Match } from "./reach/plan.ts";
 import {
@@ -65,6 +66,15 @@ export interface Stats {
 export type FromWorker =
   | { type: "ground"; heights: Float32Array }
   | {
+      type: "survey";
+      n: number;
+      position: Float32Array;
+      normal: Float32Array;
+      indices: Uint32Array;
+      tileRowOffsets?: Uint32Array;
+      tilesMiss?: boolean;
+    }
+  | {
       type: "terrain";
       rim?: RimSignals;
       n: number;
@@ -76,9 +86,11 @@ export type FromWorker =
       rivers?: Rivers;
       plungeFeet?: PlungeFoot[];
       landRange?: [number, number];
+      penumbra?: RidgeLightData;
       cachedTiles?: Tiles | null;
       tilesPending?: boolean;
       cachedScenePrep?: ScenePrepCache | null;
+      cached?: boolean;
     }
   | { type: "tiles"; cachedTiles: Tiles | null }
   | { type: "patch"; rect: Rect; data: Float32Array }
@@ -490,6 +502,7 @@ function cloneSurveyForCache(mesh: Survey, rim: RimSignals | undefined, ground: 
       exposure: mesh.exposure.slice(),
       shoulder: mesh.shoulder.slice(),
       boundingSphere: [...mesh.boundingSphere],
+      tileRowOffsets: mesh.tileRowOffsets?.slice(),
     },
     rim: rim ? [rim[0].slice(), rim[1].slice(), rim[2].slice()] : undefined,
     ground: ground.slice(),
@@ -600,7 +613,7 @@ async function receive(e: MessageEvent<ToWorker>) {
             // Compute local = smooth(1) on sim.worker while FineWorker computes mass = smooth(3) + region = smooth(7).
             const local = smooth1024(fine, 1);
             const count = preparedSurvey.refined.position.length / 3;
-            const mid = count >> 1;
+            const mid = findActiveGeologyMidpoint(preparedSurvey.refined.uv, preparedSurvey.mask);
             // Launch FineWorker on [mid..count) immediately, then run [0..mid) on sim.worker IN PARALLEL!
             const secondHalfP = fineSession.runGeologyHalf(key, mid, count, local, preparedSurvey);
             const smooth2 = await fineSession.smooth2P;
@@ -613,13 +626,34 @@ async function receive(e: MessageEvent<ToWorker>) {
               if (!secondHalf) {
                 applyGeologyRange(key, mid, count, preparedSurvey.refined, preparedSurvey.mask, fine, fields, mix, cut);
               }
-              builtMesh = finishSurvey(preparedSurvey, fine, { fields, preEvaluated: { mix, cut, secondHalf } });
+              builtMesh = finishSurvey(preparedSurvey, fine, { fields, preEvaluated: { mix, cut, secondHalf }, kernel: terrainKernel });
             } else {
-              builtMesh = withTerrainKernel(terrainKernel, () => finishSurvey(preparedSurvey, fine));
+              builtMesh = withTerrainKernel(terrainKernel, () => finishSurvey(preparedSurvey, fine, { kernel: terrainKernel }));
             }
           } else {
-            builtMesh = withTerrainKernel(terrainKernel, () => finishSurvey(preparedSurvey, fine));
+            builtMesh = withTerrainKernel(terrainKernel, () => finishSurvey(preparedSurvey, fine, { kernel: terrainKernel }));
           }
+        }
+        if (!cached && builtMesh) {
+          // Launch land-tile simplification ~180 ms early while Catchment.warm() + mouths + rim run.
+          const posCopy = builtMesh.position.slice();
+          const normCopy = builtMesh.normal.slice();
+          const idxCopy = builtMesh.indices.slice();
+          const offCopy = builtMesh.tileRowOffsets?.slice();
+          const earlyXfer: Transferable[] = [posCopy.buffer, normCopy.buffer, idxCopy.buffer];
+          if (offCopy) earlyXfer.push(offCopy.buffer);
+          post(
+            {
+              type: "survey",
+              n: 256,
+              position: posCopy,
+              normal: normCopy,
+              indices: idxCopy,
+              tileRowOffsets: offCopy,
+              tilesMiss: tilesDone && !resolvedTiles,
+            },
+            earlyXfer,
+          );
         }
         ({ run, sim, mesh } = prepare(m, kernels, {
           year,
@@ -652,6 +686,8 @@ async function receive(e: MessageEvent<ToWorker>) {
       const rivers = riversOf(outlets);
       const plungeFeet = findPlungeFeet(width, outer, spare.river);
       const landRange = computeLandRange(key);
+      const sunAngle = sunAngleFor(key, isBasin);
+      const penumbra = computeRidgeLight(n, 1, terrain, sunAngle.bearing, sunAngle.pitch);
       if (isBasin && !rim) {
         rim = (await rimP) ?? surveyRim(terrain, n, 1, rangeNoise(key));
       }
@@ -683,7 +719,11 @@ async function receive(e: MessageEvent<ToWorker>) {
         mesh.shoulder.buffer,
         terrainCopy.buffer,
         outer.buffer,
+        penumbra.light.buffer,
+        penumbra.lo.buffer,
+        penumbra.hi.buffer,
       ];
+      if (mesh.tileRowOffsets) transfers.push(mesh.tileRowOffsets.buffer);
       if (rivers?.lift) transfers.push(rivers.lift.buffer);
       if (rivers) for (const t of rivers.threads) transfers.push(t.path.buffer);
       if (cachedTiles) transfers.push(...tileTransferables(cachedTiles));
@@ -701,9 +741,11 @@ async function receive(e: MessageEvent<ToWorker>) {
           rivers,
           plungeFeet,
           landRange,
+          penumbra,
           cachedTiles,
           tilesPending,
           cachedScenePrep,
+          cached: restoredFromCache,
         },
         transfers,
       );

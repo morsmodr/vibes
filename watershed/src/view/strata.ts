@@ -2,7 +2,7 @@ import * as THREE from "three/webgpu";
 import { cameraPosition, dFdx, dFdy, dot, length, mix, normalWorldGeometry, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
 import { seededRandom } from "../random.ts";
 import { basin, key } from "./place.ts";
-import { surfaces } from "./startup.ts";
+import { fetchSurfaceBlob, releaseSurfaceBlob, surfaces } from "./startup.ts";
 
 // Decode valley surface maps off the main thread when createImageBitmap is available
 // so image decompression never stalls the arrival clouds or preview descent.
@@ -27,9 +27,7 @@ export function loadImageIntoTexture(
   const load = async () => {
     if (typeof createImageBitmap === "function") {
       try {
-        const res = await fetch(href, { priority: "low" } as RequestInit);
-        if (!res.ok) throw new Error(String(res.status));
-        const blob = await res.blob();
+        const blob = await fetchSurfaceBlob(href);
         const bitmap = await createImageBitmap(blob, { imageOrientation: "flipY" });
         tex.image = bitmap;
         tex.flipY = false;
@@ -37,6 +35,8 @@ export function loadImageIntoTexture(
         return;
       } catch {
         /* fall through to TextureLoader */
+      } finally {
+        releaseSurfaceBlob(href);
       }
     }
     const loaded = await new THREE.TextureLoader().loadAsync(href);

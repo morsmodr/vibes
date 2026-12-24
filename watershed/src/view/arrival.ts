@@ -1,7 +1,7 @@
 // Dispatch the small preview before the heavier game download.
 import { firstPaint } from "./flyover.ts";
 import { study } from "./place.ts";
-import { physicalSurfaces, simulation, surfaces } from "./startup.ts";
+import { physicalSurfaces, prefetchSurface, simulation, surfaces } from "./startup.ts";
 import { tiles } from "./tiles.ts";
 
 // Start preview clouds and simulation worker BEFORE queueing main.ts, JPEGs, or fonts
@@ -21,14 +21,9 @@ if (study) {
     if (mapsQueued) return;
     mapsQueued = true;
     if (typeof document !== "undefined" && document.hidden) return;
+    // Share the single-flight fetch map with strata.ts / topsoil.ts so Fast 4G never double-downloads JPEGs.
     for (const url of [...surfaces, ...physicalSurfaces]) {
-      const hint = document.createElement("link");
-      hint.rel = "preload";
-      hint.as = "fetch";
-      hint.crossOrigin = "anonymous";
-      hint.fetchPriority = "low";
-      hint.href = url.href;
-      document.head.appendChild(hint);
+      prefetchSurface(url.href);
     }
   };
   if (typeof document === "undefined" || !document.hidden) {
@@ -61,6 +56,17 @@ if (study) {
       hint.crossOrigin = "anonymous";
       hint.href = font.href;
       document.head.appendChild(hint);
+    }
+    // Low-priority preload secondary workers (terrainDetail & ranges) once terrain arrives
+    // so they are already cached in HTTP memory before water triggers them on Fast 4G.
+    const secondary = (window as unknown as { __wsWorkers?: string[] }).__wsWorkers;
+    if (secondary) {
+      for (const href of secondary) {
+        const hint = document.createElement("link");
+        hint.rel = "modulepreload";
+        hint.href = href;
+        document.head.appendChild(hint);
+      }
     }
   };
   window.addEventListener("watershed-terrain", queueFonts, { once: true });

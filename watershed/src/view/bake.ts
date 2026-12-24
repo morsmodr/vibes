@@ -1,4 +1,5 @@
 import { clamp, lerp, smoothstep } from "three/src/math/MathUtils.js";
+import { seededRandom } from "../random.ts";
 
 // A seamless bank of cloud, built once. Each octave wraps across both edges.
 function cloudMap() {
@@ -95,6 +96,41 @@ function fractureMap() {
   return data;
 }
 
+function cedarMap() {
+  const n = 256, data = new Uint8Array(n * n * 4);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const u = i * 2 * Math.PI / n, v = j * 2 * Math.PI / n;
+    const fibre = v * 8 + .67 * Math.sin(u + v * 2) + .36 * Math.sin(2 * u - v) + .14 * Math.cos(5 * u + 4 * v);
+    const knot = Math.exp(4 * (Math.cos(u - v) - 1) + 9 * (Math.cos(v - .4) - 1));
+    const grain = 221 + 12 * Math.cos(fibre) + 8 * Math.sin(fibre * 3 + u) + 6 * Math.cos(53 * v + 5 * u) - 26 * knot;
+    const o = 4 * (j * n + i);
+    data[o] = grain;
+    data[o + 1] = grain - 5;
+    data[o + 2] = grain - 13;
+    data[o + 3] = 255;
+  }
+  return data;
+}
+
+function houseMap() {
+  const n = 128, bytes = new Uint8ClampedArray(n * n * 4);
+  const random = seededRandom(7391);
+  const boards = Array.from({ length: 16 }, () => random() * 32 - 16);
+  const shakes = Array.from({ length: 16 * 8 }, () => random() * 56 - 28);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = (y * n + x) * 4;
+    const row = y >> 4, joint = (x + (row % 2) * 8) % n;
+    const grit = (random() - .5) * 25;
+    const seam = y % 16 < 2 ? -52 : y % 16 === 2 ? 24 : 4;
+    bytes[i] = 128 + grit + seam + shakes[row * 8 + (joint >> 4)] - (joint % 16 === 0 ? 32 : 0);
+    bytes[i + 1] = 128 + boards[y >> 3] + grit * .4 + 9 * Math.sin(y * 3 + Math.sin(x * Math.PI / 32))
+      + (y % 8 === 0 ? -54 : 8);
+    bytes[i + 2] = 128 + grit + seam * .6 + 42 * Math.sin(x * Math.PI / 8) + 13 * Math.cos(x * Math.PI / 4);
+    bytes[i + 3] = 128 + grit + 8 * Math.sin(y * Math.PI / 16) * Math.sin(x * Math.PI / 32);
+  }
+  return new Uint8Array(bytes.buffer);
+}
+
 export function bake() {
-  return { cloud: cloudMap(), rock: fractureMap() };
+  return { cloud: cloudMap(), rock: fractureMap(), cedar: cedarMap(), house: houseMap() };
 }

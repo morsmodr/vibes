@@ -1,32 +1,34 @@
 import * as THREE from "three/webgpu";
 import { seededRandom } from "../random.ts";
+import { resolvedTiles, tiles } from "./tiles.ts";
 
 // One repeating, mip-filtered sample. Each channel holds a different relief
 // pattern so fine courses disappear into their base colour in the valley view.
 const Plain = 0, Shingle = 1, Timber = 2, Tile = 3, Plaster = 4, Glass = 5;
+let cachedHouseMap: THREE.DataTexture | undefined;
 export function houseTexture() {
-  const n = 128, bytes = new Uint8ClampedArray(n * n * 4);
-  const random = seededRandom(7391);
-  const boards = Array.from({ length: 16 }, () => random() * 32 - 16);
-  const shakes = Array.from({ length: 16 * 8 }, () => random() * 56 - 28);
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const i = (y * n + x) * 4;
-    const row = y >> 4, joint = (x + (row % 2) * 8) % n;
-    const grit = (random() - .5) * 25;
-    const seam = y % 16 < 2 ? -52 : y % 16 === 2 ? 24 : 4;
-    bytes[i] = 128 + grit + seam + shakes[row * 8 + (joint >> 4)] - (joint % 16 === 0 ? 32 : 0);
-    bytes[i + 1] = 128 + boards[y >> 3] + grit * .4 + 9 * Math.sin(y * 3 + Math.sin(x * Math.PI / 32))
-      + (y % 8 === 0 ? -54 : 8);
-    bytes[i + 2] = 128 + grit + seam * .6 + 42 * Math.sin(x * Math.PI / 8) + 13 * Math.cos(x * Math.PI / 4);
-    bytes[i + 3] = 128 + grit + 8 * Math.sin(y * Math.PI / 16) * Math.sin(x * Math.PI / 32);
+  if (cachedHouseMap) return cachedHouseMap;
+  const n = 128, data = new Uint8Array(n * n * 4);
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = data[i + 1] = data[i + 2] = 128;
+    data[i + 3] = 255;
   }
-  const map = new THREE.DataTexture(new Uint8Array(bytes.buffer), n, n);
+  const map = new THREE.DataTexture(data, n, n);
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.generateMipmaps = true;
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
   map.needsUpdate = true;
-  return map;
+  const ready = resolvedTiles();
+  if (ready) {
+    data.set(ready.house);
+  } else {
+    void tiles().then(({ house }) => {
+      data.set(house);
+      map.needsUpdate = true;
+    });
+  }
+  return (cachedHouseMap = map);
 }
 
 const beam = 0x68412e, dark = 0x422d25, cream = 0xfff1ce;

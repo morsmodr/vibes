@@ -5,7 +5,6 @@
 // the whole land is drawn.
 import * as THREE from "three/webgpu";
 import { Fn, If, Loop, Return, float, instanceIndex, max, select, storage, uint, vec3 } from "three/tsl";
-import type { Survey } from "../reach/survey.ts";
 import { TILE, joinTiles, type Tiles } from "./terrainDetail.build.ts";
 import { type SvtTileIndex } from "../engine/svtIndex.ts";
 import { isValidCachedTiles } from "../engine/tilesCache.ts";
@@ -75,17 +74,23 @@ function persistTilesOffThread(cacheKey: string, joined: Tiles) {
   else send();
 }
 
+function tileWorkerCount(): number {
+  const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 4 : 4;
+  return Math.max(1, Math.min(4, Math.floor(cores / 2)));
+}
+
 /**
  * Kick off background worker tile simplification as soon as the survey arrives,
- * running in parallel with dry terrain, ranges, groves, and habitat setup.
+ * running in parallel with Catchment.warm, dry terrain, ranges, groves, and habitat setup.
  * Uses preloadedTiles fetched off-thread by sim.worker when available (0 ms main-thread IDB).
  */
 export function startLandTiles(
-  survey: Survey,
+  survey: { position: Float32Array; normal: Float32Array; indices: Uint32Array; tileRowOffsets?: Uint32Array },
   n: number,
   seedKey?: number,
   onSnapshotDone?: () => void,
   preloadedTiles?: Tiles | null | Promise<Tiles | null>,
+  ownedBuffers = false,
 ): Promise<Tiles | null> {
   const begun = performance.now();
   const cacheKey = seedKey !== undefined ? `tiles:${seedKey}:${n}` : undefined;
@@ -111,23 +116,35 @@ export function startLandTiles(
           return cached;
         }
       }
-      // Slice the 21.6 MB survey buffers across animation frames when slow CPUs exceed 3.5 ms
-      // so starting the 4 land-tile workers never stalls the arrival preview.
-      let sliceStart = performance.now();
-      const posCopy = survey.position.slice();
-      if (performance.now() - sliceStart >= 3.5) {
-        await nextPersistFrame();
-        sliceStart = performance.now();
+      let posCopy: Float32Array;
+      let normCopy: Float32Array;
+      let idxCopy: Uint32Array;
+      let offCopy: Uint32Array | undefined;
+      if (ownedBuffers) {
+        // sim.worker already transferred dedicated buffer copies for early overlap (0 ms main-thread slice).
+        posCopy = survey.position;
+        normCopy = survey.normal;
+        idxCopy = survey.indices;
+        offCopy = survey.tileRowOffsets;
+      } else {
+        // Slice the 21.6 MB survey buffers across animation frames when slow CPUs exceed 3.5 ms
+        // so starting the land-tile workers never stalls the arrival preview.
+        let sliceStart = performance.now();
+        posCopy = survey.position.slice();
+        if (performance.now() - sliceStart >= 3.5) {
+          await nextPersistFrame();
+          sliceStart = performance.now();
+        }
+        normCopy = survey.normal.slice();
+        if (performance.now() - sliceStart >= 3.5) {
+          await nextPersistFrame();
+        }
+        idxCopy = survey.indices.slice();
+        offCopy = survey.tileRowOffsets?.slice();
       }
-      const normCopy = survey.normal.slice();
-      if (performance.now() - sliceStart >= 3.5) {
-        await nextPersistFrame();
-      }
-      const idxCopy = survey.indices.slice();
       notifySnapshot();
       return await new Promise<Tiles | null>((resolve) => {
-        // Cap worker count to half the cores (up to 4 performance cores) so tile simplification stays fast without starving the compositor.
-        const parts = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+        const parts = tileWorkerCount();
         const built: Tiles[] = [];
         const channels = Array.from({ length: parts - 1 }, () => new MessageChannel());
         const workers: Worker[] = [];
@@ -160,18 +177,20 @@ export function startLandTiles(
               worker.postMessage({ port, part, parts }, [port]);
               continue;
             }
-            // One copy, moved rather than cloned, so the workers read the mesh as surveyed while edits continue here.
             const ports = channels.map((c) => c.port1);
             const job = {
               position: posCopy,
               normal: normCopy,
               indices: idxCopy,
+              tileRowOffsets: offCopy,
               n,
               part,
               parts,
               ports,
             };
-            worker.postMessage(job, [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports]);
+            const xfer: Transferable[] = [job.position.buffer, job.normal.buffer, job.indices.buffer, ...ports];
+            if (job.tileRowOffsets) xfer.push(job.tileRowOffsets.buffer);
+            worker.postMessage(job, xfer);
           }
         } catch {
           fail();
@@ -195,7 +214,7 @@ export function landDetail(
   if (!allocation) return Promise.resolve();
   const full = mesh.geometry;
   const { position, normal } = full.attributes;
-  const parts = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+  const parts = tileWorkerCount();
 
   const ready = prebuilt ?? new Promise<Tiles | null>((resolve) => {
     const built: Tiles[] = [], begun = performance.now();
@@ -257,6 +276,7 @@ export function landDetail(
     const args = new THREE.IndirectStorageBufferAttribute(new Uint32Array([count, 1, 0, 0, 0]), 5);
     const geometry = new THREE.BufferGeometry().setIndex(drawn).setIndirect(args);
     for (const [name, attribute] of Object.entries(full.attributes)) geometry.setAttribute(name, attribute);
+    if (full.boundingSphere) geometry.boundingSphere = full.boundingSphere.clone();
     await maybeYield();
 
     // Use a 0-tap depth-only material on the SHADOW_LAYER-only land caster (copying only
@@ -292,6 +312,7 @@ export function landDetail(
       argsRvt = new THREE.IndirectStorageBufferAttribute(new Uint32Array([0, 1, 0, 0, 0]), 5);
       const rvtGeometry = new THREE.BufferGeometry().setIndex(drawnRvt).setIndirect(argsRvt);
       for (const [name, attribute] of Object.entries(full.attributes)) rvtGeometry.setAttribute(name, attribute);
+      if (full.boundingSphere) rvtGeometry.boundingSphere = full.boundingSphere.clone();
       const rvtMesh = new THREE.Mesh(rvtGeometry, rvtMaterial);
       rvtMesh.name = "Land RVT";
       rvtMesh.receiveShadow = true;

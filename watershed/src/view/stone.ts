@@ -5,8 +5,28 @@ import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { normalWorld, positionWorld, texture, vec3 } from "three/tsl";
 import { daylight, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { basin } from "./place.ts";
+import { SHADOW_LAYER } from "./allocate.ts";
 import type { Rect } from "../terrain.ts";
 import type { InstancedBatchData } from "../engine/scenePrepCache.ts";
+
+let webglShadowMat: THREE.MeshBasicNodeMaterial | undefined;
+/** On WebGL2 (no GPU compute culler), give opaque instanced rock meshes a shared 0-tap
+ *  depth-only shadow twin on SHADOW_LAYER so shadow passes skip 20-tap triplanar PBR. */
+export function attachOpaqueShadowProxy(scene: THREE.Scene, mesh: THREE.InstancedMesh): void {
+  if (scene.userData.allocation || !mesh.castShadow || mesh.userData.shadowProxy) return;
+  webglShadowMat ??= new THREE.MeshBasicNodeMaterial();
+  const proxy = new THREE.InstancedMesh(mesh.geometry, webglShadowMat, mesh.instanceMatrix.count);
+  proxy.instanceMatrix = mesh.instanceMatrix;
+  proxy.count = mesh.count;
+  proxy.name = `${mesh.name} shadow`;
+  proxy.castShadow = true;
+  proxy.receiveShadow = false;
+  proxy.frustumCulled = false;
+  proxy.layers.set(SHADOW_LAYER);
+  mesh.castShadow = false;
+  mesh.userData.shadowProxy = proxy;
+  scene.add(proxy);
+}
 
 function pendingFractureMap() {
   const size = 256;
@@ -170,6 +190,8 @@ export function scatter(mesh: THREE.InstancedMesh, indices: number[], n: number)
   const pose = new THREE.Matrix4(), color = new THREE.Color();
   mesh.count = indices.length;
   mesh.receiveShadow = mesh.castShadow = true;
+  // Pre-set conservative valley bounds so compileShadows never unions 6,000+ instance spheres synchronously.
+  mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 30, 0), 210);
   function patch(rect: Rect) {
     for (let j = mesh.count - 1; j >= 0; j--) {
       const i = indices[j], x = i % n - rect.x0, y = Math.floor(i / n) - rect.y0;
@@ -188,6 +210,8 @@ export function scatter(mesh: THREE.InstancedMesh, indices: number[], n: number)
       mesh.instanceMatrix.needsUpdate = true;
       mesh.instanceColor!.needsUpdate = true;
     }
+    const proxy = mesh.userData.shadowProxy as THREE.InstancedMesh | undefined;
+    if (proxy) proxy.count = mesh.count;
   }
   return { mesh, patch, ids: indices };
 }
