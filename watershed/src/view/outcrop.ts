@@ -7,7 +7,9 @@ import {
   mix,
   normalize,
   normalWorldGeometry,
+  positionGeometry,
   positionLocal,
+  smoothstep,
   varying,
   positionWorld,
   texture,
@@ -123,6 +125,17 @@ export function blockLod(seed: number) {
   return g;
 }
 
+/** What ties a boulder to the slope: turf creeping up its foot, or sand in the
+ *  Basin, and the light the ground around it throws back into the shade. */
+function seated(mat: THREE.MeshLambertNodeMaterial | THREE.MeshStandardNodeMaterial, color: THREE.Node<"vec3">, rough: THREE.Node<"float">) {
+  const foot = smoothstep(-0.22, 0.72, positionGeometry.y.add(rough.sub(0.5).mul(1.5))).oneMinus();
+  const soil = basin ? vec3(0.72, 0.46, 0.3) : vec3(0.27, 0.33, 0.12);
+  const body = mix(color, soil.mul(rough.mul(0.7).add(0.45)), foot.mul(basin ? 0.5 : 0.72));
+  mat.emissiveNode = body.mul(basin ? vec3(0.06, 0.036, 0.025) : vec3(0.043, 0.045, 0.032))
+    .mul(normalWorldGeometry.y.mul(0.3).add(0.7)).mul(daylight.mul(sunshine).mul(0.5).add(0.6)).mul(storm.mul(-0.4).add(1));
+  return body.mul(groundLight).mul(storm.mul(-0.35).add(1));
+}
+
 /** Lightweight 2-tap Lambert material for distant rock chips/blocks (replaces 20-tap triplanar PBR). */
 export function rockLodMaterial() {
   const mat = new THREE.MeshLambertNodeMaterial();
@@ -130,11 +143,9 @@ export function rockLodMaterial() {
   const p = positionWorld;
   const h = p.y.add(p.x.mul(0.051)).sub(p.z.mul(0.024));
   const grit = texture(fractures, vec2(p.x.add(p.z.mul(0.74)), h.add(p.z.mul(0.23))).mul(vec2(0.17, 0.39)));
-  mat.colorNode = attribute("color", "vec3")
+  mat.colorNode = seated(mat, attribute("color", "vec3")
     .mul(grit.b.mul(0.82).add(0.55))
-    .mul(basin ? vec3(0.83, 0.91, 1.04) : vec3(1))
-    .mul(groundLight)
-    .mul(storm.mul(-0.35).add(1));
+    .mul(basin ? vec3(0.83, 0.91, 1.04) : vec3(1)), grit.a);
   return mat;
 }
 
@@ -149,11 +160,9 @@ export function rockMaterial() {
   const slope = stone.slope.mul(0.84).add(vec3(grit.r.sub(0.5), grit.g.sub(0.5), grit.b.sub(0.5)).mul(0.76));
   mat.normalNode = transformNormalToView(normalize(n.add(slope.sub(n.mul(dot(slope, n))))));
   const mapped = rockMaps(stone);
-  mat.colorNode = tint
+  mat.colorNode = seated(mat, tint
     .mul(mapped ? mix(vec3(1), mapped.cliff, 0.57) : vec3(1))
-    .mul(basin ? vec3(0.83, 0.91, 1.04) : vec3(1))
-    .mul(groundLight)
-    .mul(storm.mul(-0.35).add(1));
+    .mul(basin ? vec3(0.83, 0.91, 1.04) : vec3(1)), grit.a);
 
   mat.roughnessNode = mix(mapped ? mapped.wall.r : grit.a.mul(0.27).add(0.63), 0.48, storm);
   return mat;

@@ -1,6 +1,7 @@
 import { nearestWater } from "../nearestWater.ts";
 import type { Surface, Valley } from "./approach.ts";
 import { seededRandom } from "../random.ts";
+import { forest, forestLimit, lay, thinned, type Fir } from "./forest.ts";
 
 type Place = (index: number, x: number, y: number, z: number,
   width: number, height: number, length: number, rx: number, ry: number, rz: number, tint: number) => void;
@@ -59,6 +60,26 @@ export function* woodlandAsync(key: number, basin: boolean, n: number, cell: num
   for (let j = 0; j < 800 && count < most; j++) {
     const x = 1 + Math.floor(border() * (n - 2)), y = 1 + Math.floor(border() * (n - 2));
     if (Math.min(x, y, n - 1 - x, n - 1 - y) < 9) stand(border, x, y, most);
+  }
+  if (!basin) {
+    const firs: Fir[] = [];
+    for (const fir of forest(key, half * cell - 1, (x, z) => {
+      const u = x / cell + half, v = z / cell + half, i = Math.round(v) * n + Math.round(u);
+      if (occupied[i] || depth[i] > 0.018 || distance[i] < 1.8) return;
+      const a = Math.round(u), b = Math.round(v), step = Math.round(lay / cell);
+      const west = Math.max(0, a - step), east = Math.min(n - 1, a + step), north = Math.max(0, b - step), south = Math.min(n - 1, b + step);
+      return { height: heights[i], dx: (heights[b * n + east] - heights[b * n + west]) / ((east - west) * cell),
+        dz: (heights[south * n + a] - heights[north * n + a]) / ((south - north) * cell) };
+    })) {
+      if (fir) firs.push(fir);
+      else yield;
+    }
+    for (const { x, z, tall, wide, turn, tint } of thinned(firs, forestLimit)) {
+      const u = x / cell + half, v = z / cell + half, i = Math.round(v) * n + Math.round(u);
+      const dx = (heights[i + 1] - heights[i - 1]) / 2, dz = (heights[i + n] - heights[i - n]) / 2;
+      const y = heights[i] + (u - Math.round(u)) * dx + (v - Math.round(v)) * dz;
+      place(i, x, y - 0.03 * tall, z, wide, tall, wide, 0, turn, 0, tint);
+    }
   }
   return random;
 }

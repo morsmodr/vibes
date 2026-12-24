@@ -6,12 +6,13 @@ import { nearestWater } from "../nearestWater.ts";
 import { seededRandom } from "../random.ts";
 import { at, pad, size, width } from "../reach/domain.ts";
 import type { Outlet } from "../reach/outfalls.ts";
+import { forest, lay, thinned, type Fir } from "./forest.ts";
 import { channelAt, course, profile } from "./downstreamFloor.ts";
 import { surveyed } from "./threads.ts";
 
 /** Per plant: position, scale, rotation and tint. */
 export const planted = 10;
-export const outskirtsLimit = { trees: 600, scrub: 450 };
+export const outskirtsLimit = { trees: 2600, scrub: 450 };
 export type Outskirts = { trees: Float32Array; scrub: Float32Array };
 
 const half = (size - 1) / 2, edge = (width - 1) / 2;
@@ -81,6 +82,21 @@ export function plantOutskirts(key: number, basin: boolean, outlets: Outlet[], g
       trees.push(u + jx, h + jx * slope.dx + jz * slope.dz - 0.06, v + jz, wide, tall, wide * (0.75 + vigor * 0.41),
         random() * 0.12, random() * Math.PI * 2, random() * 0.12 - 0.06, 0.08 + random() * vigor * 0.76);
       taken.add(1024 * u + v);
+    }
+  }
+  if (!basin) {
+    const firs: Fir[] = [];
+    // The woods open out with distance, never at once.
+    const thin = (x: number, z: number) => 0.8 * smoothstep(outside(x, z), 6, 0.8 * reach);
+    for (const fir of forest(key, half + reach, (x, z) => {
+      const height = ground(x, z);
+      if (height > 36 || measure(x, z) < 1.8) return;
+      return { height, dx: (ground(x + lay, z) - ground(x - lay, z)) / (2 * lay), dz: (ground(x, z + lay) - ground(x, z - lay)) / (2 * lay) };
+    }, (x, z) => outside(x, z) < 0 ? Infinity : thin(x, z))) {
+      if (fir) firs.push({ ...fir, rank: fir.rank - thin(fir.x, fir.z) });
+    }
+    for (const { x, z, tall, wide, turn, tint } of thinned(firs, Math.max(0, outskirtsLimit.trees - trees.length / planted))) {
+      trees.push(x, ground(x, z) - 0.03 * tall, z, wide, tall, wide, 0, turn, 0, tint);
     }
   }
   // Scrub is lost to sight sooner than trees, and has no coarser shape to switch to.

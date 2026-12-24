@@ -17,6 +17,7 @@ import { copyCanopyData } from "./reflection.ts";
 import { talus, talusAsync, talusFromCache } from "./stone.ts";
 import { ground, groundRvtBake } from "./ground.ts";
 import { filmSheet } from "./scene.ts";
+import { lightAir } from "./atmosphere.ts";
 import { createRanges } from "./ranges.ts";
 import { SHADOW_LAYER, type Allocation } from "./allocate.ts";
 import type { InstancedBatchData, ScenePrepCache } from "../engine/scenePrepCache.ts";
@@ -221,6 +222,9 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       }
     }
     const stand = trees!;
+    // Nothing thins the woods here, so every fir takes the light shape.
+    if (!allocation && !basin && !study && !scene.userData.quality?.originalInstances && stand.mesh.userData.lodGeometry)
+      stand.mesh.geometry = stand.mesh.userData.lodGeometry as THREE.BufferGeometry;
     yield;
     for (let i = 0; i < heights.length; i++) {
       if (i && i % 16384 === 0) yield;
@@ -249,6 +253,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
         },
       );
     }
+    lightAir(scene, stones.mesh.material as THREE.NodeMaterial);
+    lightAir(scene, trees.mesh.material as THREE.NodeMaterial);
     scene.add(stones.mesh, trees.mesh, trees.brush);
     plantBeyond();
     const debris = stones.mesh;
@@ -423,6 +429,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     landSvtInit = true;
     landSvt = createSparseVirtualTerrain(((n - 1) * cell) * 0.5);
     landRvtMat = createPlayableSvtMaterial(landSvt, wetness.r);
+    lightAir(scene, landRvtMat);
     const bakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), wetness.g, undefined, contact, activeSheet));
     if (material.positionNode) {
       bakeMat.positionNode = material.positionNode;

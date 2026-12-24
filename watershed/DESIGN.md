@@ -405,6 +405,14 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
   - **The flyover's rivers** stopped at the border and began again 16 cells on. They now use `throat` in between, as the real land does.
   - **Cost.** None measured against `bd758df`: GPU -1.0 to 0.9% over six cameras on 42 and 7668520166, and level loads on a busy machine (10.4 s against 10.6 s, and 13.3 s against 13.3 s).
 
+- **Woods on the Alpine slopes (2026-12-24, base `6d4db9a`).** Only drawing changed. Meadow grass stays out (616818f).
+  - **One rule, two sides of the border.** `forest.ts` settles each fir from its place alone: patches of noise, slope, height and shade. The valley and the outer land plant the same woods apart, so no line shows between them. The stands by the rivers keep their own sequence. Up to 3400 firs in the valley and 2600 trees past it, thinned by rank, never by the order they were found in, which had cut off one whole side.
+  - **Slope over four cells.** With a reach of one cell, the low bank that covers the solver's pools at the margin's edge counted as a hillside, and grew a straight row of trees along the map.
+  - **Far firs are three crossed cut-outs of a whole tree**, 12 triangles for 44. Loose sprays looked like bushes when thinned further. WebGL2, which culls nothing, uses them for every fir, and draws fewer triangles than before (1.80 for 1.99 million on 42).
+  - **Haze at the corners.** `lightAir` works out the haze of trees, loose stone and the valley's land at the vertices. This paid for the woods. Rock chips gained nothing.
+  - **Boulders** turned navy in shade, lit by blue sky alone. `seated` in `outcrop.ts` adds light from the ground and lets turf, or sand in the Basin, up their feet.
+  - **Cost against `6d4db9a`** (RTX 2080 SUPER, 1600 x 900, `frame-ab.mjs`, lower quartiles): Performance level to 8% faster over six cameras on 42, 91943, 20280507 and 7257725019, with one landing view on 42 unsettled by the card's clock. Cinematic 4 to 8% faster except close up, which is level. Loads are level at 7.0 s.
+
 ### Stream 3: interface
 
 - **The screen follows `design/target-frame.html`.** `src/hud/hud.ts` builds it, `src/hud/year.ts` draws the year curve from the rates in `src/weather.ts`, and `src/view/markers.ts` draws fields, their flags and the ring under the pointer.

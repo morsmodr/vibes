@@ -59,7 +59,7 @@ function createTalusGeometryAndMaterial() {
   material.colorNode = groundLight.mul(storm.mul(-0.43).add(1)).mul(grain);
   // The faces turned from the sun still see lit ground and open sky. Without
   // that return a boulder in a cloud's shade went nearly black.
-  material.emissiveNode = vec3(...(basin ? [0.066, 0.024, 0.013] as const : [0.034, 0.038, 0.036] as const))
+  material.emissiveNode = vec3(...(basin ? [0.066, 0.024, 0.013] as const : [0.042, 0.044, 0.034] as const))
     .mul(grain).mul(normalWorld.y.mul(0.45).add(0.6)).mul(daylight.mul(sunshine).mul(0.5).add(0.62)).mul(storm.mul(-0.4).add(1));
   const webgpuCapable =
     typeof navigator !== "undefined" &&
