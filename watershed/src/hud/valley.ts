@@ -147,8 +147,8 @@ export function createValleyPicker(
       storageBlocked = false;
       try { localStorage.setItem(preference, active); }
       catch { storageBlocked = true; }
+      options.onSwitchGraphics?.(chosen, !storageBlocked);
       explain();
-      options.onSwitchGraphics?.(active, !storageBlocked);
     };
   }
 
