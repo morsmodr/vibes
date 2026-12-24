@@ -393,14 +393,12 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
           if (activePainterly) {
             renderer.getDrawingBufferSize(drawSizeVec);
             if (drawSizeVec.x >= 2 && drawSizeVec.y >= 2) activePainterly.setSize(drawSizeVec.x, drawSizeVec.y);
-            renderer.setMRT(activePainterly.mrtNode);
             renderer.setRenderTarget(activePainterly.sceneTarget);
           }
           try {
             await renderer.compileAsync(scene, camera);
           } finally {
             if (activePainterly) {
-              renderer.setMRT(null);
               renderer.setRenderTarget(null);
             }
             camera.layers.mask = prevCamMask;
