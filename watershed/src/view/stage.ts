@@ -750,7 +750,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       scene.userData.firstWater?.();
       if (scene.userData.firstWater) return;
       scene.userData.clearSites?.();
-      allocated?.scan();
+      // During the arrival prepare() scans, in steps, once every plant is in place.
+      if (startup === "ready" || (startup === "idle" && !fly)) allocated?.scan();
       refit?.();
       if (groundAt) {
         const d = camera.position.distanceTo(controls.target);

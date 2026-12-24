@@ -1,6 +1,6 @@
 // Pure TypedArray builder for outer mountain ranges (zero Three.js WebGPU dependency).
 // Runs in ranges.worker.ts during live cold load, or inline via generator in study mode.
-import { clamp, smoothstep } from "three/src/math/MathUtils.js";
+import { clamp, lerp, smoothstep } from "three/src/math/MathUtils.js";
 import { pad } from "../reach/domain.ts";
 import type { Outlet } from "../reach/outfalls.ts";
 import { buildRangesBuckets, type CompactedBucketData } from "../engine/buckets.ts";
@@ -8,6 +8,7 @@ import { basinRim, type Rim } from "./basinRim.ts";
 import { riverbedMask, throat, valleyFloor } from "./downstreamFloor.ts";
 import { horizon } from "./horizon.ts";
 import { soilPalette } from "./materials.ts";
+import { plantOutskirts, type Outskirts } from "./outskirts.ts";
 import { secureRim } from "./rimSafety.ts";
 import { subdivide } from "./subdivide.ts";
 import { adoptRivers, coverAt, surveyed, surveyMouths, type Rivers } from "./threads.ts";
@@ -53,6 +54,7 @@ export interface RangesBuildOutput {
   // For the water: how far each margin cell lies from a river, and which rivers are dry.
   banks?: Float32Array;
   washes?: Uint8Array;
+  plants?: Outskirts;
 }
 
 function computeIndexedVertexNormals(pos: Float32Array, indices: Uint16Array | Uint32Array, vertexCount: number): Float32Array {
@@ -88,6 +90,20 @@ function computeIndexedVertexNormals(pos: Float32Array, indices: Uint16Array | U
 }
 
 export interface Ring { d: number; side: number; start: number }
+
+/** Height of the built surface at a point past the map, read from its rings. */
+export function surfaceAt(rings: Ring[], half: number, pos: ArrayLike<number>, x: number, z: number) {
+  const d = Math.max(Math.abs(x), Math.abs(z)) - half, scale = 1 / (half + d);
+  let k = 0;
+  while (k < rings.length - 2 && rings[k + 1].d <= d) k++;
+  const on = ({ start, side }: Ring) => {
+    const right = x * scale, down = z * scale;
+    const a = down <= -1 + 1e-9 ? right : right >= 1 - 1e-9 ? 2 + down : down >= 1 - 1e-9 ? 4 - right : 6 - down;
+    const j = (a + 1) / 2 * side, i = Math.floor(j + 1e-6), t = Math.max(0, j - i);
+    return lerp(pos[3 * (start + i % (4 * side)) + 1], pos[3 * (start + (i + 1) % (4 * side)) + 1], t);
+  };
+  return lerp(on(rings[k]), on(rings[k + 1]), clamp((d - rings[k].d) / (rings[k + 1].d - rings[k].d), 0, 1));
+}
 
 // Square rings share the exact vertex spacing of the outermost playable row.
 // As a ring widens, keep its perimeter spacing close to its radial
@@ -374,6 +390,8 @@ export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void
     bucketData,
     banks: survey?.banks,
     washes: survey?.washes,
+    plants: outerBed && outlets && cell === 1
+      ? plantOutskirts(key, basin, outlets, (x, z) => surfaceAt(rings, half, finalPos, x, z)) : undefined,
   };
 }
 

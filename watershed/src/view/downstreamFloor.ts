@@ -8,7 +8,7 @@ import { cellAt, coverAt, mouthsOf, stride, surveyed, type Mouth } from "./threa
 const edge = (width - 1) / 2;
 const half = (size - 1) / 2;
 
-type Channel = { axis: number; width: number; deep: number };
+type Channel = { axis: number; width: number; deep: number; later?: boolean };
 type Course = {
   channels: Mouth[];
   middle: number; phase: number; joined: boolean; long: boolean;
@@ -54,7 +54,7 @@ export function channelAt(o: Outlet, k: number, d: number): Channel {
   // A narrow brook still needs a bed that shows its gravel.
   const deep = mouth.depth > 0 ? lerp(Math.max(mouth.depth, 0.55 / mouth.radius), 1.8, smoothstep(d, 0, 52))
     : lerp(mouth.depth, full, smoothstep(d, merge * 0.7, merge * 1.1));
-  return { axis, width, deep };
+  return { axis, width, deep, later: mouth.later };
 }
 const fallAt = (o: Outlet, d: number) => 0.024 * Math.min(d, 60) + Math.max(0, o.level - 3) * smoothstep(d, 0, course(o).drop);
 
@@ -128,7 +128,7 @@ export function valleyFloor(outlets: Outlet[], x: number, z: number, height: num
     const shore = wobble(along, d);
     const bankScale = 0.9 + 0.075 * shore;
     let lo = Infinity, hi = -Infinity;
-    let bank = Infinity, across = 0, width = 1, deep = 1.8;
+    let bank = Infinity, across = 0, width = 1, deep = 1.8, later: boolean | undefined;
     const chCount = co.channels.length;
     for (let k = 0; k < chCount; k++) {
       const c = channelAt(o, k, d);
@@ -138,7 +138,7 @@ export function valleyFloor(outlets: Outlet[], x: number, z: number, height: num
       if (cHi > hi) hi = cHi;
       const dx = Math.abs(along - c.axis);
       const b = dx - c.width * bankScale;
-      if (b < bank) { bank = b; across = dx; width = c.width; deep = c.deep; }
+      if (b < bank) { bank = b; across = dx; width = c.width; deep = c.deep; later = c.later; }
     }
     const t = smoothstep(d, 2, 22), wide = smoothstep(d, 0, 4), first = o.first - half, last = o.last - half;
     lo = Math.min(lerp(first, lo, t), lerp(first, Math.min(first, lo + 5), wide));
@@ -151,7 +151,8 @@ export function valleyFloor(outlets: Outlet[], x: number, z: number, height: num
     const level = o.level - fall;
     // Record the resting waterline only within the rendered strip. The
     // smoothed floor will decide which shelves and islands sit above it.
-    if (bedLevel && beside <= 0 && d <= end + 10) bedLevel[index] = Math.max(bedLevel[index], level + (deep < 0 && bank < 0 ? 0.6 : 0));
+    // A bed still waiting for its river keeps its grass.
+    if (bedLevel && !later && beside <= 0 && d <= end + 10) bedLevel[index] = Math.max(bedLevel[index], level + (deep < 0 && bank < 0 ? 0.6 : 0));
     if (bank < 7 && bank > -12 && d < end + 8) banks[index] = 1;
     // Dry ground stands above the sheet wherever the sheet passes under it.
     const cover = (1 - smoothstep(beside, 0, 18)) * (1 - smoothstep(d, end + 4, end + 35));
@@ -191,11 +192,11 @@ export function throat(outlets: Outlet[], bed: Float32Array) {
   const drawn = { height: 0, channel: 0 };
   // Boxes around short stretches of each river, so a cell only measures the
   // stretches that could be nearest.
-  const stretches = (survey?.threads ?? []).flatMap(({ outlet, path }) => {
+  const stretches = (survey?.threads ?? []).flatMap(({ outlet, path, later }) => {
     const parts = [];
     for (let from = 0; from + stride < path.length; from += 6 * stride) {
       const to = Math.min(path.length - stride, from + 6 * stride);
-      const box = { outlet, path, from, to, u0: Infinity, u1: -Infinity, v0: Infinity, v1: -Infinity, wide: 0 };
+      const box = { outlet, later, path, from, to, u0: Infinity, u1: -Infinity, v0: Infinity, v1: -Infinity, wide: 0 };
       for (let k = from; k <= to; k += stride) {
         box.u0 = Math.min(box.u0, path[k]); box.u1 = Math.max(box.u1, path[k]);
         box.v0 = Math.min(box.v0, path[k + 1]); box.v1 = Math.max(box.v1, path[k + 1]);
@@ -209,8 +210,8 @@ export function throat(outlets: Outlet[], bed: Float32Array) {
     const u = x + half, v = z + half;
     const d = Math.max(Math.abs(x), Math.abs(z)) - half;
     const i = cellAt(u, v), out = d - pad;
-    let bank = Infinity, level = 0, deep = 1, shore = 0;
-    for (const { outlet, path, from, to, u0, u1, v0, v1, wide } of stretches) {
+    let bank = Infinity, level = 0, deep = 1, shore = 0, grassy: boolean | undefined;
+    for (const { outlet, later, path, from, to, u0, u1, v0, v1, wide } of stretches) {
       if (Math.hypot(Math.max(0, u0 - u, u - u1), Math.max(0, v0 - v, v - v1)) - 1.02 * wide >= Math.min(bank, 80)) continue;
       const own = wobble(outlet ? (outlet.side < 2 ? z : x) : x + z, out);
       for (let k = from + stride; k <= to; k += stride) {
@@ -218,7 +219,7 @@ export function throat(outlets: Outlet[], bed: Float32Array) {
         const t = clamp(((u - path[a]) * dx + (v - path[a + 1]) * dz) / Math.max(1e-6, dx * dx + dz * dz), 0, 1);
         const b = Math.hypot(u - path[a] - t * dx, v - path[a + 1] - t * dz) - path[k + 3] * (0.9 + 0.075 * own);
         if (b >= bank) continue;
-        bank = b; shore = own;
+        bank = b; shore = own; grassy = later;
         level = lerp(path[a + 2], path[k + 2], t);
         deep = lerp(path[a + 4], path[k + 4], t);
       }
@@ -243,7 +244,7 @@ export function throat(outlets: Outlet[], bed: Float32Array) {
       survey.banks[i] = bank;
       survey.washes[i] = +(deep < 0);
     }
-    drawn.channel = 1 - smoothstep(bank, 0, 2.2);
+    drawn.channel = grassy ? 0 : 1 - smoothstep(bank, 0, 2.2);
     // A flood runs straight on over low ground, so keep to the solver's floor
     // there and let the hills take over at an uneven distance.
     dry = lerp(dry, Math.min(dry, floor), smoothstep(land - bed[i], -1.5, 0) * (1 - rising(x, z, d)));

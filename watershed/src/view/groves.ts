@@ -1,7 +1,8 @@
 import { surfaces } from "./scene.ts";
 import { habitat } from "./topsoil.ts";
 import { detailed, mode } from "./studyMode.ts";
-import { woodlandAsync, treeLimit } from "./woodland.ts";
+import { borderLimit, woodlandAsync, treeLimit } from "./woodland.ts";
+import { outskirtsLimit, planted, type Outskirts } from "./outskirts.ts";
 import * as THREE from "three/webgpu";
 import { attribute, positionLocal, texture, varying, vec3, float } from "three/tsl";
 import type { Rect } from "../terrain.ts";
@@ -137,6 +138,51 @@ function tree(low = false, lod = false) {
   return geometry;
 }
 
+const evergreen = new THREE.Color(basin ? "#364e35" : "#1d5544");
+const sunlit = new THREE.Color(basin ? "#91a758" : "#678855");
+const leaf = new THREE.Color(basin ? "#728156" : "#688451");
+const dry = new THREE.Color(basin ? "#cfb883" : "#abaf59");
+
+/** The stands past the border, once the land there is built. Where the
+ *  graphics card culls, they join the valley's own and need no draws of
+ *  their own. Elsewhere nothing thins them, so they come back as separate
+ *  meshes of the coarser shape. */
+function outskirts(mesh: THREE.InstancedMesh, brush: THREE.InstancedMesh, indices: number[], thickets: number[]) {
+  const pose = new THREE.Object3D(), color = new THREE.Color();
+  return ({ trees: far, scrub }: Outskirts, culled: boolean) => {
+    const apart: THREE.InstancedMesh[] = [];
+    for (const [own, places, rows, from, to] of [[mesh, indices, far, evergreen, sunlit], [brush, thickets, scrub, leaf, dry]] as const) {
+      const more = rows.length / planted;
+      if (!more) continue;
+      // Culling trims the spare places, so join only before it starts.
+      const joins = culled && own.count + more <= own.instanceMatrix.count;
+      const plants = joins ? own : new THREE.InstancedMesh(own.userData.lodGeometry as THREE.BufferGeometry ?? own.geometry, own.material, more);
+      const first = joins ? own.count : 0;
+      for (let i = 0; i < more; i++) {
+        const [x, y, z, wide, tall, long, rx, ry, rz, tint] = rows.subarray(i * planted, (i + 1) * planted);
+        pose.position.set(x, y, z);
+        pose.scale.set(wide, tall, long);
+        pose.rotation.set(rx, ry, rz);
+        pose.updateMatrix();
+        plants.setMatrixAt(first + i, pose.matrix);
+        plants.setColorAt(first + i, color.copy(from).lerp(to, tint));
+        if (joins) places[first + i] = -1;
+      }
+      if (joins) {
+        own.count += more;
+        own.boundingSphere = null;
+        own.instanceMatrix.needsUpdate = own.instanceColor!.needsUpdate = true;
+        continue;
+      }
+      plants.name = own.name;
+      plants.receiveShadow = true;
+      plants.castShadow = own.castShadow;
+      apart.push(plants);
+    }
+    return apart;
+  };
+}
+
 export function* grovesFromCache(
   n: number,
   data: { trees: InstancedBatchData; scrub: InstancedBatchData; canopy: Uint8Array },
@@ -161,7 +207,7 @@ export function* grovesFromCache(
       .mul(movement.mul(1.2).add(.48)).mul(storm.mul(-.65).add(1)));
 
   const treeCount = data.trees.ids.length;
-  const mesh = new THREE.InstancedMesh(tree(), material, Math.max(1, treeCount));
+  const mesh = new THREE.InstancedMesh(tree(), material, treeCount + outskirtsLimit.trees);
   mesh.name = "Standing trees";
   if (detailed && mode !== "stone") {
     mesh.userData.lodGeometry = tree(false, true);
@@ -170,15 +216,19 @@ export function* grovesFromCache(
   }
   (mesh.instanceMatrix.array as Float32Array).set(data.trees.matrices);
   mesh.instanceMatrix.needsUpdate = true;
-  mesh.instanceColor = new THREE.InstancedBufferAttribute(treeCount ? data.trees.colors.slice() : new Float32Array(3), 3);
+  mesh.count = treeCount;
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * mesh.instanceMatrix.count), 3);
+  (mesh.instanceColor.array as Float32Array).set(data.trees.colors);
   mesh.instanceColor.needsUpdate = true;
 
   const scrubCount = data.scrub.ids.length;
-  const brush = new THREE.InstancedMesh(tree(true), material, Math.max(1, scrubCount));
+  const brush = new THREE.InstancedMesh(tree(true), material, scrubCount + outskirtsLimit.scrub);
   brush.name = "Scrub";
   (brush.instanceMatrix.array as Float32Array).set(data.scrub.matrices);
   brush.instanceMatrix.needsUpdate = true;
-  brush.instanceColor = new THREE.InstancedBufferAttribute(scrubCount ? data.scrub.colors.slice() : new Float32Array(3), 3);
+  brush.count = scrubCount;
+  brush.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * brush.instanceMatrix.count), 3);
+  (brush.instanceColor.array as Float32Array).set(data.scrub.colors);
   brush.instanceColor.needsUpdate = true;
   yield;
 
@@ -190,6 +240,7 @@ export function* grovesFromCache(
   return {
     mesh, brush,
     treeIds, scrubIds,
+    beyond: outskirts(mesh, brush, treeIds, scrubIds),
     patch(rect: Rect) {
       const before = mesh.count;
       trees.patch(rect);
@@ -222,7 +273,7 @@ export function* grovesAsync(n: number, cell: number, heights: Float32Array, dep
     .mul(spray.r).mul(daylight.mul(sunshine).mul(movement.mul(2.7).add(1.6)).add(.24))
     .add(attribute("color", "vec3").mul(spray.r).mul(vec3(.025, .039, .023))
       .mul(movement.mul(1.2).add(.48)).mul(storm.mul(-.65).add(1)));
-  const mesh = new THREE.InstancedMesh(tree(), material, treeLimit(basin));
+  const mesh = new THREE.InstancedMesh(tree(), material, treeLimit(basin) + borderLimit + outskirtsLimit.trees);
   mesh.name = "Standing trees";
   if (detailed && mode !== "stone") {
     mesh.userData.lodGeometry = tree(false, true);
@@ -231,8 +282,6 @@ export function* grovesAsync(n: number, cell: number, heights: Float32Array, dep
   }
   yield;
   const indices: number[] = [];
-  const evergreen = new THREE.Color(basin ? "#364e35" : "#1d5544");
-  const sunlit = new THREE.Color(basin ? "#91a758" : "#678855");
   const pose = new THREE.Object3D(), color = new THREE.Color();
   const half = (n - 1) / 2;
   const random = yield* woodlandAsync(key, basin, n, cell, heights, depth, distance, surface,
@@ -248,18 +297,17 @@ export function* grovesAsync(n: number, cell: number, heights: Float32Array, dep
   yield;
   // Patches of low riparian scrub. Follow soil height above the initial
   // river and leave the open dry benches and freshly edited soil clear.
-  const brush = new THREE.InstancedMesh(tree(true), material, basin ? 2550 : 1500);
+  const most = basin ? 2550 : 1500;
+  const brush = new THREE.InstancedMesh(tree(true), material, most + outskirtsLimit.scrub);
   brush.name = "Scrub";
   const thickets: number[] = [];
-  const leaf = new THREE.Color(basin ? "#728156" : "#688451");
-  const dry = new THREE.Color(basin ? "#cfb883" : "#abaf59");
-  for (let j = 0; j < 1450 && thickets.length < brush.instanceMatrix.count; j++) {
+  for (let j = 0; j < 1450 && thickets.length < most; j++) {
     if (j && j % 200 === 0) yield;
     const x = 8 + Math.floor(random() * (n - 16)), y = 8 + Math.floor(random() * (n - 16));
     const center = y * n + x;
     if (!Number.isFinite(distance[center]) || heights[center] - surface[center] > 3.8) continue;
     const size = 0.45 + random() * 0.55;
-    for (let k = 0; k < 19 && thickets.length < brush.instanceMatrix.count; k++) {
+    for (let k = 0; k < 19 && thickets.length < most; k++) {
       const reach = Math.sqrt(k) * (0.27 + 0.9 * random());
       const u = x + (random() * 2 - 1) * reach, v = y + (random() * 2 - 1) * reach;
       const i = Math.round(v) * n + Math.round(u);
@@ -287,6 +335,7 @@ export function* grovesAsync(n: number, cell: number, heights: Float32Array, dep
   return {
     mesh, brush,
     treeIds: indices, scrubIds: thickets,
+    beyond: outskirts(mesh, brush, indices, thickets),
     patch(rect: Rect) {
       const before = mesh.count;
       trees.patch(rect);

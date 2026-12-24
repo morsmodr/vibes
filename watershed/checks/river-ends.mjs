@@ -4,10 +4,11 @@ import { readFileSync } from "node:fs";
 import { at, face, pad, width, sides } from "../src/reach/domain.ts";
 import { kernel } from "../src/reach/kernel.ts";
 import { outfalls } from "../src/reach/outfalls.ts";
+import { packReach, reachFrame } from "../src/reach/frame.ts";
 import { couple } from "../src/reach/year.ts";
 import { withSurveyKernel } from "../src/sim.ts";
 import { extendWater, riverbedMask, throat, valleyFloor } from "../src/view/downstream.ts";
-import { coverAt, mouthsOf, settleMouths, stride, surveyed, surveyMouths } from "../src/view/threads.ts";
+import { coverAt, leaving, mouthsOf, stride, surveyed } from "../src/view/threads.ts";
 import { horizon } from "../src/view/horizon.ts";
 import { seededRandom } from "../src/random.ts";
 import { gridGeometry } from "../src/view/grid.ts";
@@ -19,6 +20,7 @@ const wasm = new WebAssembly.Module(readFileSync(new URL("../src/reach/pipes.was
 function unfolded(id, position, index, count) {
   for (let i = 0; i < count; i += 3) {
     const a = index[i], b = index[i + 1], c = index[i + 2];
+    if (a === b && b === c) continue; // never seen, so folded up
     const dx = position.getX(b) - position.getX(a), dz = position.getZ(b) - position.getZ(a);
     const area = dz * (position.getX(c) - position.getX(a)) - dx * (position.getZ(c) - position.getZ(a));
     assert(area > 0, id + " folded water triangle " + i);
@@ -27,7 +29,7 @@ function unfolded(id, position, index, count) {
 
 // The sixteen cells between the last playable row and the outer controls. The
 // land drawn there is not the solver's floor, so hold the two together.
-function margin(id, seed, sim, outlets) {
+function margin(id, seed, sim, outlets, river) {
   const bed = sim.terrain, half = 127.5, basin = id.startsWith("b");
   const random = seededRandom(seed ^ 0x82af99);
   random();
@@ -36,10 +38,9 @@ function margin(id, seed, sim, outlets) {
   const inner = new Float32Array(256 * 256);
   for (let j = 0; j < 256; j++) inner.set(bed.subarray(at(0, j), at(0, j) + 256), 256 * j);
   const { ridgeHeight } = horizon({ key: seed, basin, bearing, balance, warmth: random() }, inner, 256, inner);
-  // The game builds the sheet before it knows the rivers, then moves it.
-  surveyMouths(outlets, bed);
+  // The game builds the sheet before the land it lies on.
   const grid = gridGeometry(width, 1), early = extendWater(grid, outlets);
-  early(sim.depth);
+  early(river);
   const survey = surveyed(outlets), carve = throat(outlets, bed);
   const land = new Float32Array(width ** 2), drawn = new Float32Array(width ** 2);
   for (let v = -pad; v < 256 + pad; v++) for (let u = -pad; u < 256 + pad; u++) {
@@ -49,13 +50,38 @@ function margin(id, seed, sim, outlets) {
   }
   assert(drawn.every(Number.isFinite), id + " broken margin");
   survey.drawn = (x, z) => drawn[at(Math.min(255 + pad, Math.max(-pad, Math.round(x + half))), Math.min(255 + pad, Math.max(-pad, Math.round(z + half))))];
-  early(sim.depth);
+  early(river);
   if (survey.finished) for (const _ of survey.finished());
   const { position } = grid.attributes;
   assert(position.array.every(Number.isFinite), id + " broken sheet");
   unfolded(id, position, grid.index.array, grid.index.count - 6 * (width - 1) ** 2);
   // Every river keeps an open bed all the way out.
-  for (const { path } of survey.threads) {
+  const { array: source } = grid.attributes.sourceCell, faces = grid.index.array;
+  // The highest sheet drawn past the map over a point, fed by one cell.
+  const sheet = (x, z, cell) => {
+    let top = -Infinity;
+    for (let i = 0; i < grid.index.count - 6 * (width - 1) ** 2; i += 3) {
+      const [a, b, c] = faces.subarray(i, i + 3);
+      if (a === b) continue;
+      if (source[2 * a] !== cell || source[2 * b] !== cell || source[2 * c] !== cell) continue;
+      const [ax, az, bx, bz, cx, cz] = [a, b, c].flatMap((v) => [position.getX(v), position.getZ(v)]);
+      const all = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+      const p = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / all, q = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / all;
+      if (p < -1e-3 || q < -1e-3 || p + q > 1.001) continue;
+      if (p * source[2 * a + 1] + q * source[2 * b + 1] + (1 - p - q) * source[2 * c + 1] > 0.9) continue;
+      top = Math.max(top, bed[cell] + river[cell] + p * position.getY(a) + q * position.getY(b) + (1 - p - q) * position.getY(c));
+    }
+    return top;
+  };
+  for (const { path, outlet, sinks, head } of survey.threads) {
+    assert(outlets.includes(outlet), id + " river stops at the border at " + path.subarray(0, 2));
+    // One that sinks in the solver is drawn on to the controls and past them.
+    // Its first rows still fade in over the solver's own water.
+    if (head !== undefined) for (let k = Math.max(sinks, 5) * stride; k < path.length; k += stride) {
+      const [x, z, level] = path.subarray(k, k + stride), top = sheet(x - half, z - half, outlet.control);
+      assert(Math.abs(top - level) < 0.25, id + " no water in the river at " + [x, z] + ": " + top + " for " + level);
+      assert(drawn[at(Math.round(x), Math.round(z))] < top + 0.1, id + " river under the ground at " + [x, z]);
+    }
     for (let k = 0; k < path.length; k += stride) {
       const [x, z, level, , deep] = path.subarray(k, k + stride);
       assert(Number.isFinite(level), id + " broken river");
@@ -63,10 +89,20 @@ function margin(id, seed, sim, outlets) {
       if (deep > 0 && k > 2 * stride) assert(drawn[at(Math.round(x), Math.round(z))] < level + 0.1 + 0.5 * Math.max(0, path[k - stride + 2] - level), id + " blocked river at " + [x, z]);
     }
   }
-  for (const o of outlets) for (const m of mouthsOf(o)) {
+  for (const side of sides) for (let j = 0; j < 256;) {
+    let from = j, deep = 0;
+    for (; j < 256 && river[face(side, j)] > 0.06; j++) deep = Math.max(deep, river[face(side, j)]);
+    if (from === j) { j++; continue; }
+    if (deep < 0.12) continue;
+    const [u, v] = [face(side, from), face(side, j - 1)].map((i) => [i % width - pad, Math.floor(i / width) - pad]);
+    assert(survey.threads.some(({ path: [x, z, , , d] }) => d > 0 && x >= u[0] - 1 && x <= v[0] + 1 && z >= u[1] - 1 && z <= v[1] + 1),
+      id + " river without a course at " + u);
+  }
+  const drawnOn = new Set(survey.threads.filter((t) => t.head !== undefined).map((t) => t.outlet));
+  for (const o of outlets) for (const m of drawnOn.has(o) ? [] : mouthsOf(o)) {
     let wet = 0;
     for (let j = Math.floor(m.center - m.radius - 1); j <= m.center + m.radius + 1; j++)
-      if (j >= 0 && j < 256) wet = Math.max(wet, sim.depth[face(o.side, j, pad)]);
+      if (j >= 0 && j < 256) wet = Math.max(wet, river[face(o.side, j, pad)]);
     assert(m.depth < 0 || wet > 0.06, id + " mouth away from its water at " + m.center);
     // The sheet opens to the whole channel, even through a narrower gap.
     let from = Infinity, to = -Infinity;
@@ -135,9 +171,12 @@ function check(id) {
   const original = year.natural;
   const { sim: { reach } } = couple(year, undefined, kernel(wasm));
   const { sim } = reach;
-  const outlets = outfalls(reach);
-  surveyMouths(outlets, sim.terrain);
-  settleMouths(outlets, sim.depth);
+  // The rivers as they are drawn: thin running water is shown a little deeper
+  // than the solver has it, and the solver's depth hid that some never left.
+  const { outlets } = leaving(reach);
+  const frame = reachFrame();
+  packReach(sim, frame.depth.buffer);
+  const sunk = new Set(surveyed(outlets).threads.filter((t) => t.head !== undefined).map((t) => t.outlet));
   const pools = [];
   for (const { index } of sim.springs) {
     const x = index % width, z = Math.floor(index / width);
@@ -166,10 +205,17 @@ function check(id) {
   unfolded(id, position, fixed, prefix);
   assert.equal(position.count, sourceCell.count);
   assert(position.array.every(Number.isFinite));
+  const solved = outfalls(reach);
   for (const o of outlets) {
-    assert(reach.lips.some(l => l.index === o.control && l.side === o.side && l.crest < o.level));
-    assert(fixed.includes(o.control));
-    assert(fixed.includes(face(o.side, o.first, pad)));
+    if (!sunk.has(o)) {
+      // The solver holds water back where its edge has no weir. A river drawn
+      // on from there is none of its outfalls.
+      const known = solved.some(s => s.side === o.side && s.controls.some(c => o.controls.includes(c)));
+      assert(sim.depth[o.control] > 0.06, id + " outlet on dry ground " + o.control);
+      assert(!known || reach.lips.some(l => l.index === o.control && l.side === o.side), id + " outlet without a weir " + o.control);
+      assert(fixed.includes(o.control));
+      assert(fixed.includes(face(o.side, o.first, pad)));
+    }
     // A full row switching to the same source at the same distance
     // painted a straight depth break even in a single unbranched river.
     const along = i => (o.side < 2 ? position.getX(i) : position.getZ(i)) * (o.side % 2 ? 1 : -1);
@@ -180,7 +226,7 @@ function check(id) {
     assert(Math.max(...row) > Math.min(...row), id + " straight transition to shared depth");
     // Each permanent mouth must carry its gravel through the six-unit
     // fade of the simulated sheet, even with a dry divide or a tall hill.
-    for (const { center, depth } of mouthsOf(o)) {
+    for (const { center, depth, later } of mouthsOf(o)) {
       if (depth < 0) continue; // a dry wash
       const bank = new Uint8Array(1);
       const level = new Float32Array(1);
@@ -193,7 +239,8 @@ function check(id) {
         assert.equal(floor, valleyFloor(outlets, x, z, 22, bank, 0), "material changed the bed");
         // A narrow brook has a shallow bed, so its gravel may fall just short of full.
         const gravel = riverbedMask(level[0], floor);
-        assert(distance ? gravel > 0.95 : gravel === 0, id + " discontinuous bed at " + distance);
+        // The bed of a river still on its way keeps its grass until it comes.
+        assert(distance && !later ? gravel > 0.95 : gravel === 0, id + " discontinuous bed at " + distance);
         assert.equal(riverbedMask(level[0], o.level + 1), 0, "wet hill above outlet");
       }
     }
@@ -266,8 +313,10 @@ function check(id) {
       assert(open, "closed river at distance " + d);
     }
   }
-  console.log(id, "wet cells near springs", pools, "outlet sides", outlets.map(o => o.side), "margin", margin(id, seed, sim, outlets));
+  console.log(id, "wet cells near springs", pools, "outlet sides", outlets.map(o => o.side), "margin", margin(id, seed, sim, outlets, frame.river));
 }
 for (const id of process.argv.length > 2 ? process.argv.slice(2) :
   ["b42", "a42", "b3", "a9", "b5", "a5", "b777", "a777", "b913", "a913",
-  "b7668520166", "a20280203", "a20280422", "a20280125"]) check(id);
+  "b7668520166", "a20280203", "a20280422", "a20280125",
+  // Rivers that cross as a film, and rivers that sink before the controls.
+  "a91943", "b205907", "a20280623", "b126717"]) check(id);

@@ -172,7 +172,9 @@ export function scatter(mesh: THREE.InstancedMesh, indices: number[], n: number)
   mesh.receiveShadow = mesh.castShadow = true;
   function patch(rect: Rect) {
     for (let j = mesh.count - 1; j >= 0; j--) {
-      const i = indices[j], x = i % n - rect.x0, y = Math.floor(i / n) - rect.y0;
+      const i = indices[j];
+      if (i < 0) continue; // past the border
+      const x = i % n - rect.x0, y = Math.floor(i / n) - rect.y0;
       if (x < -1 || y < -1 || x > rect.w || y > rect.h) continue;
       // Disc-shaped edits and planting beds leave their corners intact.
       // Vary the last half-cell to break up a hard line of surviving scrub.

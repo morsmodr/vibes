@@ -143,11 +143,11 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       refreshLight(all);
       yield;
       if (surveySampler) yield* surveySampler.build();
-      yield* ranges.build(!study);
+      yield* ranges.build();
     } else {
       // Offload outer mountain range geometry & spatial indexing to ranges.worker.ts
       // immediately after the 256² inner color grid is populated, without blocking finish().
-      scene.userData.rangesReady = ranges.startWorker();
+      scene.userData.rangesReady = ranges.startWorker().then(plantBeyond);
       yield;
       refreshLight(all);
       yield;
@@ -175,6 +175,14 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       colors: inst.instanceColor ? (inst.instanceColor.array as Float32Array).slice(0, count * 3) : new Float32Array(count * 3),
       ids: Int32Array.from(ids.slice(0, count)),
     };
+  }
+  // Whichever comes last, the outer land or the valley's own stands.
+  let beyond = false;
+  function plantBeyond() {
+    if (beyond || !trees || !ranges.plants) return;
+    beyond = true;
+    const stands = trees.beyond(ranges.plants, !!allocation);
+    if (stands.length) scene.add(...stands);
   }
   function* finish(waterDepth: Float32Array) {
     launchLandTiles();
@@ -242,6 +250,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       );
     }
     scene.add(stones.mesh, trees.mesh, trees.brush);
+    plantBeyond();
     const debris = stones.mesh;
     scene.userData.footprintsApi = footprints;
     scene.userData.footprintsMeshes = { trees: stand.mesh, brush: stand.brush, debris };
@@ -287,10 +296,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       // while using 8 ms on fast 60 fps devices so cold load stays both fast and jank-free.
       const budget = dt > 22 ? 4 : 8;
       const until = now + budget;
-      for (let step = work.next(); !step.done; step = work.next()) {
-        // Give the worker's first water a turn. Continuations of a yield
-        // can run ahead of its message.
-        if (step.value === "wait") { setTimeout(advance, 2); return; }
+      while (!work.next().done) {
         if (!study && performance.now() >= until) {
           if (typeof document !== "undefined" && document.hidden) setTimeout(advance, 0);
           else requestAnimationFrame(advance);

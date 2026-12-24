@@ -4,7 +4,7 @@ import { width } from "../../reach/domain.ts";
 import { prepare, advance, start } from "../../reach/season.ts";
 import { resolve } from "../../reach/calendar.ts";
 import { action } from "../../reach/plan.ts";
-import { outfalls } from "../../reach/outfalls.ts";
+import { leaving } from "../threads.ts";
 import { loadKernels } from "../../reach/kernel.ts";
 import { packReach, reachFrame } from "../../reach/frame.ts";
 import { withTerrainSnapshot } from "../../terrain.ts";
@@ -28,7 +28,7 @@ self.onmessage = async ({data: seed}:MessageEvent<number>) => {
       return {game:run.game,buffer:frame.depth.buffer,step:run.played};
     };
     self.postMessage({type:"land",original,mesh,outer:sim.reach.sim.terrain.slice(),terrain:run.bed,
-      outlets:outfalls(sim.reach),site,plan,phases:run.phases,initial:snapshot()});
+      ...leaving(sim.reach),site,plan,phases:run.phases,initial:snapshot()});
     const still = reachFrame(frame.depth.buffer.slice(0));
     if(!start(run,plan)) throw Error("Invalid film plan");
     const [first,last]=bounds(basin);
