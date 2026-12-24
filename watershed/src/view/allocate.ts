@@ -239,7 +239,9 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
       If(shown, () => {
         if (to1 && counter1) {
           const dist = max(c.sub(view.eye).length(), float(1));
-          const lodThreshold = select(view.lossless.equal(uint(1)), float(lodPxCin), float(lodPxPerf));
+          // Stands past the border are scenery. They change over nearer the camera.
+          const beyond = max(c.x.abs(), c.z.abs()).greaterThan(128);
+          const lodThreshold = select(view.lossless.equal(uint(1)), float(lodPxCin), select(beyond, float(3 * lodPxPerf), float(lodPxPerf)));
           const useLod0 = view.full.equal(uint(1))
             .or(lodThreshold.lessThanEqual(float(0)))
             .or(r.mul(view.pixels).greaterThanEqual(dist.mul(lodThreshold)));

@@ -23,7 +23,9 @@ export function lightPalette(basin: boolean) {
 
 // A small table of slope and altitude samples in the survey, evaluated
 // per vertex with the local curvature on the playable mesh.
-export function soilPalette(basin: boolean) {
+/** `snowy` paints Alpine snow by height alone, for the flyover while the valley
+ *  loads. The ground's own shader lays its snow in patches over bare fell. */
+export function soilPalette(basin: boolean, snowy = true) {
   const color = (hex: number) => {
     function channel(n: number) {
       const c = (n & 255) / 255;
@@ -36,7 +38,7 @@ export function soilPalette(basin: boolean) {
   const forest = color(basin ? 0x85514a : 0x245846);
   const stone = color(basin ? 0x865352 : 0x677777);
   const scree = color(basin ? 0xbb7c63 : 0x918d82);
-  const snow = color(basin ? 0xd9a471 : 0xe1e7e1);
+  const upper = color(basin ? 0xd9a471 : 0x85877a), snow = color(0xe1e7e1);
   const smooth = (x: number, a: number, b: number) => {
     const t = Math.max(0, Math.min(1, (x-a)/(b-a)));
     return t*t*(3-2*t);
@@ -53,7 +55,8 @@ export function soilPalette(basin: boolean) {
     mix(c, forest, smooth(height + slope*4, 9, 23));
     mix(c, stone, smooth(slope, .59, 1.4));
     mix(c, scree, smooth(height, 25, 47)*.7);
-    mix(c, snow, smooth(height - slope*(basin ? 2.6 : 5.2), 29, 48));
+    mix(c, upper, smooth(height - slope*(basin ? 2.6 : 5.2), 29, 48));
+    if (snowy && !basin) mix(c, snow, smooth(height - slope*9, 44, 56));
     const exposure = 1 - .26 * Math.max(-.6, Math.min(1, hollow));
     c.r *= exposure; c.g *= exposure; c.b *= exposure;
   };

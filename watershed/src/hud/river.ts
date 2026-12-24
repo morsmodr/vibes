@@ -15,6 +15,7 @@ export function riverHud(
   begin: () => void,
   inspect: (x: number, y: number) => void,
   onSwitchGraphics?: (next: Quality, saved: boolean) => void,
+  getActiveQuality?: () => Quality,
 ) {
   const title = m.daily ? "Year " + m.daily.year + (retry ? " · Retry" : "") : "Practice · " + m.level.seed;
   root.innerHTML = `
@@ -84,7 +85,7 @@ export function riverHud(
     day,
     () => active || playing,
     () => {},
-    { onSwitchGraphics },
+    { onSwitchGraphics, getActiveQuality },
   );
   function showGuide() {
     if (guide) return set("prompt", guide);

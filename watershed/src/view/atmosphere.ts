@@ -5,7 +5,7 @@ import { tiles } from "./tiles.ts";
 import { basin } from "./place.ts";
 import { bearing, elevation, pitch, warmth } from "./light.ts";
 import * as THREE from "three/webgpu";
-import { cameraPosition, cameraProjectionMatrix, modelViewMatrix, vec4, varying, float, Fn, If, fog, length, mix, normalize, positionLocal, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
+import { cameraPosition, cameraProjectionMatrix, modelViewMatrix, vec4, varying, float, Fn, If, fog, length, mix, normalize, positionLocal, positionWorld, smoothstep, texture, uniform, vec2, vec3, output } from "three/tsl";
 import { createSkyDomeCache } from "../engine/sky-cache.ts";
 
 function pendingCloudMap() {
@@ -176,6 +176,16 @@ function cloudBankLayers(ray: THREE.Node<"vec3">, includeDisc: boolean) {
 
 function cloudBank(ray: THREE.Node<"vec3">) {
   return cloudBankLayers(ray, true).rgb;
+}
+
+/** Work out the haze at the corners of these surfaces and not at each pixel.
+ *  For things small on screen and drawn many over each other. */
+export function lightAir(scene: THREE.Scene, material: THREE.NodeMaterial) {
+  const air = sceneAir.get(scene);
+  if (!air) return;
+  const veil = varying(air.veil);
+  material.fog = false;
+  material.outputNode = vec4(mix(output.rgb, veil.rgb, veil.a), output.a);
 }
 
 export function atmosphere(scene: THREE.Scene, sky: THREE.Color) {

@@ -59,6 +59,21 @@ export async function compileShadows(
   const target = renderer.getRenderTarget();
   const original = scene.overrideMaterial;
   const hidden = new Map<THREE.Object3D, number>();
+  const hiddenVisible: THREE.Object3D[] = [];
+  const revealForCompile = (objects: THREE.Object3D[]) => {
+    for (const object of objects) {
+      for (let cur: THREE.Object3D | null = object; cur && cur !== scene; cur = cur.parent) {
+        if (!cur.visible) {
+          cur.visible = true;
+          hiddenVisible.push(cur);
+        }
+      }
+    }
+  };
+  const restoreVisible = () => {
+    for (const o of hiddenVisible) o.visible = false;
+    hiddenVisible.length = 0;
+  };
   interface ShadowVariant {
     key: string;
     material: THREE.Material;
@@ -90,7 +105,9 @@ export async function compileShadows(
     })._getShadowNodes;
     const rawCasters: { object: THREE.Object3D; mats: THREE.Material[] }[] = [];
     shadow.updateMatrices(sun);
-    scene.traverseVisible((object) => {
+    // Traverse all casters (including initially hidden dam stoplogs, abutments, and raised
+    // plinths) so their exact shadow depth pipelines are compiled at cold load, never on click.
+    scene.traverse((object) => {
       if (!(object instanceof THREE.Mesh || object instanceof THREE.Sprite)) return;
       hidden.set(object, object.layers.mask);
       object.layers.disableAll();
@@ -191,6 +208,7 @@ export async function compileShadows(
       for (const variant of variants.values()) {
         for (const [object] of hidden) object.layers.disableAll();
         for (const object of variant.objects) object.layers.mask = hidden.get(object)!;
+        revealForCompile(variant.objects);
         depth.positionNode = variant.position;
         depth.depthNode = variant.depth;
         depth.colorNode = variant.color ?? origColor;
@@ -205,6 +223,7 @@ export async function compileShadows(
         const compiling = renderer.compileAsync(scene, shadow.camera);
         sliceSyncMs += performance.now() - syncStart;
         await compiling;
+        restoreVisible();
         idx++;
         if (yieldFrame && idx < variants.size && sliceSyncMs >= 7) {
           renderer.setRenderTarget(target);
@@ -217,6 +236,7 @@ export async function compileShadows(
         }
       }
     } finally {
+      restoreVisible();
       depth.positionNode = origPos;
       depth.depthNode = origDepth;
       depth.colorNode = origColor;

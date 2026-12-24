@@ -64,9 +64,12 @@ export function fallingRain(scene: THREE.Scene, camera: THREE.Camera, renderer: 
     scene.add(rain);
   }
   if (study) attach();
-  else void renderer.compileAsync(rain, camera, scene).catch(error => {
-    console.warn("Falling back to first-shower compilation", error);
-  }).then(attach);
+  else {
+    const warm = (scene.userData.warmObject as ((obj: THREE.Object3D) => Promise<void>) | undefined);
+    void (warm ? warm(rain) : renderer.compileAsync(rain, camera, scene)).catch(error => {
+      console.warn("Falling back to first-shower compilation", error);
+    }).then(attach);
+  }
 
   return (dt: number, still: boolean) => {
     if (!rain.parent) return;

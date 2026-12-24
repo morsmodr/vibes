@@ -18,6 +18,7 @@ import { copyCanopyData } from "./reflection.ts";
 import { attachOpaqueShadowProxy, talus, talusAsync, talusFromCache } from "./stone.ts";
 import { ground, groundRvtBake } from "./ground.ts";
 import { filmSheet } from "./scene.ts";
+import { lightAir } from "./atmosphere.ts";
 import { createRanges } from "./ranges.ts";
 import { SHADOW_LAYER, type Allocation } from "./allocate.ts";
 import type { InstancedBatchData, ScenePrepCache } from "../engine/scenePrepCache.ts";
@@ -36,7 +37,7 @@ function gridTexture(n: number, data: Float32Array) {
   return t;
 }
 
-const soil = soilPalette(basin);
+const soil = soilPalette(basin, false);
 const { smoothstep } = THREE.MathUtils;
 
 // The worker streams a single grid for the lifetime of the stage. Keep its
@@ -109,7 +110,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     // Launch ranges.worker on the first dry() frame (separate from synchronous createLand)
     // so outer mountains build in parallel with dry() without stacking onto terrain arrival.
     if (!syncBuild) {
-      scene.userData.rangesReady = ranges.startWorker(!scene.userData.surveyFromCache);
+      scene.userData.rangesReady = ranges.startWorker(!scene.userData.surveyFromCache).then(plantBeyond);
       yield;
     }
     // Kick off land tile LOD simplification + SVT tile partitioning immediately on terrain arrival,
@@ -129,7 +130,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       }
       if (surveySampler) yield* surveySampler.build();
       scene.userData.surveyReady = true;
-      yield* ranges.build(!study);
+      yield* ranges.build();
     } else {
       if (!hasPreloadedPenumbra) {
         refreshLight(all);
@@ -160,6 +161,14 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       colors: inst.instanceColor ? (inst.instanceColor.array as Float32Array).slice(0, count * 3) : new Float32Array(count * 3),
       ids: Int32Array.from(ids.slice(0, count)),
     };
+  }
+  // Whichever comes last, the outer land or the valley's own stands.
+  let beyond = false;
+  function plantBeyond() {
+    if (beyond || !trees || !ranges.plants) return;
+    beyond = true;
+    const stands = trees.beyond(ranges.plants, !!allocation);
+    if (stands.length) scene.add(...stands);
   }
   function* finish(waterDepth: Float32Array) {
     launchLandTiles();
@@ -198,6 +207,9 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       }
     }
     const stand = trees!;
+    // Nothing thins the woods here, so every fir takes the light shape.
+    if (!allocation && !basin && !study && !scene.userData.quality?.originalInstances && stand.mesh.userData.lodGeometry)
+      stand.mesh.geometry = stand.mesh.userData.lodGeometry as THREE.BufferGeometry;
     yield;
     for (let i = 0; i < heights.length; i++) {
       if (i && i % 16384 === 0) yield;
@@ -226,8 +238,11 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
         },
       );
     }
+    lightAir(scene, stones.mesh.material as THREE.NodeMaterial);
+    lightAir(scene, trees.mesh.material as THREE.NodeMaterial);
     scene.add(stones.mesh, trees.mesh, trees.brush);
     if (!syncBuild && !allocation) attachOpaqueShadowProxy(scene, stones.mesh);
+    plantBeyond();
     const debris = stones.mesh;
     scene.userData.footprintsApi = footprints;
     scene.userData.footprintsMeshes = { trees: stand.mesh, brush: stand.brush, debris };
@@ -273,10 +288,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
       // while using 8 ms on fast 60 fps devices so cold load stays both fast and jank-free.
       const budget = dt > 26 ? 6 : 8;
       const until = now + budget;
-      for (let step = work.next(); !step.done; step = work.next()) {
-        // Give the worker's first water a turn. Continuations of a yield
-        // can run ahead of its message.
-        if (step.value === "wait") { setTimeout(advance, 2); return; }
+      while (!work.next().done) {
         if (!study && performance.now() >= until) {
           if (typeof document !== "undefined" && document.hidden) setTimeout(advance, 0);
           else requestAnimationFrame(advance);
@@ -408,6 +420,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     landSvtInit = true;
     landSvt = createSparseVirtualTerrain(((n - 1) * cell) * 0.5);
     landRvtMat = createPlayableSvtMaterial(landSvt, wetness.r);
+    lightAir(scene, landRvtMat);
     const bakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), wetness.g, undefined, contact, activeSheet));
     if (material.positionNode) {
       bakeMat.positionNode = material.positionNode;
@@ -442,6 +455,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
         landSvt.bakePending(renderer, camera, bakeMesh, bakeMat, { maxPages: 1 });
         return false;
       }
+      if (!stepOnly && scene.userData.deferBakes) return false;
       const maxPages = scene.userData.svtMaxPages as number | undefined;
       const skipTier1 = !!scene.userData.svtSkipTier1;
       landSvt.bakePending(renderer, camera, bakeMesh, bakeMat, {

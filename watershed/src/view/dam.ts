@@ -268,8 +268,9 @@ export function buildDam(
     if (before !== amount) {
       slide(amount);
       // Throttle full 4096^2 directional shadow rebuilds during smooth gate animation
+      // (~3 shadow updates across the 200 ms slide instead of 12 back-to-back rebuilds)
       // while always snapping cleanly at fully closed (1) and fully open (0).
-      if (amount === 0 || amount === 1 || Math.abs(amount - lastShadowAmount) >= 0.04) {
+      if (amount === 0 || amount === 1 || Math.abs(amount - lastShadowAmount) >= 0.34) {
         lastShadowAmount = amount;
         scene.userData.invalidateShadows?.();
       }

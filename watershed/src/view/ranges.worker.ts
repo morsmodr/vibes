@@ -64,6 +64,8 @@ function isValidCachedRanges(v: RangesBuildOutput | null, { withBuckets, outerBe
   }
   if (outerBed && outlets) {
     if (
+      !(v.plants?.trees instanceof Float32Array) ||
+      !(v.plants.scrub instanceof Float32Array) ||
       !(v.banks instanceof Float32Array) ||
       !(v.washes instanceof Uint8Array) ||
       v.banks.length !== width * width ||
@@ -115,6 +117,7 @@ async function receive({ data }: MessageEvent<RangesWorkerRequest>) {
           : undefined,
         banks: built.banks?.slice(),
         washes: built.washes?.slice(),
+        plants: built.plants && { trees: built.plants.trees.slice(), scrub: built.plants.scrub.slice() },
       };
   const result: RangesWorkerResult = { ...built, fromCache };
   const transfers: Transferable[] = [
@@ -128,6 +131,7 @@ async function receive({ data }: MessageEvent<RangesWorkerRequest>) {
   if (result.bucketData) transfers.push(result.bucketData.sourceIndices.buffer);
   if (result.banks) transfers.push(result.banks.buffer);
   if (result.washes) transfers.push(result.washes.buffer);
+  if (result.plants) transfers.push(result.plants.trees.buffer, result.plants.scrub.buffer);
   self.postMessage(result, transfers);
   if (snapshot) {
     // Wait for explicit post-landing "persist" signal so the ~20 MB IDB write never hitches

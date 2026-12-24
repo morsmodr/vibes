@@ -8,6 +8,7 @@ import { historyFor, save } from "./reach/history.ts";
 import { buildDam } from "./view/dam.ts";
 import { createTargets } from "./hud/targets.ts";
 import { riverHud } from "./hud/river.ts";
+import type { PainterlyPipeline } from "./engine/painterly.ts";
 import { width, at } from "./reach/domain.ts";
 import { reachFrame } from "./reach/frame.ts";
 import { landmarks, loadValleyMatch, integrated, key as SEED } from "./view/place.ts";
@@ -198,7 +199,7 @@ function switchGraphics(next: Quality, saved: boolean) {
 }
 const hud = riverHud(root, match, retry, begin, (x, y) => {
   focus.aim(y * N + x, new THREE.Vector3(x - half, heightAt(x, y) + 1, y - half), "roof");
-}, switchGraphics);
+}, switchGraphics, () => (scene.userData.quality?.mode ?? "performance") as Quality);
 const targets = createTargets(
   valley,
   camera,
@@ -710,9 +711,80 @@ window.addEventListener("pagehide", (e) => {
   scene.userData.disposeStage?.();
   scene.userData.disposeRanges?.();
   scene.userData.allocation?.dispose?.();
+  scene.userData.disposePainterly?.();
   scene.userData.disposeSky?.();
+  window.removeEventListener("keydown", onStudioKey);
+  studioHandle?.dispose();
   renderer.dispose();
 });
+
+let hudShown = false;
+// Clean gallery-print framing (`H` key or `?print`) & lazy-loaded Studio drawer (`P` key or `?tune`).
+// Performance / WebGL2 / mobile pay 0 KB for painterlyStudio.ts unless `P` or `?tune` is used.
+let printMode = params.has("print");
+function applyPrintMode() {
+  document.documentElement.classList.toggle("print-mode", printMode);
+  root.inert = printMode || !hudShown;
+  targets.layer.inert = printMode;
+}
+applyPrintMode();
+
+let studioHandle: { toggle(): Promise<void>; dispose(): void } | undefined;
+let studioLoading: Promise<{ toggle(): Promise<void>; dispose(): void } | undefined> | undefined;
+async function togglePainterlyStudio() {
+  if (!WEBGPU) {
+    hud.notice("Cinematic Art Print requires WebGPU");
+    return;
+  }
+  if (!cinematic) switchGraphics("cinematic", false);
+  const ensure = scene.userData.ensurePainterlyAsync as (() => Promise<PainterlyPipeline | undefined>) | undefined;
+  const ensurePipeline = async () => {
+    if (!cinematic) switchGraphics("cinematic", false);
+    return ensure ? await ensure() : (scene.userData.painterly as PainterlyPipeline | undefined);
+  };
+  if (!studioHandle) {
+    studioLoading ??= import("./hud/painterlyStudio.ts")
+      .then(({ createPainterlyStudio }) => {
+        studioHandle = createPainterlyStudio(
+          ensurePipeline,
+          () => scene.userData.painterly as PainterlyPipeline | undefined,
+        );
+        return studioHandle;
+      })
+      .catch(() => undefined);
+    await studioLoading;
+  }
+  await studioHandle?.toggle();
+}
+
+function onStudioKey(e: KeyboardEvent) {
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (document.querySelector("dialog[open]")) return;
+  const target = e.target as HTMLElement | null;
+  const tag = target?.tagName;
+  const isStudioRange =
+    tag === "INPUT" &&
+    (target as HTMLInputElement).type === "range" &&
+    !!target?.closest("#painterly-studio");
+  if (
+    target?.isContentEditable ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    (tag === "INPUT" && !(isStudioRange && (e.key === "p" || e.key === "P")))
+  ) {
+    return;
+  }
+  if (e.key === "h" || e.key === "H") {
+    printMode = !printMode;
+    applyPrintMode();
+  } else if (e.key === "p" || e.key === "P") {
+    void togglePainterlyStudio();
+  }
+}
+window.addEventListener("keydown", onStudioKey);
+if (params.has("tune")) {
+  requestAnimationFrame(() => void togglePainterlyStudio());
+}
 let frames = 0,
   fps = 0,
   fpsStart = performance.now(),
@@ -731,6 +803,14 @@ const timing = { frameMs: 0, target: 0, lagMs: 0, drawAgeMs: 0, computeLag: 0, s
   /** GPU time of the last resolved frame in ms, with ?gpu-time. */
   get gpuMs() {
     return renderer.info.render.timestamp;
+  },
+  /** Compute pass GPU time in ms, with ?gpu-time. */
+  get computeMs() {
+    return renderer.info.compute.timestamp;
+  },
+  /** Live Cinematic painterly pipeline settings & controls. */
+  get painterly() {
+    return scene.userData.painterly as PainterlyPipeline | undefined;
   },
   /** The live scene, with ?gpu-time, for cost checks. */
   get stage() {
@@ -775,13 +855,13 @@ const timing = { frameMs: 0, target: 0, lagMs: 0, drawAgeMs: 0, computeLag: 0, s
   n: N,
 };
 
-let hudShown = false;
 function revealHud() {
   if (hudShown) return;
   hudShown = true;
   root.classList.add("arriving");
-  root.inert = false;
+  root.inert = printMode;
   targets.layer.classList.add("shown");
+  targets.layer.inert = printMode;
 }
 window.addEventListener("watershed-clear", () => {
   if (interactive) revealHud();

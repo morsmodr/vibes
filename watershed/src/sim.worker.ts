@@ -7,7 +7,7 @@ import { computeLandRange, rangeNoise } from "./view/horizon.ts";
 import { landscapeOf } from "./view/landscape.ts";
 import { findPlungeFeet, type PlungeFoot } from "./view/plungeFeet.ts";
 import { computeRidgeLight, sunAngleFor, type RidgeLightData } from "./view/ridgeLight.ts";
-import { riversOf, settleMouths, surveyMouths, type Rivers } from "./view/threads.ts";
+import { leaving, type Rivers } from "./view/threads.ts";
 import { surface, interval, type Detail } from "./view/flowDetail.ts";
 import { width } from "./reach/domain.ts";
 import type { Body } from "./view/high-water/wake.ts";
@@ -29,7 +29,7 @@ import {
   type State,
 } from "./reach/season.ts";
 import type { Start } from "./reach/plan.ts";
-import { outfalls, type Outlet } from "./reach/outfalls.ts";
+import type { Outlet } from "./reach/outfalls.ts";
 import { loadKernels } from "./reach/kernel.ts";
 import type { PlayableWater } from "./reach/year.ts";
 import { finishSurvey, prepareSurveyBase, type PreparedSurveyBase, type Survey } from "./reach/survey.ts";
@@ -678,12 +678,9 @@ async function receive(e: MessageEvent<ToWorker>) {
       spare = reachFrame();
       if (pack) pack(spare.packed);
       else packReach(coupled.reach.sim, spare.depth.buffer);
-      const outlets = outfalls(coupled.reach);
       // Compute downstream river threads, plunge-mist feet, and landform range off-thread
       // using the exact packed display depth (spare.river) for 0-diff parity with water.ts.
-      surveyMouths(outlets, outer);
-      settleMouths(outlets, spare.river);
-      const rivers = riversOf(outlets);
+      const { outlets, rivers } = leaving(coupled.reach, spare.river.slice());
       const plungeFeet = findPlungeFeet(width, outer, spare.river);
       const landRange = computeLandRange(key);
       const sunAngle = sunAngleFor(key, isBasin);
@@ -725,6 +722,7 @@ async function receive(e: MessageEvent<ToWorker>) {
       ];
       if (mesh.tileRowOffsets) transfers.push(mesh.tileRowOffsets.buffer);
       if (rivers?.lift) transfers.push(rivers.lift.buffer);
+      if (rivers?.depth) transfers.push(rivers.depth.buffer);
       if (rivers) for (const t of rivers.threads) transfers.push(t.path.buffer);
       if (cachedTiles) transfers.push(...tileTransferables(cachedTiles));
       if (cachedScenePrep) transfers.push(...scenePrepTransferables(cachedScenePrep));

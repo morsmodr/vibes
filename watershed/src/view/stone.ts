@@ -52,20 +52,8 @@ const fractureEntry = pendingFractureMap();
 export const fractures = fractureEntry.tile;
 export const fracturesReady: Promise<void> = fractureEntry.ready;
 
-function createTalusGeometryAndMaterial() {
-  const material = new THREE.MeshLambertNodeMaterial();
-  material.userData.fastShadow = true;
-  const fleck = texture(fractures, positionWorld.xz.add(positionWorld.y.mul(0.48)).mul(0.18));
-  const grain = fleck.b.mul(1.24).add(0.17);
-  material.colorNode = groundLight.mul(storm.mul(-0.43).add(1)).mul(grain);
-  // The faces turned from the sun still see lit ground and open sky. Without
-  // that return a boulder in a cloud's shade went nearly black.
-  material.emissiveNode = vec3(...(basin ? [0.066, 0.024, 0.013] as const : [0.034, 0.038, 0.036] as const))
-    .mul(grain).mul(normalWorld.y.mul(0.45).add(0.6)).mul(daylight.mul(sunshine).mul(0.5).add(0.62)).mul(storm.mul(-0.4).add(1));
-  // Weather the twenty distinct corners once. Sharing them also keeps
-  // the expanded shingle beds cheaper than the old unindexed boulders.
-  const geometry = mergeVertices(new THREE.DodecahedronGeometry(1)
-    .deleteAttribute("uv").deleteAttribute("normal"));
+function weatherBoulder(base: THREE.BufferGeometry) {
+  const geometry = mergeVertices(base.deleteAttribute("uv").deleteAttribute("normal"));
   const pos = geometry.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
@@ -80,11 +68,32 @@ function createTalusGeometryAndMaterial() {
     normal.fromBufferAttribute(normals, i).lerp(outward, 0.23).normalize();
     normals.setXYZ(i, normal.x, normal.y, normal.z);
   }
-  return { geometry, material };
+  return geometry;
+}
+
+function createTalusGeometryAndMaterial() {
+  const material = new THREE.MeshLambertNodeMaterial();
+  material.userData.fastShadow = true;
+  const fleck = texture(fractures, positionWorld.xz.add(positionWorld.y.mul(0.48)).mul(0.18));
+  const grain = fleck.b.mul(1.24).add(0.17);
+  material.colorNode = groundLight.mul(storm.mul(-0.43).add(1)).mul(grain);
+  // The faces turned from the sun still see lit ground and open sky. Without
+  // that return a boulder in a cloud's shade went nearly black.
+  material.emissiveNode = vec3(...(basin ? [0.066, 0.024, 0.013] as const : [0.042, 0.044, 0.034] as const))
+    .mul(grain).mul(normalWorld.y.mul(0.45).add(0.6)).mul(daylight.mul(sunshine).mul(0.5).add(0.62)).mul(storm.mul(-0.4).add(1));
+  const webgpuCapable =
+    typeof navigator !== "undefined" &&
+    !!navigator.gpu &&
+    !(typeof location !== "undefined" && new URLSearchParams(location.search).has("cpu"));
+  // 80-facet sculpted boulders on WebGPU with a 20-facet LOD1 for distant cobbles;
+  // keep lightweight 36-facet dodecahedra on WebGL2 where GPU instanced culling is inactive.
+  const geometry = weatherBoulder(webgpuCapable ? new THREE.IcosahedronGeometry(1, 1) : new THREE.DodecahedronGeometry(1));
+  const lodGeometry = webgpuCapable ? weatherBoulder(new THREE.IcosahedronGeometry(1, 0)) : undefined;
+  return { geometry, lodGeometry, material };
 }
 
 export function talusFromCache(n: number, data: InstancedBatchData) {
-  const { geometry, material } = createTalusGeometryAndMaterial();
+  const { geometry, lodGeometry, material } = createTalusGeometryAndMaterial();
   const count = data.ids.length;
   const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, count));
   (mesh.instanceMatrix.array as Float32Array).set(data.matrices);
@@ -92,6 +101,11 @@ export function talusFromCache(n: number, data: InstancedBatchData) {
   mesh.instanceColor = new THREE.InstancedBufferAttribute(count ? data.colors.slice() : new Float32Array(3), 3);
   mesh.instanceColor.needsUpdate = true;
   mesh.name = "Loose stone";
+  if (lodGeometry) {
+    mesh.userData.lodGeometry = lodGeometry;
+    mesh.userData.lodPx = 6;
+    mesh.userData.lodPxCinematic = 4;
+  }
   surfaces.set(material, { kind: "stone" });
   return scatter(mesh, Array.from(data.ids), n);
 }
@@ -99,9 +113,14 @@ export function talusFromCache(n: number, data: InstancedBatchData) {
 // Scatter once on the initial catchment. Loose stone stays put as the
 // channel moves. A brush stroke removes the affected outcrops.
 export function* talusAsync(n: number, cell: number, heights: Float32Array, depth: Float32Array) {
-  const { geometry, material } = createTalusGeometryAndMaterial();
+  const { geometry, lodGeometry, material } = createTalusGeometryAndMaterial();
   yield;
   const mesh = new THREE.InstancedMesh(geometry, material, 3700);
+  if (lodGeometry) {
+    mesh.userData.lodGeometry = lodGeometry;
+    mesh.userData.lodPx = 6;
+    mesh.userData.lodPxCinematic = 4;
+  }
   const indices: number[] = [];
   const pose = new THREE.Object3D();
   const stone = new THREE.Color(basin ? "#604d48" : "#757269");
@@ -194,7 +213,9 @@ export function scatter(mesh: THREE.InstancedMesh, indices: number[], n: number)
   mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 30, 0), 210);
   function patch(rect: Rect) {
     for (let j = mesh.count - 1; j >= 0; j--) {
-      const i = indices[j], x = i % n - rect.x0, y = Math.floor(i / n) - rect.y0;
+      const i = indices[j];
+      if (i < 0) continue; // past the border
+      const x = i % n - rect.x0, y = Math.floor(i / n) - rect.y0;
       if (x < -1 || y < -1 || x > rect.w || y > rect.h) continue;
       // Disc-shaped edits and planting beds leave their corners intact.
       // Vary the last half-cell to break up a hard line of surviving scrub.

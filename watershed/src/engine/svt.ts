@@ -87,7 +87,7 @@ function makeMrtTarget(resolution: number, autoMips = true): THREE.RenderTarget 
     samples: 0,
   });
   for (const tex of rt.textures) {
-    tex.anisotropy = 4;
+    tex.anisotropy = 8;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.mipmapsAutoUpdate = autoMips;
   }
@@ -168,7 +168,6 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
   let pacedRefresh = false;
   let lastTeleport = false;
   let frameCounter = 0;
-  let lastBakeTime = 0;
   let lastEvalCamX = NaN, lastEvalCamY = NaN, lastEvalCamZ = NaN;
   const lastEvalMat = new THREE.Matrix4();
   const curEvalMat = new THREE.Matrix4();
@@ -446,26 +445,20 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
       if (dirtySlots.length > 1) dirtySlots.sort((a, b) => slots[b].priority - slots[a].priority);
     }
 
-    // Progressive pacing: stream 2 micro-tiles/frame during smooth 60 fps flight (adapting to
-    // 1 page/frame on slow/4x-CPU frames >20 ms), burst up to 32 pages ONLY for ?still / instant
-    // teleports, and cap post-flight settle bursts to 4 pages/frame.
-    const now = performance.now();
-    const slowFlightFrame = lastBakeTime > 0 && now - lastBakeTime > 20;
-    lastBakeTime = now;
+    // Strict zero-hitch streaming: live gameplay streams at most 1 Tier-1 micro-tile per frame
+    // (60 tiles/s fills the full 64-slot pool in ~1 s with < 0.4 ms/frame GPU cost) and never
+    // stacks Tier-0 fallback + Tier-1 bakes on the same frame. Only headless ?still / reduced-motion
+    // captures burst up to 32 pages in one shot (never during a paced full-res texture refresh).
     const landed = typeof document !== "undefined" && document.documentElement.dataset.landed === "true";
-    const needFallback = fallbackDirtyFull || fallbackDirtyRect !== null;
+    const allowBurst =
+      (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) ||
+      (typeof location !== "undefined" && new URLSearchParams(location.search).has("still"));
     const needLandedBurst = landed && ((!pacedRefresh && !hasLandedBurst) || lastTeleport);
     const burstBudget = lastTeleport || !hasStreamedDuringFlight ? 32 : 4;
-    const defaultBudget =
-      options?.maxPages ??
-      (pacedRefresh && !lastTeleport
-        ? (needFallback ? 0 : 1)
-        : needLandedBurst
-          ? burstBudget
-          : slowFlightFrame
-            ? 1
-            : 2);
-    const pagesToBake = skipTier1 ? 0 : Math.min(dirtySlots.length, defaultBudget);
+    const defaultBudget = options?.maxPages ?? (allowBurst && needLandedBurst && !pacedRefresh ? burstBudget : 1);
+    const needFallback = fallbackDirtyFull || fallbackDirtyRect !== null;
+    const deferTier1ForFallback = needFallback && (!allowBurst || pacedRefresh) && options?.maxPages === undefined;
+    const pagesToBake = skipTier1 || deferTier1ForFallback ? 0 : Math.min(dirtySlots.length, defaultBudget);
 
     if (!needFallback && pagesToBake === 0) return 0;
 

@@ -1,6 +1,6 @@
 // Pure TypedArray builder for outer mountain ranges (zero Three.js WebGPU dependency).
 // Runs in ranges.worker.ts during live cold load, or inline via generator in study mode.
-import { clamp, smoothstep } from "three/src/math/MathUtils.js";
+import { clamp, lerp, smoothstep } from "three/src/math/MathUtils.js";
 import { pad } from "../reach/domain.ts";
 import type { Outlet } from "../reach/outfalls.ts";
 import { buildRangesBuckets, type CompactedBucketData } from "../engine/buckets.ts";
@@ -8,6 +8,7 @@ import { basinRim, type Rim } from "./basinRim.ts";
 import { riverbedMask, throat, valleyFloor } from "./downstreamFloor.ts";
 import { horizon } from "./horizon.ts";
 import { soilPalette } from "./materials.ts";
+import { plantOutskirts, type Outskirts } from "./outskirts.ts";
 import { secureRim } from "./rimSafety.ts";
 import { subdivide } from "./subdivide.ts";
 import { adoptRivers, coverAt, surveyed, surveyMouths, type Rivers } from "./threads.ts";
@@ -54,6 +55,7 @@ export interface RangesBuildOutput {
   // For the water: how far each margin cell lies from a river, and which rivers are dry.
   banks?: Float32Array;
   washes?: Uint8Array;
+  plants?: Outskirts;
 }
 
 function computeIndexedVertexNormals(pos: Float32Array, indices: Uint16Array | Uint32Array, vertexCount: number): Float32Array {
@@ -88,14 +90,69 @@ function computeIndexedVertexNormals(pos: Float32Array, indices: Uint16Array | U
   return normals;
 }
 
+/** Snow falls on high ground, stays where the slope can hold it, and slides on
+ *  down the steepest ways to gather in the gullies and at the foot of the faces. */
+function settleSnow(pos: Float32Array, normal: Float32Array, exposure: Float32Array, indices: Uint16Array | Uint32Array, half: number, noise: (x: number, z: number) => number) {
+  const count = pos.length / 3, load = new Float32Array(count), snow = new Float32Array(count);
+  // Each vertex's neighbours, from the one directed edge per triangle corner.
+  const first = new Uint32Array(count + 1);
+  for (let t = 0; t < indices.length; t++) first[indices[t] + 1]++;
+  for (let i = 0; i < count; i++) first[i + 1] += first[i];
+  const next = new Uint32Array(indices.length), fill = first.slice(0, count);
+  for (let t = 0; t < indices.length; t += 3) for (let e = 0; e < 3; e++) next[fill[indices[t + e]]++] = indices[t + (e + 1) % 3];
+  const order: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const x = pos[3 * i], h = pos[3 * i + 1], z = pos[3 * i + 2];
+    if (h < 34 || Math.max(Math.abs(x), Math.abs(z)) - half < 12) continue;
+    const line = 50 + 9 * noise(x * 0.029, z * 0.029) + 5 * noise(x * 0.081, z * 0.072);
+    load[i] = smoothstep(h, line - 12, line + 12);
+    order.push(i);
+  }
+  order.sort((a, b) => pos[3 * b + 1] - pos[3 * a + 1]);
+  for (const i of order) {
+    const have = load[i];
+    if (have < 0.004) continue;
+    const up = Math.max(0.1, normal[3 * i + 1]), slope = Math.sqrt(1 - up * up) / up;
+    // A hollow shelters its snow on a steeper grade, and a crest loses it sooner.
+    const kept = have * (1 - smoothstep(slope + 0.8 * exposure[i], 0.75, 2.1));
+    snow[i] = Math.min(1, kept);
+    let total = 0;
+    const down = (j: number) => {
+      const fall = pos[3 * i + 1] - pos[3 * j + 1];
+      return fall > 0 ? fall * fall / ((pos[3 * i] - pos[3 * j]) ** 2 + (pos[3 * i + 2] - pos[3 * j + 2]) ** 2) : 0;
+    };
+    for (let k = first[i]; k < first[i + 1]; k++) total += down(next[k]);
+    if (!total) { snow[i] = Math.min(1, have); continue; }
+    // Some is lost to the wind and the melt on the way.
+    const passed = 0.94 * (have - kept) / total;
+    for (let k = first[i]; k < first[i + 1]; k++) load[next[k]] += passed * down(next[k]);
+  }
+  for (const i of order) snow[i] *= smoothstep(Math.max(Math.abs(pos[3 * i]), Math.abs(pos[3 * i + 2])) - half, 14, 50);
+  return snow;
+}
+
 export interface Ring { d: number; side: number; start: number }
+
+/** Height of the built surface at a point past the map, read from its rings. */
+export function surfaceAt(rings: Ring[], half: number, pos: ArrayLike<number>, x: number, z: number) {
+  const d = Math.max(Math.abs(x), Math.abs(z)) - half, scale = 1 / (half + d);
+  let k = 0;
+  while (k < rings.length - 2 && rings[k + 1].d <= d) k++;
+  const on = ({ start, side }: Ring) => {
+    const right = x * scale, down = z * scale;
+    const a = down <= -1 + 1e-9 ? right : right >= 1 - 1e-9 ? 2 + down : down >= 1 - 1e-9 ? 4 - right : 6 - down;
+    const j = (a + 1) / 2 * side, i = Math.floor(j + 1e-6), t = Math.max(0, j - i);
+    return lerp(pos[3 * (start + i % (4 * side)) + 1], pos[3 * (start + (i + 1) % (4 * side)) + 1], t);
+  };
+  return lerp(on(rings[k]), on(rings[k + 1]), clamp((d - rings[k].d) / (rings[k + 1].d - rings[k].d), 0, 1));
+}
 
 // Square rings share the exact vertex spacing of the outermost playable row.
 // As a ring widens, keep its perimeter spacing close to its radial
 // step. This avoids long spokes at high zoom and saves distant vertices.
 export function layRings(n: number, cell: number, hasOuterBed: boolean) {
   const half = (n - 1) * cell / 2;
-  const step = (d: number) => hasOuterBed && d <= pad ? cell : cell + 0.052 * d;
+  const step = (d: number) => hasOuterBed && d <= pad ? cell : cell + 0.036 * d;
   const rings: Ring[] = [];
   let count = 0;
   for (let d = 0; ; d += step(d)) {
@@ -374,10 +431,15 @@ export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void
   const finalNormal = computeIndexedVertexNormals(finalPos, finalIndices, count);
   yield;
 
+  // Settled snow travels to the shader in the riverbed channel, below zero.
+  const snow = basin ? undefined : settleSnow(finalPos, finalNormal, finalExposure, finalIndices, half, noise);
+  if (snow) for (let i = 0; i < count; i++) if (snow[i] > 0 && !finalRiverbed[i]) finalRiverbed[i] = -snow[i];
+  yield;
+
   // Colour the finished surface with the playable valley's own soils, and
   // let the paler tones of the ranges take over with distance.
   const color = new Float32Array(count * 3);
-  const soils = soilPalette(basin), c = { r: 0, g: 0, b: 0 }, tone = { r: 0, g: 0, b: 0 };
+  const soils = soilPalette(basin, false), c = { r: 0, g: 0, b: 0 }, tone = { r: 0, g: 0, b: 0 };
   const mix = (to: typeof c, [r, g, b]: readonly [number, number, number], t: number) => {
     to.r += (r - to.r) * t;
     to.g += (g - to.g) * t;
@@ -398,8 +460,11 @@ export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void
       [tone.r, tone.g, tone.b] = palette.grass;
       mix(tone, palette.rock, smoothstep(d, 0, 220));
       mix(tone, palette.slate, smoothstep(h, 48, 92));
-      const snowLine = 88 + 11 * warp + 5 * noise(x * 0.081, z * 0.072);
-      mix(tone, palette.ice, smoothstep(h, snowLine - 10, snowLine + 12));
+      if (snow) mix(tone, palette.ice, smoothstep(snow[i], 0.2, 0.8));
+      else {
+        const snowLine = 88 + 11 * warp + 5 * noise(x * 0.081, z * 0.072);
+        mix(tone, palette.ice, smoothstep(h, snowLine - 10, snowLine + 12));
+      }
       mix(c, [tone.r, tone.g, tone.b], t);
     }
     color[i3] = c.r; color[i3 + 1] = c.g; color[i3 + 2] = c.b;
@@ -439,6 +504,8 @@ export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void
     bucketData,
     banks: survey?.banks,
     washes: survey?.washes,
+    plants: outerBed && outlets && cell === 1
+      ? plantOutskirts(key, basin, outlets, (x, z) => surfaceAt(rings, half, finalPos, x, z)) : undefined,
   };
 }
 

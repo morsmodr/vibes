@@ -1,11 +1,13 @@
 import { nearestWater } from "../nearestWater.ts";
 import type { Surface, Valley } from "./approach.ts";
 import { seededRandom } from "../random.ts";
+import { forest, forestLimit, lay, thinned, type Fir } from "./forest.ts";
 
 type Place = (index: number, x: number, y: number, z: number,
   width: number, height: number, length: number, rx: number, ry: number, rz: number, tint: number) => void;
 
 export const treeLimit = (basin: boolean) => basin ? 415 : 1340;
+export const borderLimit = 240;
 
 // Reproduce the same stands at both levels of detail. Return the generator
 // at the first shrub so later batches keep the original random sequence.
@@ -18,16 +20,15 @@ export function* woodlandAsync(key: number, basin: boolean, n: number, cell: num
 
   // Start stands on the wet side of the divide, then let them thin out at
   // the treeline, on scree, and away from the water table in the dry basin.
-  for (let j = 0; j < 800 && count < limit; j++) {
-    if (j && j % 100 === 0) yield;
-    const x = 9 + Math.floor(random() * (n - 18)), y = 9 + Math.floor(random() * (n - 18));
+  function stand(random: () => number, x: number, y: number, limit: number) {
     const center = y * n + x;
-    if (!Number.isFinite(distance[center]) || heights[center] > (basin ? 29 : 28)) continue;
+    if (!Number.isFinite(distance[center]) || heights[center] > (basin ? 29 : 28)) return;
     const vigor = random();
     for (let k = 0; k < 27 && count < limit; k++) {
       const span = Math.sqrt(k) * (0.58 + 0.82 * vigor);
       const u = x + Math.round((2 * random() - 1) * span);
       const v = y + Math.round((2 * random() - 1) * span);
+      if (u < 1 || v < 1 || u > n - 2 || v > n - 2) continue;
       const i = v * n + u;
       const h = heights[i], d = distance[i];
       if (!Number.isFinite(d) || d < 1.5 || depth[i] > 0.018 || occupied[i]) continue;
@@ -45,6 +46,39 @@ export function* woodlandAsync(key: number, basin: boolean, n: number, cell: num
         random() * 0.12, random() * Math.PI * 2, random() * 0.12 - 0.06, 0.08 + random() * vigor * 0.76);
       count++;
       occupied[i] = 1;
+    }
+  }
+  for (let j = 0; j < 800 && count < limit; j++) {
+    if (j && j % 100 === 0) yield;
+    stand(random, 9 + Math.floor(random() * (n - 18)), 9 + Math.floor(random() * (n - 18)), limit);
+  }
+  yield;
+  // Those stands keep clear of the border. Fill the ring they leave, as
+  // densely, from a sequence of its own, so the rest stay where they were.
+  const border = seededRandom(key ^ 0x1d72f5);
+  const most = count + borderLimit;
+  for (let j = 0; j < 800 && count < most; j++) {
+    const x = 1 + Math.floor(border() * (n - 2)), y = 1 + Math.floor(border() * (n - 2));
+    if (Math.min(x, y, n - 1 - x, n - 1 - y) < 9) stand(border, x, y, most);
+  }
+  if (!basin) {
+    const firs: Fir[] = [];
+    for (const fir of forest(key, half * cell - 1, (x, z) => {
+      const u = x / cell + half, v = z / cell + half, i = Math.round(v) * n + Math.round(u);
+      if (occupied[i] || depth[i] > 0.018 || distance[i] < 1.8) return;
+      const a = Math.round(u), b = Math.round(v), step = Math.round(lay / cell);
+      const west = Math.max(0, a - step), east = Math.min(n - 1, a + step), north = Math.max(0, b - step), south = Math.min(n - 1, b + step);
+      return { height: heights[i], dx: (heights[b * n + east] - heights[b * n + west]) / ((east - west) * cell),
+        dz: (heights[south * n + a] - heights[north * n + a]) / ((south - north) * cell) };
+    })) {
+      if (fir) firs.push(fir);
+      else yield;
+    }
+    for (const { x, z, tall, wide, turn, tint } of thinned(firs, forestLimit)) {
+      const u = x / cell + half, v = z / cell + half, i = Math.round(v) * n + Math.round(u);
+      const dx = (heights[i + 1] - heights[i - 1]) / 2, dz = (heights[i + n] - heights[i - n]) / 2;
+      const y = heights[i] + (u - Math.round(u)) * dx + (v - Math.round(v)) * dz;
+      place(i, x, y - 0.03 * tall, z, wide, tall, wide, 0, turn, 0, tint);
     }
   }
   return random;

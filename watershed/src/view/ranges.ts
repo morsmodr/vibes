@@ -6,12 +6,12 @@ import { basin, key } from "./place.ts";
 import { attribute, float, positionWorld, smoothstep, texture } from "three/tsl";
 import { ground, groundRvtBake, sampleSubmerged, soaked } from "./ground.ts";
 import { grit } from "./strata.ts";
-import { riversOf, settled, settleMouths, surveyed, surveyMouths } from "./threads.ts";
+import { riversOf, surveyed, surveyMouths } from "./threads.ts";
 import type { Allocation } from "./allocate.ts";
 import { CompactedMeshIndex, FastFrustum, type CompactedBucketData } from "../engine/cull.ts";
 import { RANGES_BUCKETS, RANGES_STEEP } from "../engine/buckets.ts";
 import { createRangesRvtMaterial, createTerrainRvtCache, makeRvtBakeMaterial, type TerrainRvtCache } from "../engine/rvt.ts";
-import { buildRangesGeometryGen, layRings, type RangesBuildInput, type RangesBuildOutput, type RangesPalette, type Ring } from "./ranges.build.ts";
+import { buildRangesGeometryGen, surfaceAt, layRings, type RangesBuildInput, type RangesBuildOutput, type RangesPalette } from "./ranges.build.ts";
 import type { RangesWorkerResult } from "./ranges.worker.ts";
 import * as THREE from "three/webgpu";
 
@@ -43,10 +43,8 @@ export function createRanges(
 
   const { rings, outerHalf } = layRings(n, cell, !!outerBed);
   if (outerBed && outlets && !surveyed(outlets)) surveyMouths(outlets, outerBed);
-  // The same array the water is drawn from, filled by its first frame.
   // Capture filmSheet synchronously before filmLand.ts's endLand() clears it.
   const activeSheet = sheet ?? filmSheet;
-  const river = activeSheet?.image.data as Float32Array | undefined;
 
   const geometry = new THREE.BufferGeometry();
   geometry.userData.horizon = true;
@@ -66,7 +64,7 @@ export function createRanges(
     moss: [moss.r, moss.g, moss.b],
   };
 
-  let built = false;
+  let built = false, plants: RangesBuildOutput["plants"];
   let posAttr: THREE.BufferAttribute | undefined;
   let colorAttr: THREE.BufferAttribute | undefined;
   let normalAttr: THREE.BufferAttribute | undefined;
@@ -122,37 +120,27 @@ export function createRanges(
       survey.banks = result.banks;
       survey.washes = result.washes;
     }
+    plants = result.plants;
     built = true;
     // Initial applyBuilt matches worker heights/bucketData already; skip redundant 570k-index refreshBounds.
     patch(true);
     initCullingAndRvt(result.bucketData);
   }
 
-  // The land follows the rivers as they first cross the map's edge.
-  function* trace(wait: boolean): Generator<"wait" | void> {
-    if (!outerBed || !outlets) return;
-    // The first water follows the ground within a task or two.
-    const until = performance.now() + 2000;
-    const flowing = () => !!river?.some((d) => d > 0.06);
-    while (wait && !settled(outlets) && !flowing() && performance.now() < until) yield "wait";
-    settleMouths(outlets, flowing() ? river : undefined);
-  }
-
   // Lay the water over the finished land, now or with its first frame.
   function* drape(): Generator<void> {
     const survey = outlets && surveyed(outlets);
     if (!survey) return;
-    survey.drawn = drawnAt;
+    survey.drawn = (x, z) => surfaceAt(rings, half, posAttr!.array, x, z);
     if (survey.finished) yield* survey.finished();
   }
 
-  function* build(wait: boolean) {
-    yield* trace(wait);
+  function* build() {
     applyBuilt(yield* buildRangesGeometryGen(makeBuildInput(false)));
     yield* drape();
   }
 
-  function inSlices<T>(work: Generator<"wait" | void, T>): Promise<T> {
+  function inSlices<T>(work: Generator<void, T>): Promise<T> {
     return new Promise((resolve, reject) => {
       const step = () => {
         try {
@@ -160,8 +148,6 @@ export function createRanges(
           for (;;) {
             const next = work.next();
             if (next.done) return resolve(next.value);
-            // Give the solver's message a turn.
-            if (next.value === "wait") return void setTimeout(step, 2);
             if (performance.now() >= until) break;
           }
         } catch (error) {
@@ -235,28 +221,11 @@ export function createRanges(
     if (built) return;
     let worker: Worker | undefined;
     try {
-      // Fetch its code while the first water is on the way.
       worker = new Worker(new URL("./ranges.worker.ts", import.meta.url), { type: "module" });
     } catch { /* build it here */ }
-    await inSlices(trace(true));
     const result = worker && await inWorker(worker, skipCache);
     applyBuilt(result ?? await inSlices(buildRangesGeometryGen(makeBuildInput(false))));
     await inSlices(drape());
-  }
-
-  // Height of the finished surface near the map, read from its rings.
-  function drawnAt(x: number, z: number) {
-    const pos = posAttr!;
-    const d = Math.max(Math.abs(x), Math.abs(z)) - half, scale = 1 / (half + d);
-    let k = 0;
-    while (k < rings.length - 2 && rings[k + 1].d <= d) k++;
-    const on = ({ start, side }: Ring) => {
-      const right = x * scale, down = z * scale;
-      const a = down <= -1 + 1e-9 ? right : right >= 1 - 1e-9 ? 2 + down : down >= 1 - 1e-9 ? 4 - right : 6 - down;
-      const j = (a + 1) / 2 * side, i = Math.floor(j + 1e-6), t = Math.max(0, j - i);
-      return THREE.MathUtils.lerp(pos.getY(start + i % (4 * side)), pos.getY(start + (i + 1) % (4 * side)), t);
-    };
-    return THREE.MathUtils.lerp(on(rings[k]), on(rings[k + 1]), THREE.MathUtils.clamp((d - rings[k].d) / (rings[k + 1].d - rings[k].d), 0, 1));
   }
 
   // Only the shared row follows editing. Copy its normals too so grazing
@@ -290,7 +259,6 @@ export function createRanges(
   let rangeBakeMat: THREE.NodeMaterial | undefined;
   let rangesRvtMat: THREE.MeshStandardNodeMaterial | undefined;
   let rangesCulleBoundsDirty = false;
-  let invalidatePaced: (() => void) | undefined;
 
   function initCullingAndRvt(sorted?: CompactedBucketData) {
     if (!sorted || !allocation) return;
@@ -303,7 +271,7 @@ export function createRanges(
       ]);
       // The cache holds gravel pigment. Apply the same live darkening on
       // both sides of the culling split without rebaking during play.
-      const submerged = sampleSubmerged(activeSheet, attribute("riverbed", "float"));
+      const submerged = sampleSubmerged(activeSheet, attribute<"float">("riverbed", "float").max(0));
       const liveWet = soaked(damp.r, submerged, beyond);
       rangesRvtMat = createRangesRvtMaterial(rangesRvt, liveWet, grit());
       rangeBakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), damp.g, beyond, undefined, activeSheet));
@@ -368,24 +336,21 @@ export function createRanges(
         bk.maxX >= -shadowExtentX && bk.minX <= shadowExtentX &&
         bk.maxZ >= -shadowExtentZ && bk.minZ <= shadowExtentZ,
     };
-    let pacedRvtBake = false;
     allocation.onBake((renderer, _camera, _full, stepOnly) => {
+      if (!stepOnly && (mesh.parent as THREE.Scene | null)?.userData?.deferBakes) return false;
       if (rangesCulleBoundsDirty) {
         culler.refreshBounds(geometry);
         rangesCulleBoundsDirty = false;
       }
-      const baked = rangesRvt!.bakePending(
+      return rangesRvt!.bakePending(
         renderer,
         mesh,
         rangeBakeMat!,
         () => culler.showAll(geometry),
         resolveLandFiller(),
-        stepOnly || pacedRvtBake ? 1 : Infinity,
-      );
-      if (baked === 0) pacedRvtBake = false;
-      return baked > 0;
+        1,
+      ) > 0;
     });
-    invalidatePaced = () => { pacedRvtBake = true; };
     allocation.onCull((camera, full, lossless) => {
       if (full) {
         culler.showAll(geometry);
@@ -395,8 +360,8 @@ export function createRanges(
       }
       frustum.update(camera);
       camPos.setFromMatrixPosition(camera.matrixWorld);
-      const nearSq = lossless ? 220 * 220 : 150 * 150;
-      const cliffMaxSq = lossless ? 340 * 340 : 250 * 250;
+      const nearSq = lossless ? 165 * 165 : 150 * 150;
+      const cliffMaxSq = lossless ? 260 * 260 : 250 * 250;
       const cliffCut = 0.52;
       culler.cullAndSplit(
         geometry,
@@ -421,10 +386,9 @@ export function createRanges(
     startWorker,
     persist,
     dispose,
-    invalidateRvt: (paced = false) => {
-      if (paced) invalidatePaced?.();
-      rangesRvt?.invalidate();
-    },
+    /** Trees and scrub for the land outside, once it is built. */
+    get plants() { return plants; },
+    invalidateRvt: () => rangesRvt?.invalidate(),
     compileBake: async (renderer: THREE.WebGPURenderer, includeFiller = true) => {
       if (readyPromise) await readyPromise;
       if (rangesRvt && rangeBakeMat) {

@@ -163,8 +163,8 @@ export function createBirds(
   if (renderer && !still.matches) {
     mesh.geometry.instanceCount = 1;
     mesh.visible = true;
-    void renderer
-      .compileAsync(mesh, camera, scene)
+    const warm = (scene.userData.warmObject as ((obj: THREE.Object3D) => Promise<void>) | undefined);
+    void (warm ? warm(mesh) : renderer.compileAsync(mesh, camera, scene))
       .catch(() => {})
       .finally(() => {
         mesh.geometry.instanceCount = 0;

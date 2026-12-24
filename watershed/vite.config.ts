@@ -252,10 +252,10 @@ export default defineConfig({
             },
             // Consolidate small live-gameplay main.ts scene/view modules into one bundle so mobile
             // cellular avoids 20+ tiny module-graph RTTs, while keeping Three.js and lazy/study/fallback
-            // chunks (birds, catalog, look, cliff, structure, seat, preview, bake) strictly separate.
+            // chunks (painterly, painterlyStudio, birds, catalog, look, cliff, structure, seat, preview, bake) strictly separate.
             {
               name: "engine-main",
-              test: /[\\/]src[\\/](?:(?:game|year|weather|terrain|drainage|houses|random|tuning|daily)\.ts|reach[\\/](?:domain|frame|history|outfalls|season|survey|headwaters|kernel|pipes)\.ts|engine[\\/][^/]+\.ts|hud[\\/][^/]+\.ts|view[\\/](?:stage|land|studyLand|filmLand|ground|water|strata|topsoil|stone|groves|ranges|ranges\.build|terrainDetail|terrainDetail\.build|atmosphere|sky|cloud|rain|sunbreak|warmup|allocate|allocationView|architecture|dam|markers|outcrop|reflection|relief|resolution|ridgeLight|scene|studyMode|subdivide|surveyMesh|surveyedLand|threads|wetTiles|wind|yard|downstream|downstreamFloor|grid|gridData|horizon|materials|basinRim|plungeFeet|assetsReady|liveDetail|contact|high-water[\\/](?:preview|contact|flow|foam|wake))\.ts)$/,
+              test: /[\\/]src[\\/](?:(?:game|year|weather|terrain|drainage|houses|random|tuning|daily)\.ts|reach[\\/](?:domain|frame|history|outfalls|season|survey|headwaters|kernel|pipes)\.ts|engine[\\/](?!painterly\.ts$)[^/]+\.ts|hud[\\/](?!painterlyStudio\.ts$)[^/]+\.ts|view[\\/](?:stage|land|studyLand|filmLand|ground|water|strata|topsoil|stone|groves|forest|outskirts|woodland|ranges|ranges\.build|terrainDetail|terrainDetail\.build|atmosphere|sky|cloud|rain|sunbreak|warmup|allocate|allocationView|architecture|dam|markers|outcrop|reflection|relief|resolution|ridgeLight|scene|studyMode|subdivide|surveyMesh|surveyedLand|threads|wetTiles|wind|yard|downstream|downstreamFloor|grid|gridData|horizon|materials|basinRim|plungeFeet|assetsReady|liveDetail|contact|high-water[\\/](?:preview|contact|flow|foam|wake))\.ts)$/,
               priority: 10,
             },
           ],
