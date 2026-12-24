@@ -1,6 +1,7 @@
 import { rimByBed, riversByBed } from "./approach.ts";
 import type { FromWorker, ToWorker } from "../sim.worker.ts";
 import { basin, key, loadValleyMatch, study } from "./place.ts";
+import { film } from "./quality.ts";
 
 // WebGL2 in balanced gameplay skips the soil PBR color/RHA pair in ground.ts, while
 // outcrop.ts only reads cliff rock maps. Skip downloading ~450-490 kB of unused JPEGs.
@@ -9,10 +10,28 @@ export const needSoilPbr =
   study ||
   (typeof navigator !== "undefined" && "gpu" in navigator && !search?.has("cpu"));
 
+// Live gameplay without ?still / reduced-motion uses 2-tier progressive 256² WebP -> 1024²
+// full-res streaming; ?still / reduced-motion / study / film / checks load full-res directly.
+export const noClouds =
+  (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) ||
+  !!search?.has("still");
+
+export const progressiveSurfaces =
+  !study &&
+  !film &&
+  !noClouds &&
+  typeof location !== "undefined" &&
+  !/\/checks\//.test(location.pathname);
+
 // The entry point and the renderer must request precisely the same assets.
 export const surfaces = [
   basin ? new URL("./surfaces/cliff_side.jpg", import.meta.url) : new URL("./surfaces/marble_cliff_04.jpg", import.meta.url),
   basin ? new URL("./surfaces/aerial_ground_rock.jpg", import.meta.url) : new URL("./surfaces/aerial_grass_rock.jpg", import.meta.url),
+];
+
+export const surfaceLods = [
+  basin ? new URL("./surfaces/lod/cliff_side.webp", import.meta.url) : new URL("./surfaces/lod/marble_cliff_04.webp", import.meta.url),
+  basin ? new URL("./surfaces/lod/aerial_ground_rock.webp", import.meta.url) : new URL("./surfaces/lod/aerial_grass_rock.webp", import.meta.url),
 ];
 
 // Physical surface PBR color + RHA maps loaded by topsoil.ts; preloaded alongside strata maps
@@ -28,19 +47,42 @@ export const physicalSurfaces = [
     : []),
 ];
 
-// Single-flight fetch map shared by arrival.ts (cloud-gated preload) and strata.ts / topsoil.ts
-// so Fast 4G never downloads the same 1.8 MB of surface JPEGs twice.
+export const physicalSurfaceLods = [
+  basin ? new URL("./surfaces/lod/cliff_side_color.webp", import.meta.url) : new URL("./surfaces/lod/marble_cliff_04_color.webp", import.meta.url),
+  basin ? new URL("./surfaces/lod/cliff_side_rha.webp", import.meta.url) : new URL("./surfaces/lod/marble_cliff_04_rha.webp", import.meta.url),
+  ...(needSoilPbr
+    ? [
+        basin ? new URL("./surfaces/lod/aerial_ground_rock_color.webp", import.meta.url) : new URL("./surfaces/lod/aerial_grass_rock_color.webp", import.meta.url),
+        basin ? new URL("./surfaces/lod/aerial_ground_rock_rha.webp", import.meta.url) : new URL("./surfaces/lod/aerial_grass_rock_rha.webp", import.meta.url),
+      ]
+    : []),
+];
+
+// Gate full-res 1024² fetches behind watershed-live so the tiny 62-82 KB 256² LODs,
+// workers, and JS chunks never starve behind 1.8 MB of JPEGs on mobile cellular links.
+let openFullSurfaces!: () => void;
+export const fullSurfacesGate: Promise<void> = progressiveSurfaces
+  ? new Promise<void>((resolve) => {
+      openFullSurfaces = resolve;
+    })
+  : Promise.resolve();
+export function releaseFullSurfaces(): void {
+  openFullSurfaces?.();
+}
+
+// Single-flight fetch map shared by arrival.ts and strata.ts / topsoil.ts
+// so Fast 4G / mobile cellular never downloads the same surface textures twice.
 const surfaceBlobs = new Map<string, Promise<Blob>>();
 const startedSurfaces = new Set<string>();
-export function prefetchSurface(href: string): void {
+export function prefetchSurface(href: string, priority: "auto" | "low" = "low"): void {
   if (typeof createImageBitmap !== "function" || startedSurfaces.has(href)) return;
-  void fetchSurfaceBlob(href).catch(() => {});
+  void fetchSurfaceBlob(href, priority).catch(() => {});
 }
-export function fetchSurfaceBlob(href: string): Promise<Blob> {
+export function fetchSurfaceBlob(href: string, priority: "auto" | "low" = "low"): Promise<Blob> {
   let pending = surfaceBlobs.get(href);
   if (!pending) {
     startedSurfaces.add(href);
-    pending = fetch(href, { priority: "low" } as RequestInit).then((res) => {
+    pending = fetch(href, { priority } as RequestInit).then((res) => {
       if (!res.ok) throw new Error(String(res.status));
       return res.blob();
     });

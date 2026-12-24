@@ -2,7 +2,17 @@ import * as THREE from "three/webgpu";
 import { cameraPosition, dFdx, dFdy, dot, length, mix, normalWorldGeometry, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
 import { seededRandom } from "../random.ts";
 import { basin, key } from "./place.ts";
-import { fetchSurfaceBlob, releaseSurfaceBlob, surfaces } from "./startup.ts";
+import { fetchSurfaceBlob, fullSurfacesGate, progressiveSurfaces, releaseSurfaceBlob, surfaceLods, surfaces } from "./startup.ts";
+
+export interface AssetTextureEntry {
+  texture: THREE.Texture;
+  ready: Promise<void>;
+  fullReady: Promise<void>;
+  isFullApplied(): boolean;
+  hasPendingFull(): boolean;
+  applyFull(): boolean;
+  disposePending(): void;
+}
 
 // Decode valley surface maps off the main thread when createImageBitmap is available
 // so image decompression never stalls the arrival clouds or preview descent.
@@ -19,55 +29,184 @@ function fallbackCanvas(rgba: readonly [number, number, number, number]): HTMLCa
   return c;
 }
 
+async function decodeSurfaceBitmap(href: string, priority: "auto" | "low"): Promise<ImageBitmap> {
+  try {
+    const blob = await fetchSurfaceBlob(href, priority);
+    return await createImageBitmap(blob, { imageOrientation: "flipY" });
+  } finally {
+    releaseSurfaceBlob(href);
+  }
+}
+
 export function loadImageIntoTexture(
   href: string,
   tex: THREE.Texture,
   fallbackRgba: readonly [number, number, number, number] = [128, 128, 128, 255],
-): Promise<void> {
-  const load = async () => {
-    if (typeof createImageBitmap === "function") {
-      try {
-        const blob = await fetchSurfaceBlob(href);
-        const bitmap = await createImageBitmap(blob, { imageOrientation: "flipY" });
+  lodHref?: string,
+): AssetTextureEntry {
+  if (!progressiveSurfaces || !lodHref || typeof createImageBitmap !== "function") {
+    let done = false;
+    const load = async () => {
+      if (typeof createImageBitmap === "function") {
+        try {
+          const bitmap = await decodeSurfaceBitmap(href, "low");
+          tex.image = bitmap;
+          tex.flipY = false;
+          tex.needsUpdate = true;
+          done = true;
+          return;
+        } catch {
+          /* fall through to TextureLoader */
+        }
+      }
+      const loaded = await new THREE.TextureLoader().loadAsync(href);
+      tex.image = loaded.image;
+      tex.flipY = loaded.flipY;
+      tex.needsUpdate = true;
+      done = true;
+    };
+    const ready = load().catch(() => {
+      // Keep the procedural surface playable if an optional map is offline.
+      tex.image = fallbackCanvas(fallbackRgba);
+      tex.flipY = false;
+      tex.needsUpdate = true;
+      done = true;
+    });
+    return {
+      texture: tex,
+      ready,
+      fullReady: ready,
+      isFullApplied: () => done,
+      hasPendingFull: () => false,
+      applyFull: () => false,
+      disposePending: () => {},
+    };
+  }
+
+  // 2-tier progressive streaming: unblock Frame 0 as soon as the tiny 256² WebP LOD decodes,
+  // then stream the full 1024² map in the background and hot-swap cleanly via tex.dispose().
+  // If any LOD fails (4G drop / unsupported WebP / offline), break the full-res gate for that
+  // single entry immediately so assetsReady can never deadlock behind watershed-live.
+  let fullApplied = false;
+  let disposed = false;
+  let pendingFull: ImageBitmap | null = null;
+  let resolveReady!: () => void;
+  let readyResolved = false;
+  const markReady = () => {
+    if (!readyResolved) {
+      readyResolved = true;
+      resolveReady();
+    }
+  };
+  const ready = new Promise<void>((resolve) => {
+    resolveReady = resolve;
+  });
+
+  let markLodFailed!: () => void;
+  const lodFailed = new Promise<void>((resolve) => {
+    markLodFailed = resolve;
+  });
+
+  const lodDone = decodeSurfaceBitmap(lodHref, "auto")
+    .then((bitmap) => {
+      if (disposed || fullApplied) {
+        bitmap.close();
+        return;
+      }
+      tex.image = bitmap;
+      tex.flipY = false;
+      tex.needsUpdate = true;
+      markReady();
+    })
+    .catch(() => {
+      markLodFailed();
+    });
+
+  const fullReady = Promise.race([fullSurfacesGate, lodFailed])
+    .then(() => decodeSurfaceBitmap(href, "low"))
+    .then((bitmap) => {
+      if (disposed) {
+        bitmap.close();
+        return;
+      }
+      if (!tex.image) {
+        // Full-res arrived before LOD (or LOD failed): apply directly with zero swap needed.
         tex.image = bitmap;
         tex.flipY = false;
         tex.needsUpdate = true;
+        fullApplied = true;
+        markReady();
         return;
-      } catch {
-        /* fall through to TextureLoader */
-      } finally {
-        releaseSurfaceBlob(href);
       }
-    }
-    const loaded = await new THREE.TextureLoader().loadAsync(href);
-    tex.image = loaded.image;
-    tex.flipY = loaded.flipY;
-    tex.needsUpdate = true;
+      pendingFull = bitmap;
+      markReady();
+    })
+    .catch(async () => {
+      if (disposed) return;
+      await lodDone;
+      if (disposed) return;
+      if (!tex.image) {
+        try {
+          const loaded = await new THREE.TextureLoader().loadAsync(href);
+          if (disposed) return;
+          tex.image = loaded.image;
+          tex.flipY = loaded.flipY;
+          tex.needsUpdate = true;
+        } catch {
+          if (disposed) return;
+          tex.image = fallbackCanvas(fallbackRgba);
+          tex.flipY = false;
+          tex.needsUpdate = true;
+        }
+      }
+      fullApplied = true;
+      markReady();
+    });
+
+  return {
+    texture: tex,
+    ready,
+    fullReady,
+    isFullApplied: () => fullApplied,
+    hasPendingFull: () => pendingFull !== null,
+    applyFull() {
+      const bitmap = pendingFull;
+      if (!bitmap) return false;
+      pendingFull = null;
+      const prev = tex.image;
+      // Always dispose() before changing texture dimensions: Three r187 may have already uploaded
+      // the 256² texture implicitly during compileAsync() even if initTexture() was not called yet.
+      tex.dispose();
+      tex.image = bitmap;
+      tex.flipY = false;
+      tex.needsUpdate = true;
+      if (typeof ImageBitmap !== "undefined" && prev instanceof ImageBitmap) prev.close();
+      fullApplied = true;
+      return true;
+    },
+    disposePending() {
+      disposed = true;
+      if (pendingFull) {
+        pendingFull.close();
+        pendingFull = null;
+      }
+    },
   };
-  return load().catch(() => {
-    // Keep the procedural surface playable if an optional map is offline.
-    tex.image = fallbackCanvas(fallbackRgba);
-    tex.flipY = false;
-    tex.needsUpdate = true;
-  });
 }
 
-function pendingTile(url: URL) {
+function pendingTile(url: URL, lodUrl: URL) {
   const map = new THREE.Texture();
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.flipY = false;
-  const ready = loadImageIntoTexture(url.href, map, [128, 128, 128, 255]);
-  return { map, ready };
+  return loadImageIntoTexture(url.href, map, [128, 128, 128, 255], lodUrl.href);
 }
 
-const [rockEntry, soilEntry] = surfaces.map(pendingTile);
-const rock = rockEntry.map;
-const soil = soilEntry.map;
-export const strataTextures: readonly { texture: THREE.Texture; ready: Promise<void> }[] = [
-  { texture: rockEntry.map, ready: rockEntry.ready },
-  { texture: soilEntry.map, ready: soilEntry.ready },
-];
+const [rockEntry, soilEntry] = surfaces.map((url, i) => pendingTile(url, surfaceLods[i]));
+const rock = rockEntry.texture;
+const soil = soilEntry.texture;
+export const strataTextures: readonly AssetTextureEntry[] = [rockEntry, soilEntry];
 export const strataReady: Promise<void> = Promise.all([rockEntry.ready, soilEntry.ready]).then(() => {});
+export const strataFullReady: Promise<void> = Promise.all([rockEntry.fullReady, soilEntry.fullReady]).then(() => {});
 
 // Each material projection owns its offsets, weights and continuous mip
 // gradients. Reuse it for every channel so a colour patch cannot repeat

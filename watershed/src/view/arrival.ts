@@ -1,11 +1,21 @@
 // Dispatch the small preview before the heavier game download.
 import { firstPaint } from "./flyover.ts";
 import { study } from "./place.ts";
-import { physicalSurfaces, prefetchSurface, simulation, surfaces } from "./startup.ts";
+import {
+  noClouds,
+  physicalSurfaceLods,
+  physicalSurfaces,
+  prefetchSurface,
+  progressiveSurfaces,
+  releaseFullSurfaces,
+  simulation,
+  surfaceLods,
+  surfaces,
+} from "./startup.ts";
 import { tiles } from "./tiles.ts";
 
 // Start preview clouds and simulation worker BEFORE queueing main.ts, JPEGs, or fonts
-// so workers claim HTTP/1.1 sockets immediately on Fast 4G / slow networks.
+// so workers claim HTTP sockets immediately on Fast 4G / mobile cellular networks.
 firstPaint();
 if (study) {
   void tiles();
@@ -14,33 +24,49 @@ if (study) {
   simulation();
   void tiles();
   void import("../main.ts");
-  // Gate 1.5-1.8 MB surface JPEG preloads behind watershed-clouds so approach.worker,
-  // sim.worker, pipes.wasm, level JSON, and core JS chunks never starve on Fast 4G.
+
+  // Stage A: Start the tiny 62-82 KB 256² WebP mip tier right after workers & main.ts queue
+  // so mobile 4G unblocks watershed-live in ~150 ms instead of waiting for 1.82 MB of JPEGs.
+  if (progressiveSurfaces && (typeof document === "undefined" || !document.hidden)) {
+    const queueLodMaps = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      for (const url of [...surfaceLods, ...physicalSurfaceLods]) {
+        prefetchSurface(url.href, "auto");
+      }
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(queueLodMaps);
+    else setTimeout(queueLodMaps, 0);
+  }
+
+  // Stage B: Gate full-res 1.5-1.8 MB surface JPEGs behind watershed-live so mobile cellular
+  // downloads ONLY ~600 KB (including the 62-82 KB 256² WebP LODs) before entering the 3D valley,
+  // then streams full-res 1024² detail cleanly during descent with zero bandwidth contention.
+  // Keep noClouds (?still / reduced-motion) loading full-res upfront for instant settled parity.
   let mapsQueued = false;
   const queueMaps = () => {
     if (mapsQueued) return;
     mapsQueued = true;
+    releaseFullSurfaces();
     if (typeof document !== "undefined" && document.hidden) return;
     // Share the single-flight fetch map with strata.ts / topsoil.ts so Fast 4G never double-downloads JPEGs.
     for (const url of [...surfaces, ...physicalSurfaces]) {
-      prefetchSurface(url.href);
+      prefetchSurface(url.href, "low");
     }
   };
   if (typeof document === "undefined" || !document.hidden) {
-    const noClouds =
-      typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches ||
-      new URLSearchParams(location.search).has("still");
     if (noClouds) {
       if (typeof requestAnimationFrame === "function") requestAnimationFrame(queueMaps);
       else setTimeout(queueMaps, 0);
     } else {
-      window.addEventListener("watershed-clouds", queueMaps, { once: true });
-      setTimeout(queueMaps, 1200);
+      window.addEventListener("watershed-live", queueMaps, { once: true });
+      window.addEventListener("watershed-landed", queueMaps, { once: true });
     }
+  } else {
+    releaseFullSurfaces();
   }
 
-  // Defer HUD webfont preloads until terrain arrives (fonts aren't visible until
-  // watershed-clear >3 s later), avoiding High-priority font contention with workers.
+  // Defer 102 KB HUD webfont preloads until watershed-live (HUD stays display:none until
+  // watershed-clear >1.4 s later), avoiding Slow 4G bandwidth theft before the 3D scene opens.
   let fontsQueued = false;
   const queueFonts = () => {
     if (fontsQueued) return;
@@ -57,18 +83,12 @@ if (study) {
       hint.href = font.href;
       document.head.appendChild(hint);
     }
-    // Low-priority preload secondary workers (terrainDetail & ranges) once terrain arrives
-    // so they are already cached in HTTP memory before water triggers them on Fast 4G.
-    const secondary = (window as unknown as { __wsWorkers?: string[] }).__wsWorkers;
-    if (secondary) {
-      for (const href of secondary) {
-        const hint = document.createElement("link");
-        hint.rel = "modulepreload";
-        hint.href = href;
-        document.head.appendChild(hint);
-      }
-    }
   };
-  window.addEventListener("watershed-terrain", queueFonts, { once: true });
-  setTimeout(queueFonts, 600);
+  if (noClouds) {
+    window.addEventListener("watershed-terrain", queueFonts, { once: true });
+    setTimeout(queueFonts, 600);
+  } else {
+    window.addEventListener("watershed-live", queueFonts, { once: true });
+    window.addEventListener("watershed-landed", queueFonts, { once: true });
+  }
 }

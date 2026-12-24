@@ -59,7 +59,7 @@ export interface SparseVirtualTerrain {
   readonly physicalTarget: THREE.RenderTarget;
   readonly pageTable: THREE.DataTexture;
   refreshBounds(n: number, cell: number, heights: Float32Array, normals: THREE.BufferAttribute): void;
-  invalidate(worldRect?: { minX: number; maxX: number; minZ: number; maxZ: number }): void;
+  invalidate(worldRect?: { minX: number; maxX: number; minZ: number; maxZ: number }, paced?: boolean): void;
   prepareTileIndex(geo: THREE.BufferGeometry): void;
   setPrebuiltTileIndex(geo: THREE.BufferGeometry, data: SvtTileIndex): void;
   hasTileIndex(geo: THREE.BufferGeometry): boolean;
@@ -165,6 +165,7 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
   let hasBakedAnyTier1 = false;
   let hasStreamedDuringFlight = false;
   let hasLandedBurst = false;
+  let pacedRefresh = false;
   let lastTeleport = false;
   let frameCounter = 0;
   let lastBakeTime = 0;
@@ -256,16 +257,23 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
     }
   }
 
-  function invalidate(worldRect?: { minX: number; maxX: number; minZ: number; maxZ: number }) {
+  function invalidate(worldRect?: { minX: number; maxX: number; minZ: number; maxZ: number }, paced = false) {
     if (!worldRect) {
       fallbackDirtyFull = true;
       fallbackDirtyRect = null;
       for (let s = 0; s < SLOT_COUNT; s++) {
         if (slots[s].tileId >= 0) slots[s].dirty = true;
       }
-      hasBakedAnyTier1 = false;
-      hasStreamedDuringFlight = false;
-      hasLandedBurst = false;
+      if (paced) {
+        // Progressive full-res texture upgrade: refresh Tier-0 fallback on frame 0 and
+        // resident Tier-1 slots at 1/frame without triggering a multi-page landed burst.
+        pacedRefresh = true;
+      } else {
+        pacedRefresh = false;
+        hasBakedAnyTier1 = false;
+        hasStreamedDuringFlight = false;
+        hasLandedBurst = false;
+      }
       return;
     }
 
@@ -445,11 +453,19 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
     const slowFlightFrame = lastBakeTime > 0 && now - lastBakeTime > 20;
     lastBakeTime = now;
     const landed = typeof document !== "undefined" && document.documentElement.dataset.landed === "true";
-    const needLandedBurst = landed && (!hasLandedBurst || lastTeleport);
-    const burstBudget = lastTeleport || !hasStreamedDuringFlight ? 32 : 4;
-    const defaultBudget = options?.maxPages ?? (needLandedBurst ? burstBudget : (slowFlightFrame ? 1 : 2));
-    const pagesToBake = skipTier1 ? 0 : Math.min(dirtySlots.length, defaultBudget);
     const needFallback = fallbackDirtyFull || fallbackDirtyRect !== null;
+    const needLandedBurst = landed && ((!pacedRefresh && !hasLandedBurst) || lastTeleport);
+    const burstBudget = lastTeleport || !hasStreamedDuringFlight ? 32 : 4;
+    const defaultBudget =
+      options?.maxPages ??
+      (pacedRefresh && !lastTeleport
+        ? (needFallback ? 0 : 1)
+        : needLandedBurst
+          ? burstBudget
+          : slowFlightFrame
+            ? 1
+            : 2);
+    const pagesToBake = skipTier1 ? 0 : Math.min(dirtySlots.length, defaultBudget);
 
     if (!needFallback && pagesToBake === 0) return 0;
 
@@ -568,7 +584,10 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
 
         hasBakedAnyTier1 = true;
         if (options?.maxPages === undefined && !landed) hasStreamedDuringFlight = true;
-        if (options?.maxPages === undefined && landed) hasLandedBurst = true;
+        if (options?.maxPages === undefined && landed && !pacedRefresh) hasLandedBurst = true;
+      }
+      if (pacedRefresh && !skipTier1 && !fallbackDirtyFull && fallbackDirtyRect === null && dirtySlots.length <= pagesToBake) {
+        pacedRefresh = false;
       }
     } finally {
       fallbackTarget.scissorTest = false;

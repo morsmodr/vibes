@@ -1,6 +1,6 @@
 import * as THREE from "three/webgpu";
 import { vec3 } from "three/tsl";
-import { loadImageIntoTexture, type rockSurface, type debris } from "./strata.ts";
+import { loadImageIntoTexture, type AssetTextureEntry, type rockSurface, type debris } from "./strata.ts";
 import { needSoilPbr } from "./startup.ts";
 import { wind } from "./light.ts";
 import { basin } from "./place.ts";
@@ -19,12 +19,40 @@ function pendingLayer(name: string, neutralColorRgba: readonly [number, number, 
   rha.flipY = false;
   if (!active) {
     const resolved = Promise.resolve();
-    return { color, rha, colorReady: resolved, rhaReady: resolved, ready: resolved, active: false };
+    const noop = (tex: THREE.Texture): AssetTextureEntry => ({
+      texture: tex,
+      ready: resolved,
+      fullReady: resolved,
+      isFullApplied: () => true,
+      hasPendingFull: () => false,
+      applyFull: () => false,
+      disposePending: () => {},
+    });
+    return {
+      color,
+      rha,
+      colorEntry: noop(color),
+      rhaEntry: noop(rha),
+      ready: resolved,
+      fullReady: resolved,
+      active: false,
+    };
   }
-  const colorReady = loadImageIntoTexture(new URL(`./surfaces/${name}_color.jpg`, import.meta.url).href, color, neutralColorRgba);
-  const rhaReady = loadImageIntoTexture(new URL(`./surfaces/${name}_rha.jpg`, import.meta.url).href, rha, [204, 128, 255, 255]);
-  const ready = Promise.all([colorReady, rhaReady]).then(() => {});
-  return { color, rha, colorReady, rhaReady, ready, active: true };
+  const colorEntry = loadImageIntoTexture(
+    new URL(`./surfaces/${name}_color.jpg`, import.meta.url).href,
+    color,
+    neutralColorRgba,
+    new URL(`./surfaces/lod/${name}_color.webp`, import.meta.url).href,
+  );
+  const rhaEntry = loadImageIntoTexture(
+    new URL(`./surfaces/${name}_rha.jpg`, import.meta.url).href,
+    rha,
+    [204, 128, 255, 255],
+    new URL(`./surfaces/lod/${name}_rha.webp`, import.meta.url).href,
+  );
+  const ready = Promise.all([colorEntry.ready, rhaEntry.ready]).then(() => {});
+  const fullReady = Promise.all([colorEntry.fullReady, rhaEntry.fullReady]).then(() => {});
+  return { color, rha, colorEntry, rhaEntry, ready, fullReady, active: true };
 }
 // Neutral sRGB fallbacks cancel each layer's channel gains (to linear 1.0) if offline.
 const layers = physical
@@ -34,18 +62,14 @@ const layers = physical
     ]
   : null;
 const maps = layers ? layers.map(({ color, rha }) => ({ color, rha })) : null;
-export const topsoilTextures: readonly { texture: THREE.Texture; ready: Promise<void> }[] = layers
-  ? layers.flatMap((l) =>
-      l.active
-        ? [
-            { texture: l.color, ready: l.colorReady },
-            { texture: l.rha, ready: l.rhaReady },
-          ]
-        : [],
-    )
+export const topsoilTextures: readonly AssetTextureEntry[] = layers
+  ? layers.flatMap((l) => (l.active ? [l.colorEntry, l.rhaEntry] : []))
   : [];
 export const topsoilReady: Promise<void> = layers
   ? Promise.all(layers.map((l) => l.ready)).then(() => {})
+  : Promise.resolve();
+export const topsoilFullReady: Promise<void> = layers
+  ? Promise.all(layers.map((l) => l.fullReady)).then(() => {})
   : Promise.resolve();
 
 export function rockMaps(stone: ReturnType<typeof rockSurface>) {

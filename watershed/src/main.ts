@@ -24,6 +24,7 @@ import { rainAt, SEASON_SECONDS, type Phase } from "./weather.ts";
 import { MAX_RAIN } from "./hud/year.ts";
 import { type Quality } from "./view/quality.ts";
 import { createStage, SIZE } from "./view/stage.ts";
+import { assetsFullReady } from "./view/assetsReady.ts";
 import { startLandTiles } from "./view/terrainDetail.ts";
 import { viewShiftPx } from "./view/framing.ts";
 import { floatTexture, type Land } from "./view/studyLand.ts";
@@ -45,7 +46,7 @@ const valley = document.getElementById("valley")!;
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 
 const [
-  { scene, camera, controls, setRain, render, renderer, frameHomes, resolutionScale, setQuality },
+  { scene, camera, controls, setRain, render, renderer, frameHomes, resolutionScale, setQuality, fullTexturesApplied },
   loadedMatch,
 ] = await Promise.all([createStage(canvas, preferGPU), loadValleyMatch()]);
 const match = loadedMatch!;
@@ -640,6 +641,42 @@ const scheduleSurveyPersist = () => {
       scene.userData.persistRanges?.();
     }
   }, 1500);
+  // Register the content-hashed asset Service Worker after landing so Visit 1 pays 0 ms
+  // while repeat mobile visits bypass GitHub Pages' 10-minute Cache-Control expiry.
+  if (
+    !import.meta.env.DEV &&
+    typeof navigator !== "undefined" &&
+    "serviceWorker" in navigator &&
+    location.protocol !== "file:"
+  ) {
+    setTimeout(() => {
+      if (failed) return;
+      const base = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? "/";
+      const swUrl = new URL(`${base}sw.js`, location.href);
+      const sendWarm = (worker: ServiceWorker | null | undefined) => {
+        if (failed || !worker) return;
+        const origin = location.origin;
+        const urls = new Set<string>([new URL(`${base}`, location.href).href]);
+        for (const entry of performance.getEntriesByType("resource")) {
+          if (entry.name.startsWith(origin) && (/\/assets\//.test(entry.name) || /\/levels\/\d+\.json$/.test(entry.name))) {
+            urls.add(entry.name);
+          }
+        }
+        worker.postMessage({ type: "warm", urls: [...urls] });
+      };
+      // Also re-warm whenever an updated Service Worker takes control after a new deploy.
+      navigator.serviceWorker.addEventListener(
+        "controllerchange",
+        () => void assetsFullReady.then(() => sendWarm(navigator.serviceWorker.controller)),
+        { once: true },
+      );
+      void navigator.serviceWorker
+        .register(swUrl)
+        .then(() => Promise.all([navigator.serviceWorker.ready, assetsFullReady]))
+        .then(([reg]) => sendWarm(reg.active))
+        .catch(() => {});
+    }, 1000);
+  }
 };
 if (document.documentElement.dataset.landed === "true") scheduleSurveyPersist();
 else window.addEventListener("watershed-landed", scheduleSurveyPersist, { once: true });
@@ -720,6 +757,10 @@ const timing = { frameMs: 0, target: 0, lagMs: 0, drawAgeMs: 0, computeLag: 0, s
   },
   backend: "cpu", // where the water runs
   renderer: WEBGPU ? "webgpu" : "webgl2",
+  get fullTexturesApplied() {
+    return fullTexturesApplied();
+  },
+  fullTexturesReady: assetsFullReady,
   get edits() {
     return edits;
   },

@@ -415,8 +415,8 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     bakeMesh = new THREE.Mesh(mesh.geometry, material);
     landBakeMat = bakeMat;
     landFiller = { mesh: bakeMesh, bakeMat };
-    scene.userData.invalidateRvt = (worldRect?: { minX: number; maxX: number; minZ: number; maxZ: number }) =>
-      landSvt?.invalidate(worldRect);
+    scene.userData.invalidateRvt = (worldRect?: { minX: number; maxX: number; minZ: number; maxZ: number }, paced?: boolean) =>
+      landSvt?.invalidate(worldRect, paced);
     allocation.onBake((renderer, camera, _full, stepOnly) => {
       if (!landSvt || !bakeMesh) return false;
       // SVT bakes into offscreen atlases via bakeMesh without mutating culled buffers.
@@ -508,6 +508,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   const landRange = scene.userData.landRange as readonly [number, number] | undefined;
   delete scene.userData.landRange;
   const ranges = createRanges(n, cell, heights, colors, normal, wet, outerBed, original, outlets, undefined, allocation, () => landFiller, landRange);
+  scene.userData.invalidateRangesRvt = ranges.invalidateRvt;
   scene.userData.persistRanges = ranges.persist;
   scene.userData.disposeRanges = ranges.dispose;
   let landBakeCompiled = false;

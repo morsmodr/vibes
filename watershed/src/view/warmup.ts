@@ -1,5 +1,6 @@
 import * as THREE from "three/webgpu";
 import { Fn, float, reference, screenUV, texture, vec3, vec4 } from "three/tsl";
+import { surfaces } from "./scene.ts";
 
 // Mirror Three r187's ShadowNode/Renderer _getShadowNodes(material) so compileShadows
 // precompiles the exact shadow pipeline used by real shadow passes (zero cache misses).
@@ -267,30 +268,43 @@ export async function pacePipelines(renderer: THREE.WebGPURenderer, scene: THREE
   const seen = new Set<THREE.Material>();
   const original = renderer.getRenderObjectFunction();
   const previous = renderer.getRenderTarget();
+  const isHeavy = (m: THREE.Material) => {
+    const kind = surfaces.get(m)?.kind;
+    return kind === "terrain" || kind === "ranges" || kind === "water";
+  };
   try {
     let longestGap = 0;
     let remaining = true;
+    let heavyProbed = 0;
     while (remaining && !gl.isContextLost()) {
       remaining = false;
-      let submitted = false;
+      let submitted = 0;
+      let batchHasHeavy = false;
       renderer.setRenderTarget(target);
       renderer.setRenderObjectFunction((...args) => {
         const material = args[4];
         if (seen.has(material)) return;
-        if (submitted) { remaining = true; return; }
+        const heavy = isHeavy(material);
+        // Isolate heavy terrain/ranges/water shaders 1 per frame, while batching up to
+        // 4 lightweight materials per probe so mobile WebGL2 avoids 15+ extra fence polls.
+        if (submitted > 0 && (batchHasHeavy || heavy || submitted >= 4)) {
+          remaining = true;
+          return;
+        }
         seen.add(material);
         renderer.renderObject(...args);
-        submitted = true;
+        submitted++;
+        if (heavy) batchHasHeavy = true;
       });
       try { renderer.render(scene, camera); }
       finally {
         renderer.setRenderObjectFunction(original);
         renderer.setRenderTarget(previous);
       }
+      if (batchHasHeavy) heavyProbed++;
       longestGap = Math.max(longestGap, await waitForDraw(gl, true));
-      // Leave pacing early when the initial heavy draws complete without
-      // stalling animation; otherwise pace every remaining shader cleanly.
-      if (seen.size === 2 && longestGap < 45) break;
+      // Leave pacing early only after probing at least two heavy shaders cleanly without stalling.
+      if (heavyProbed >= 2 && longestGap < 45) break;
     }
   } finally { target.dispose(); }
 }

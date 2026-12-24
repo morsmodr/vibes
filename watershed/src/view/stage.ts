@@ -1,6 +1,7 @@
 import { configure, nativeRatio, type Quality } from "./quality.ts";
 import { daylight, returnLight, surfaceRecipe } from "./sunbreak.ts";
 import { assetsReady, assetTextures } from "./assetsReady.ts";
+import type { AssetTextureEntry } from "./strata.ts";
 import { compileShadows, compileOutput, pacePipelines, waitForDraw } from "./warmup.ts";
 import { bearing, pitch, warmth } from "./light.ts";
 import { fallingRain } from "./rain.ts";
@@ -283,6 +284,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     longTaskObserver = undefined;
     outputDispose?.();
     outputDispose = undefined;
+    for (const entry of assetTextures) entry.disposePending();
   };
   const nextFrame = () =>
     new Promise<void>((resolve) => {
@@ -378,20 +380,25 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     return syncMs;
   };
 
-  // Pre-upload decoded surface JPEGs individually (1/rAF) through gpuQueue so
+  // Pre-upload decoded surface maps individually (1/rAF) through gpuQueue so
   // copyExternalImageToTexture + mipmap generation never stacks onto shader compiles.
   const uploadedTextures = new WeakSet<THREE.Texture>();
-  const readyTextures: THREE.Texture[] = [];
+  const readyEntries: AssetTextureEntry[] = [];
   let drainingTextures = false;
   const drainOneTexture = () => {
-    if (stageDisposed || drainingTextures || startup !== "idle" || !readyTextures.length) return;
+    if (stageDisposed || drainingTextures || startup !== "idle" || !readyEntries.length) return;
     // Pause background JPEG initTexture while studyLand/firstWater is saturating the rAF budget.
     if (scene.userData.firstWater) return;
     drainingTextures = true;
     gpuQueue = gpuQueue
       .then(() => {
-        if (stageDisposed || startup !== "idle" || !readyTextures.length || scene.userData.firstWater) return;
-        const tex = readyTextures.shift()!;
+        if (stageDisposed || startup !== "idle" || !readyEntries.length || scene.userData.firstWater) return;
+        const entry = readyEntries.shift()!;
+        if (entry.hasPendingFull()) {
+          entry.applyFull();
+          uploadedTextures.delete(entry.texture);
+        }
+        const tex = entry.texture;
         if (tex.image && !uploadedTextures.has(tex)) {
           uploadedTextures.add(tex);
           renderer.initTexture(tex);
@@ -400,7 +407,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       .catch(() => {})
       .finally(() => {
         drainingTextures = false;
-        if (!stageDisposed && startup === "idle" && readyTextures.length && !scene.userData.firstWater) {
+        if (!stageDisposed && startup === "idle" && readyEntries.length && !scene.userData.firstWater) {
           void nextFrame().then(drainOneTexture);
         }
       });
@@ -409,7 +416,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     for (const entry of assetTextures) {
       void entry.ready.then(() => {
         if (stageDisposed || uploadedTextures.has(entry.texture)) return;
-        readyTextures.push(entry.texture);
+        readyEntries.push(entry);
         if (startup === "idle") void nextFrame().then(drainOneTexture);
       });
     }
@@ -544,9 +551,14 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
             if (syncMs >= 10) slowCpu = true;
           }
         }
-        // Also drain any decoded surface JPEGs while workers still finish.
-        while (!workersDone && !stageDisposed && readyTextures.length) {
-          const tex = readyTextures.shift()!;
+        // Also drain any decoded surface maps while workers still finish.
+        while (!workersDone && !stageDisposed && readyEntries.length) {
+          const entry = readyEntries.shift()!;
+          if (entry.hasPendingFull()) {
+            entry.applyFull();
+            uploadedTextures.delete(entry.texture);
+          }
+          const tex = entry.texture;
           if (tex.image && !uploadedTextures.has(tex)) {
             const t0 = performance.now();
             uploadedTextures.add(tex);
@@ -640,11 +652,17 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
         await bakeP;
       }
       performance.mark("watershed-compiled");
-      // Ensure every valley JPEG & procedural tile is decoded and uploaded to the GPU
-      // (paced within budget for stragglers) BEFORE Sky LUT, RVT/SVT bakes, and Visible Frame 0.
+      // Ensure every valley texture (256² LOD or already-decoded 1024² full-res) is uploaded
+      // BEFORE Sky LUT, RVT/SVT bakes, and Visible Frame 0.
       await assetsReady;
       sliceSyncMs = 0;
       for (const entry of assetTextures) {
+        if (entry.hasPendingFull()) {
+          // Full-res already finished decoding before Frame 0 (e.g. Wi-Fi / localhost):
+          // swap straight onto tex before initTexture to avoid redundant 256² upload & RVT re-bake.
+          entry.applyFull();
+          uploadedTextures.delete(entry.texture);
+        }
         if (!uploadedTextures.has(entry.texture) && entry.texture.image) {
           const t0 = performance.now();
           uploadedTextures.add(entry.texture);
@@ -653,6 +671,8 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
           await yieldIfNeeded(5);
         }
       }
+      allFullTexturesApplied = assetTextures.every((e) => e.isFullApplied());
+      if (allFullTexturesApplied) performance.mark("watershed-textures-full");
       if (!study) await yieldIfNeeded(6);
       else await yieldTask();
       // Align camera to the opening descent pose before warming Sky LUT, SVT pages,
@@ -742,6 +762,7 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       outputDispose?.();
       outputDispose = undefined;
       performance.mark("watershed-live");
+      if (typeof window !== "undefined") window.dispatchEvent(new Event("watershed-live"));
       canvas.style.visibility = "";
       startup = "ready";
     }
@@ -750,12 +771,17 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
   let lingeringCloud = 0;
   let settledFrames = 0;
   let landedAt = 0;
+  let allFullTexturesApplied = false;
+  let lastRenderAt = 0;
+  let fullUpgradePendingRefresh = false;
+  let rvtRefreshStage = 0;
   return {
     renderer,
     scene,
     camera,
     controls,
     setQuality,
+    fullTexturesApplied: () => allFullTexturesApplied,
     resolutionScale: () => (useAdaptive ? budget?.scale() ?? 1 : 1),
     frameHomes(points: THREE.Vector3[]) { roofs = points; },
     /** Eases the sky and the sun toward the weather. rain is 0 when dry and 1 in a storm. */
@@ -822,6 +848,43 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
       if (startup === "warming") return;
       if (startup === "idle" && fly) return void prepare();
       fly?.();
+      // Stream full-res 1024² texture upgrades after Frame 0 (max 1/rAF when frametime is smooth),
+      // then stagger paced Land SVT and Ranges RVT refreshes across separate frames (zero burst hitch).
+      const nowRender = performance.now();
+      const renderDt = lastRenderAt ? nowRender - lastRenderAt : 16.7;
+      lastRenderAt = nowRender;
+      if (rvtRefreshStage > 0) {
+        if (rvtRefreshStage === 1) {
+          scene.userData.invalidateRvt?.(undefined, true);
+          rvtRefreshStage = 2;
+        } else if (rvtRefreshStage === 2) {
+          rvtRefreshStage = 3;
+        } else {
+          scene.userData.invalidateRangesRvt?.(true);
+          rvtRefreshStage = 0;
+        }
+      } else if (!allFullTexturesApplied && (!fly || renderDt < 22)) {
+        let upgraded = false;
+        for (const entry of assetTextures) {
+          if (entry.hasPendingFull()) {
+            if (entry.applyFull()) {
+              uploadedTextures.add(entry.texture);
+              renderer.initTexture(entry.texture);
+              fullUpgradePendingRefresh = true;
+              upgraded = true;
+              break;
+            }
+          }
+        }
+        if (!upgraded && assetTextures.every((e) => e.isFullApplied())) {
+          allFullTexturesApplied = true;
+          if (fullUpgradePendingRefresh) {
+            fullUpgradePendingRefresh = false;
+            rvtRefreshStage = 1;
+            performance.mark("watershed-textures-full");
+          }
+        }
+      }
       // The overlap is temporary. Wait 15 settled frames after landing before
       // sampling adaptive resolution so landing transition never triggers a downscale.
       if (ratioPending) updateRatio();

@@ -290,6 +290,7 @@ export function createRanges(
   let rangeBakeMat: THREE.NodeMaterial | undefined;
   let rangesRvtMat: THREE.MeshStandardNodeMaterial | undefined;
   let rangesCulleBoundsDirty = false;
+  let invalidatePaced: (() => void) | undefined;
 
   function initCullingAndRvt(sorted?: CompactedBucketData) {
     if (!sorted || !allocation) return;
@@ -367,20 +368,24 @@ export function createRanges(
         bk.maxX >= -shadowExtentX && bk.minX <= shadowExtentX &&
         bk.maxZ >= -shadowExtentZ && bk.minZ <= shadowExtentZ,
     };
+    let pacedRvtBake = false;
     allocation.onBake((renderer, _camera, _full, stepOnly) => {
       if (rangesCulleBoundsDirty) {
         culler.refreshBounds(geometry);
         rangesCulleBoundsDirty = false;
       }
-      return rangesRvt!.bakePending(
+      const baked = rangesRvt!.bakePending(
         renderer,
         mesh,
         rangeBakeMat!,
         () => culler.showAll(geometry),
         resolveLandFiller(),
-        stepOnly ? 1 : Infinity,
-      ) > 0;
+        stepOnly || pacedRvtBake ? 1 : Infinity,
+      );
+      if (baked === 0) pacedRvtBake = false;
+      return baked > 0;
     });
+    invalidatePaced = () => { pacedRvtBake = true; };
     allocation.onCull((camera, full, lossless) => {
       if (full) {
         culler.showAll(geometry);
@@ -416,7 +421,10 @@ export function createRanges(
     startWorker,
     persist,
     dispose,
-    invalidateRvt: () => rangesRvt?.invalidate(),
+    invalidateRvt: (paced = false) => {
+      if (paced) invalidatePaced?.();
+      rangesRvt?.invalidate();
+    },
     compileBake: async (renderer: THREE.WebGPURenderer, includeFiller = true) => {
       if (readyPromise) await readyPromise;
       if (rangesRvt && rangeBakeMat) {

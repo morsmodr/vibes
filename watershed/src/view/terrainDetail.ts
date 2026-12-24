@@ -76,7 +76,13 @@ function persistTilesOffThread(cacheKey: string, joined: Tiles) {
 
 function tileWorkerCount(): number {
   const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 4 : 4;
-  return Math.max(1, Math.min(4, Math.floor(cores / 2)));
+  // Cap to 2 workers on mobile phones so big.LITTLE cores aren't oversubscribed during Catchment.warm().
+  const mobile =
+    typeof navigator !== "undefined" &&
+    navigator.maxTouchPoints > 0 &&
+    typeof screen !== "undefined" &&
+    Math.min(screen.width, screen.height) < 900;
+  return Math.max(1, Math.min(mobile ? 2 : 4, Math.floor(cores / 2)));
 }
 
 /**
