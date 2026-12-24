@@ -2,7 +2,7 @@ import * as THREE from "three/webgpu";
 import { face, pad, sides, size, width } from "../reach/domain.ts";
 import type { Outlet } from "../reach/outfalls.ts";
 import { channelAt, course, profile, riverbedMask, soaking, throat, uneven, valleyFloor } from "./downstreamFloor.ts";
-import { settleMouths, settled, surveyed } from "./threads.ts";
+import { cellAt, stride, surveyed, type Thread } from "./threads.ts";
 
 export { riverbedMask, throat, valleyFloor };
 
@@ -11,11 +11,12 @@ const edge = (width - 1) / 2;
 const half = (size - 1) / 2;
 
 export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
+  const sunk = new Map((surveyed(outlets)?.threads ?? []).filter((t) => t.head !== undefined).map((t) => [t.outlet!, t]));
   const p = grid.getAttribute("position");
   const strips: { start: number; end: number; control: number; controls: number[] }[] = [];
   const extra: number[] = [], cells: number[] = [], indices: number[] = [];
   const fringe: { row: number; cell: number; outlet?: Outlet; distance: number }[] = [];
-  const spans: { row: number; side: number; outlet: Outlet; distance: number; t: number }[] = [];
+  const carried: { side: number; rows: { d: number; center: number; span: number }[] }[] = [];
   for (const side of sides) {
     // Newly wetted benches get a short runout. Permanent channels follow
     // their strongest live control beyond the first two bank-to-bank rows.
@@ -42,7 +43,6 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
           const axis = (edge + distance) * (side % 2 ? 1 : -1);
           const cross = section ? section.center + section.span * (2 * i / (last - first) - 1) : first + i - half;
           const dy = section ? -section.fall : -0.024 * d;
-          if (outlet) spans.push({ row: p.count + cells.length / 2, side, outlet, distance, t: 2 * i / (last - first) - 1 });
           row.push(p.count + cells.length / 2);
           fringe.push({ row: p.count + cells.length / 2, cell: face(side, first + i, pad), outlet, distance });
           // Feather the flood fringe near each permanent channel so
@@ -59,9 +59,46 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
       }
       if (outlet) strips.push({ start, end: p.count + cells.length / 2, control: outlet.control, controls: outlet.controls });
     }
+    // A river that sinks short of the controls has no water of its own to
+    // follow there. Lay its sheet from where it sinks, at the depth it still
+    // has in the last playable row.
+    function carry(o: Outlet, { path, sinks, head }: Thread) {
+      const from = p.count + cells.length / 2, across = 12;
+      const facing = side % 2 ? 1 : -1, along = side < 2 ? 1 : 0;
+      const outward = (k: number) => (path[k + 1 - along] - half) * facing - edge;
+      const rows: { d: number; center: number; span: number; fall: number }[] = [];
+      let reached = -Infinity;
+      for (let k = Math.max(0, sinks! - 3) * stride; k < path.length; k += stride) {
+        const d = outward(k);
+        if (d < reached + 0.7) continue;
+        reached = d;
+        // It rises from under the last of the solver's film, so no line shows
+        // where one takes over, then fills its bed from bank to bank.
+        const full = 0.1 - 0.3 * (1 - smoothstep(k / stride, sinks! - 3, sinks!));
+        rows.push({ d, center: path[k + along] - half, span: path[k + 3] + 4, fall: o.level - path[k + 2] - full });
+      }
+      const end = profile(o, 0).end + 10;
+      for (let d = Math.max(0, reached) + 2; d <= end; d += d < 36 ? 2 : 4) {
+        const { center, span, fall } = profile(o, d);
+        rows.push({ d, center, span, fall: fall - 0.1 });
+      }
+      carried.push({ side, rows });
+      for (const [r, { d, center, span, fall }] of rows.entries()) for (let i = 0; i <= across; i++) {
+        const row = p.count + cells.length / 2, cross = center + span * (2 * i / across - 1), axis = (edge + d) * facing;
+        extra.push(side < 2 ? axis : cross, -fall - head!, side < 2 ? cross : axis);
+        fringe.push({ row, cell: o.control, outlet: o, distance: d });
+        cells.push(o.control, Math.max(smoothstep(d, end - 6, end), 1 - smoothstep(d, rows[0].d, rows[0].d + 4)) || -1);
+        if (!r || !i) continue;
+        const [a, b] = side === 0 || side === 3 ? [row - across - 1, row] : [row, row - across - 1];
+        indices.push(a - 1, b - 1, a, b - 1, b, a);
+      }
+      strips.push({ start: from, end: p.count + cells.length / 2, control: o.control, controls: o.controls });
+    }
     let start = -pad;
     for (const o of outlets) {
       if (o.side !== side) continue;
+      const own = sunk.get(o);
+      if (own) { carry(o, own); continue; }
       strip(start, o.first);
       strip(o.first, o.last, o);
       start = o.last;
@@ -79,6 +116,13 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
   source.set(cells, p.count * 2);
   const attribute = new THREE.BufferAttribute(source, 2);
   grid.setAttribute("sourceCell", attribute);
+  // How deep each point past the map may look: shallow along its banks and
+  // over its shoals. One shared depth painted a flat band of colour there.
+  const pools = new Float32Array(source.length / 2).fill(0.5);
+  const pool = new THREE.BufferAttribute(pools, 1);
+  grid.setAttribute("pool", pool);
+  const poolAt = (x: number, z: number, bank: number) =>
+    smoothstep(-bank, 0, 3.6) * (0.35 + 0.65 * smoothstep(uneven(1.9 * x, 1.9 * z), 0.2, 0.75));
   const base = grid.index!.array;
   const all = new Uint32Array(indices.length + base.length);
   all.set(indices);
@@ -88,10 +132,22 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
   // A flood can move the main flow to a different mouth. Switch only
   // when the new weir has appreciably more head, or the old one dries.
   // Update only the distant rows. The seam always reads its own cells.
-  let placed = false, draped = false;
+  let draped = false;
   // The country falls away from the solver's floor in places. Lay the sheet
   // over the drawn land there, so a flood never hangs in the air, and let its
   // far shore soak away unevenly. In steps, because it runs while loading.
+  // The solver's water gives way to a river's own sheet. Both at once showed
+  // a double edge, and foam where the solver spills over its controls.
+  function under(x: number, z: number) {
+    let hidden = 0;
+    for (const { side, rows } of carried) {
+      const d = (side < 2 ? x : z) * (side % 2 ? 1 : -1) - edge, along = side < 2 ? z : x;
+      if (d <= rows[0].d || d > 0) continue;
+      const row = rows.find((r) => r.d >= d) ?? rows[0];
+      hidden = Math.max(hidden, smoothstep(d, rows[0].d + 1, rows[0].d + 5) * (1 - smoothstep(Math.abs(along - row.center), row.span - 2, row.span)));
+    }
+    return hidden;
+  }
   function* drape(survey: NonNullable<ReturnType<typeof surveyed>>) {
     const { bed, banks, washes, drawn } = survey;
     const points = grid.getAttribute("position") as THREE.BufferAttribute;
@@ -101,15 +157,18 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
       const x = points.getX(i), z = points.getZ(i);
       if (Math.max(Math.abs(x), Math.abs(z)) <= half) continue;
       points.setY(i, sag(i, x, z));
-      source[2 * i + 1] = soaking(x, z, banks[i], !!washes[i]);
+      source[2 * i + 1] = Math.max(soaking(x, z, banks[i], !!washes[i]), under(x, z) || -1);
+      pools[i] = poolAt(x, z, banks[i]);
     }
     for (const [i, { row, cell, outlet, distance }] of fringe.entries()) {
       if (i % 1024 === 0) yield;
-      const x = points.getX(row), z = points.getZ(row);
+      const x = points.getX(row), z = points.getZ(row), own = outlet && sunk.get(outlet);
       // Beside a river only the solver's own pool is left, and the drawn river
       // has already turned away from it.
       let bank = outlet ? banks[cell] : 1e3, dry = !!washes[cell];
-      if (outlet && distance > 4) {
+      if (own && distance <= 0) {
+        bank = banks[cellAt(x + half, z + half)];
+      } else if (outlet && (own || distance > 4)) {
         bank = Infinity;
         const along = outlet.side < 2 ? z : x;
         for (let k = 0; k < course(outlet).channels.length; k++) {
@@ -119,28 +178,25 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
         }
       } else points.setY(row, Math.min(points.getY(row), sag(cell, x, z)));
       // The narrowing sheet ends beside its channel, wherever the flood is higher.
-      const side = outlet ? smoothstep(bank, 1.5, 4 + 3 * uneven(2 * x, 2 * z)) * smoothstep(distance, 4, 20)
+      const side = outlet ? smoothstep(bank, 1.5, 4 + 3 * uneven(2 * x, 2 * z)) * (own ? 1 : smoothstep(distance, 4, 20))
         : 1 - smoothstep(banks[cell], 2, 6);
       source[2 * row + 1] = Math.max(source[2 * row + 1], soaking(x, z, bank, dry), side || -1);
+      pools[row] = poolAt(x, z, bank);
     }
+    // Faces that have soaked away everywhere are never seen again, yet each of
+    // their pixels ran the water shader to find that out. Fold them up.
+    const index = grid.index!, faces = index.array;
+    for (let i = 0; i < faces.length; i += 3) {
+      if (i % 49152 === 0) yield;
+      if (source[2 * faces[i] + 1] >= 1 && source[2 * faces[i + 1] + 1] >= 1 && source[2 * faces[i + 2] + 1] >= 1)
+        faces[i + 1] = faces[i + 2] = faces[i];
+    }
+    index.needsUpdate = true;
     // A mouth can switch before the next draw and upload its own rows alone.
     attribute.addUpdateRange(0, source.length);
-    points.needsUpdate = attribute.needsUpdate = true;
+    points.needsUpdate = attribute.needsUpdate = pool.needsUpdate = true;
   }
   return (depth: Float32Array, recorded?: Uint32Array) => {
-    if (!placed) {
-      // The first water shows where each river really crosses. Move the
-      // sheet over those channels once, without changing its triangles.
-      settleMouths(outlets, depth);
-      placed = settled(outlets);
-      const moved = grid.getAttribute("position") as THREE.BufferAttribute;
-      for (const { row, side, outlet, distance, t } of spans) {
-        const { center, span } = profile(outlet, distance);
-        if (side < 2) moved.setZ(row, center + span * t);
-        else moved.setX(row, center + span * t);
-      }
-      moved.needsUpdate = true;
-    }
     const survey = draped ? undefined : surveyed(outlets);
     if (survey) {
       // The land takes longer to build than the first water. In calm weather no

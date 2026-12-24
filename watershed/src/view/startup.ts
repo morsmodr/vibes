@@ -1,6 +1,13 @@
-import { rimByBed } from "./approach.ts";
+import { rimByBed, riversByBed } from "./approach.ts";
 import type { FromWorker, ToWorker } from "../sim.worker.ts";
-import { basin, key, loadValleyMatch } from "./place.ts";
+import { basin, key, loadValleyMatch, study } from "./place.ts";
+
+// WebGL2 in balanced gameplay skips the soil PBR color/RHA pair in ground.ts, while
+// outcrop.ts only reads cliff rock maps. Skip downloading ~450-490 kB of unused JPEGs.
+const search = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
+export const needSoilPbr =
+  study ||
+  (typeof navigator !== "undefined" && "gpu" in navigator && !search?.has("cpu"));
 
 // The entry point and the renderer must request precisely the same assets.
 export const surfaces = [
@@ -13,8 +20,12 @@ export const surfaces = [
 export const physicalSurfaces = [
   basin ? new URL("./surfaces/cliff_side_color.jpg", import.meta.url) : new URL("./surfaces/marble_cliff_04_color.jpg", import.meta.url),
   basin ? new URL("./surfaces/cliff_side_rha.jpg", import.meta.url) : new URL("./surfaces/marble_cliff_04_rha.jpg", import.meta.url),
-  basin ? new URL("./surfaces/aerial_ground_rock_color.jpg", import.meta.url) : new URL("./surfaces/aerial_grass_rock_color.jpg", import.meta.url),
-  basin ? new URL("./surfaces/aerial_ground_rock_rha.jpg", import.meta.url) : new URL("./surfaces/aerial_grass_rock_rha.jpg", import.meta.url),
+  ...(needSoilPbr
+    ? [
+        basin ? new URL("./surfaces/aerial_ground_rock_color.jpg", import.meta.url) : new URL("./surfaces/aerial_grass_rock_color.jpg", import.meta.url),
+        basin ? new URL("./surfaces/aerial_ground_rock_rha.jpg", import.meta.url) : new URL("./surfaces/aerial_grass_rock_rha.jpg", import.meta.url),
+      ]
+    : []),
 ];
 
 type Preview = (heights: Float32Array, depth?: Float32Array, homes?: { x: number; y: number }[]) => void;
@@ -47,6 +58,7 @@ function start() {
     }
     if (data.type === "terrain") {
       if (data.rim) rimByBed.set(data.terrain, { signals: data.rim, outlets: data.outlets });
+      if (data.rivers) riversByBed.set(data.terrain, { outlets: data.outlets, outer: data.outer, rivers: data.rivers });
       if (surface) heights = data.terrain;
     }
     if (surface && heights && data.type === "water") {
@@ -82,11 +94,21 @@ function start() {
         return;
       }
       // Pace queued startup messages across animation frames (1/rAF) so the
-      // preview canvas keeps animating at 60 fps instead of freezing on a 4-message burst.
+      // preview canvas keeps animating at 60 fps, coalescing the trivial 0.001 ms
+      // "ground" assignment with the immediately following "terrain" message.
       const nextTick = (fn: () => void) => (typeof document !== "undefined" && document.hidden ? setTimeout(fn, 0) : requestAnimationFrame(fn));
       const drain = () => {
         const message = pending.shift();
-        if (message) receive(message);
+        if (message) {
+          receive(message);
+          if (message.type === "ground" && pending[0]?.type === "terrain") {
+            receive(pending.shift()!);
+          }
+          // Deliver off-thread tiles payload without waiting behind water/game rAF pacing.
+          for (let i = pending.length - 1; i >= 0; i--) {
+            if (pending[i].type === "tiles") receive(pending.splice(i, 1)[0]);
+          }
+        }
         if (pending.length) nextTick(drain);
         else deliver = receive;
       };

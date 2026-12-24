@@ -9,9 +9,10 @@ import { basin } from "./place.ts";
 import * as THREE from "three/webgpu";
 import { extendWater } from "./downstream.ts";
 import { plungeMist } from "./mist.ts";
+import type { PlungeFoot } from "./plungeFeet.ts";
 import { surveyed } from "./threads.ts";
 import { pad } from "../reach/domain.ts";
-import { attribute, clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, mix, normalize, positionLocal, positionWorld, pow, reflect, select, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
+import { attribute, clamp, cameraPosition, Discard, dot, float, Fn, If, int, ivec2, min, mix, normalize, positionLocal, positionWorld, pow, reflect, select, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
 import { treeCover } from "./reflection.ts";
 import { gridGeometry } from "./land.ts";
 import { cloudOffset, windRipples } from "./wind.ts";
@@ -32,7 +33,7 @@ const palette = lightPalette(basin);
 
 export function createWater(n: number, cell: number, terrainTex: THREE.DataTexture, depthAt: DepthAt,
   current: THREE.DataTexture, apron = 12, outlets?: Outlet[], detail?: THREE.DataTexture, churn?: THREE.DataTexture,
-  wavesOn?: THREE.Node<"float">) {
+  wavesOn?: THREE.Node<"float">, precomputedFeet?: PlungeFoot[]) {
   const last = int(n - 1);
   const clampI = clamp as unknown as (v: IntNode, lo: IntNode, hi: IntNode) => IntNode; // the typings only allow floats
   const clampXY = (x: IntNode, y: IntNode) => [clampI(x, int(0), last), clampI(y, int(0), last)] as const;
@@ -93,7 +94,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   const arriving = outlets ? Fn(() => {
     const out = positionLocal.x.abs().max(positionLocal.z.abs()).div(cell).sub((n - 1) / 2 - pad).toVar();
     const seen = body.toVar(), fed = float(1).toVar();
-    If(out.greaterThan(0).and(out.lessThan(30)), () => {
+    If(out.greaterThan(0), () => {
       const near = clampI(x, int(pad), int(n - 1 - pad)), far = clampI(y, int(pad), int(n - 1 - pad));
       const across = x.notEqual(near);
       const most = float(0).toVar();
@@ -103,8 +104,13 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
         most.assign(most.max(depthAt(u, v)));
       }
       // At the edge itself follow the river's own shape, shoals included.
-      most.assign(mix(depthAt(near, far), most, smoothstep(0, 7, out)));
-      seen.assign(seen.min(deepen(most).add(0.02).add(smoothstep(0, 30, out).mul(2.6))));
+      const own = depthAt(near, far), pool = attribute("pool", "float");
+      most.assign(mix(own, most, smoothstep(0, 7, out)));
+      // Its pools gather only as much as still arrives, so a river that runs
+      // low in the valley runs low below it. A flood outside its banks stays
+      // as shallow as it came, or the border shows as a step in colour.
+      const held = mix(own, most, smoothstep(0, 0.12, pool).max(smoothstep(12, 24, out)));
+      seen.assign(seen.min(held.add(0.02).add(pool.mul(smoothstep(0, 30, out)).mul(smoothstep(0.02, 0.2, most)).mul(0.9))));
       // Rain also pools on the solver's floor out there. Draw only water that
       // has come from the valley.
       fed.assign(mix(1, smoothstep(0.05, 0.3, most), smoothstep(0, 4, out).mul(smoothstep(18, 30, out).oneMinus())));
@@ -131,9 +137,11 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     .add(velocity(x,y.sub(1)).y.sub(velocity(x,y.add(1)).y).mul(back.wet).mul(front.wet))
     .max(0).mul(.5));
   // Changes in slope concentrate white water at steps and over shoals.
-  // A uniform sloping reach has nearly equal and opposite deltas.
+  // A uniform sloping reach has nearly equal and opposite deltas. The drop
+  // over the solver's outer controls is not drawn, so it must not foam.
+  const inward = min(float(x).min(float(y)), float(n - 1).sub(float(x).max(float(y))));
   const breakover = varying(left.delta.add(right.delta).abs()
-    .add(back.delta.add(front.delta).abs()).div(cell));
+    .add(back.delta.add(front.delta).abs()).div(cell).mul(smoothstep(1, 5, inward)));
 
   // Interpolate the horizon across the mirror ray. March whole cells
   // on its dominant axis so a slow orbit never snaps to a new bank.
@@ -450,7 +458,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     extend(depth, recorded);
     const bed = landed ? undefined : surveyed(outlets)?.bed;
     landed = true;
-    const spray = bed && plungeMist(n, bed, depth, terrainTex, depthAt);
+    const spray = bed && plungeMist(n, bed, depth, terrainTex, depthAt, precomputedFeet);
     if (spray) mesh.add(spray);
   });
   return Object.assign(mesh, { updateOutlets });

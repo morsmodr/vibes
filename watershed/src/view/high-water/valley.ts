@@ -22,11 +22,12 @@ import { section, type State } from "../../reach/season.ts";
 import { index, point, type Site, type Start } from "../../reach/plan.ts";
 import type { Survey } from "../../reach/survey.ts";
 import type { Outlet } from "../../reach/outfalls.ts";
+import { adoptRivers, type Rivers } from "../threads.ts";
 import { rainAt, WEATHER, type Phase } from "../../weather.ts";
 
 type Sample={game:State,buffer:ArrayBuffer,step:number};
 type Land={type:"land",terrain:Float32Array,outer:Float32Array,original:Float32Array,
-  site:Site,plan:Start,phases:Phase[],mesh:Survey,outlets:Outlet[],initial:Sample};
+  site:Site,plan:Start,phases:Phase[],mesh:Survey,outlets:Outlet[],rivers:Rivers,initial:Sample};
 type Message=Land | ({type:"sample"} & Sample) | {type:"tick",tick:number,ripple:Uint32Array} | {type:"ready"} | {type:"failed",error:string};
 const status=(s:string)=>document.body.dataset.status=s;
 const ripples=new Map<number,Uint32Array>();
@@ -74,7 +75,8 @@ async function open(){
     camera.aspect=innerWidth/innerHeight;
   }
   addEventListener("resize",fit); fit();
-  const {terrain,original,mesh,outer,outlets,initial,site,plan,phases}=await survey.promise;
+  const {terrain,original,mesh,outer,outlets,rivers,initial,site,plan,phases}=await survey.promise;
+  adoptRivers(outlets,outer,rivers);
   const heights=terrain.slice(), river=reachFrame(initial.buffer.slice(0)), depth=river.depth;
   const tex=floatTexture(256,depth), flow=currentTexture(width);
   const grid=(src:Float32Array)=>new T.DataTexture(src,width,width,T.RedFormat,T.FloatType);

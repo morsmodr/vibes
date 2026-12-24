@@ -3,12 +3,17 @@
 // an edit changed, and reports timing.
 //
 import { surveyRim, type RimSignals } from "./view/basinRim.ts";
-import { rangeNoise } from "./view/horizon.ts";
+import { computeLandRange, rangeNoise } from "./view/horizon.ts";
 import { landscapeOf } from "./view/landscape.ts";
+import { findPlungeFeet, type PlungeFoot } from "./view/plungeFeet.ts";
+import { leaving, type Rivers } from "./view/threads.ts";
 import { surface, interval, type Detail } from "./view/flowDetail.ts";
 import { width } from "./reach/domain.ts";
 import type { Body } from "./view/high-water/wake.ts";
 import FineWorker from "./view/fine.worker.ts?worker&inline";
+import type { FineWorkerRequest, FineWorkerResponse } from "./view/fine.worker.ts";
+import { applyGeologyRange, smooth1024, type GeologySliceResult } from "./view/surveyMesh.ts";
+import { createTerrainKernel, loadTerrainModule } from "./reach/terrainKernel.ts";
 import type { Match } from "./reach/plan.ts";
 import {
   advance,
@@ -23,16 +28,18 @@ import {
   type State,
 } from "./reach/season.ts";
 import type { Start } from "./reach/plan.ts";
-import { outfalls, type Outlet } from "./reach/outfalls.ts";
+import type { Outlet } from "./reach/outfalls.ts";
 import { loadKernels } from "./reach/kernel.ts";
 import type { PlayableWater } from "./reach/year.ts";
-import { prepareSurveyBase, type Survey } from "./reach/survey.ts";
+import { finishSurvey, prepareSurveyBase, type PreparedSurveyBase, type Survey } from "./reach/survey.ts";
 import { headwaters } from "./reach/headwaters.ts";
 import { reachFrame, packReach } from "./reach/frame.ts";
+import { isValidCachedTiles, tileTransferables, type Tiles } from "./engine/tilesCache.ts";
+import { isValidScenePrepCache, scenePrepTransferables, type ScenePrepCache } from "./engine/scenePrepCache.ts";
 import { readCache, writeCache } from "./engine/valleyCache.ts";
 
 import { RULE_STEPS } from "./tuning.ts";
-import { withTerrainSnapshot, type Rect } from "./terrain.ts";
+import { withTerrainKernel, withTerrainSnapshot, type Rect } from "./terrain.ts";
 import type { Phase } from "./weather.ts";
 import { STEPS_PER_SECOND } from "./game.ts";
 
@@ -66,7 +73,14 @@ export type FromWorker =
       mesh: Survey;
       outer: Float32Array;
       outlets: Outlet[];
+      rivers?: Rivers;
+      plungeFeet?: PlungeFoot[];
+      landRange?: [number, number];
+      cachedTiles?: Tiles | null;
+      tilesPending?: boolean;
+      cachedScenePrep?: ScenePrepCache | null;
     }
+  | { type: "tiles"; cachedTiles: Tiles | null }
   | { type: "patch"; rect: Rect; data: Float32Array }
   | { type: "water"; detail?: Detail; buffer: ArrayBuffer; step: number; target: number; sent: number }
   | { type: "game"; game: State; record?: Start }
@@ -216,31 +230,122 @@ function tick() {
   else scheduled = setTimeout(tick, wait);
 }
 
-// Build the fine survey while the rules warm the initial 256² valley.
-// Embedded browsers may disallow nested workers. In that case survey()
-// generates the same field inline, just as it does for a replay.
-function prepareRelief(seed: number): Promise<Float32Array | undefined> {
-  if (typeof Worker === "undefined" || navigator.hardwareConcurrency <= 2) return Promise.resolve(undefined);
-  return new Promise(resolve => {
-    let worker: Worker | undefined;
-    const finish = (fine?: Float32Array) => {
-      worker?.terminate();
-      resolve(fine);
+// Persistent FineWorker session: runs 1024² terrain.wasm + smooth(3,7) while sim.worker
+// runs warmYear(256) + prepareSurveyBase + smooth(1), splits geology+incision 2-way,
+// and computes Basin surveyRim concurrently with Catchment.warm().
+interface FineSession {
+  fineP: Promise<Float32Array | undefined>;
+  smooth2P: Promise<{ mass: Float32Array; region: Float32Array } | undefined>;
+  runGeologyHalf(
+    key: number,
+    start: number,
+    end: number,
+    local: Float32Array,
+    prepared: PreparedSurveyBase,
+  ): Promise<GeologySliceResult | undefined>;
+  runRim(terrain: Float32Array, n: number, key: number): Promise<RimSignals | undefined>;
+  close(): void;
+}
+
+function startFineSession(seed: number, wasm?: WebAssembly.Module): FineSession | null {
+  if (typeof Worker === "undefined" || navigator.hardwareConcurrency <= 2) return null;
+  let worker: Worker | undefined;
+  let failed = false;
+  let resolveFine!: (v: Float32Array | undefined) => void;
+  let resolveSmooth2!: (v: { mass: Float32Array; region: Float32Array } | undefined) => void;
+  let resolveGeology: ((v: GeologySliceResult | undefined) => void) | undefined;
+  let resolveRim: ((v: RimSignals | undefined) => void) | undefined;
+
+  const fineP = new Promise<Float32Array | undefined>((r) => { resolveFine = r; });
+  const smooth2P = new Promise<{ mass: Float32Array; region: Float32Array } | undefined>((r) => { resolveSmooth2 = r; });
+
+  const abort = () => {
+    if (failed) return;
+    failed = true;
+    worker?.terminate();
+    worker = undefined;
+    resolveFine(undefined);
+    resolveSmooth2(undefined);
+    resolveGeology?.(undefined);
+    resolveRim?.(undefined);
+    resolveGeology = resolveRim = undefined;
+  };
+
+  try {
+    worker = new FineWorker();
+    worker.onmessage = ({ data }: MessageEvent<FineWorkerResponse>) => {
+      if (data.type === "fine") resolveFine(data.fine);
+      else if (data.type === "smooth2") resolveSmooth2({ mass: data.mass, region: data.region });
+      else if (data.type === "geologyDone") {
+        resolveGeology?.(data.result);
+        resolveGeology = undefined;
+      } else if (data.type === "rimDone") {
+        resolveRim?.(data.rim);
+        resolveRim = undefined;
+      }
     };
-    // Bundle this small worker with its parent to avoid another network round trip.
-    try {
-      worker = new FineWorker();
-      worker.onmessage = ({ data }: MessageEvent<Float32Array>) => finish(data);
-      worker.onmessageerror = () => finish();
-      worker.onerror = event => {
-        event.preventDefault();
-        finish();
-      };
-      worker.postMessage(seed);
-    } catch {
-      finish();
-    }
-  });
+    worker.onmessageerror = abort;
+    worker.onerror = (event) => {
+      event.preventDefault();
+      abort();
+    };
+    worker.postMessage({ type: "start", seed, wasm } satisfies FineWorkerRequest);
+  } catch {
+    abort();
+    return null;
+  }
+
+  return {
+    fineP,
+    smooth2P,
+    runGeologyHalf(key, start, end, local, prepared) {
+      if (failed || !worker) return Promise.resolve(undefined);
+      return new Promise((resolve) => {
+        resolveGeology = resolve;
+        try {
+          const { refined, mask } = prepared;
+          const posSlice = refined.position.slice(start * 3, end * 3);
+          const uvSlice = refined.uv.slice(start * 2, end * 2);
+          const expSlice = refined.exposure.slice(start, end);
+          const shlSlice = refined.shoulder.slice(start, end);
+          const localCopy = local.slice();
+          const maskCopy = mask.slice();
+          worker!.postMessage(
+            {
+              type: "geology",
+              key,
+              start,
+              end,
+              local: localCopy,
+              position: posSlice,
+              uv: uvSlice,
+              exposure: expSlice,
+              shoulder: shlSlice,
+              mask: maskCopy,
+            } satisfies FineWorkerRequest,
+            [posSlice.buffer, uvSlice.buffer, expSlice.buffer, shlSlice.buffer, localCopy.buffer, maskCopy.buffer],
+          );
+        } catch {
+          abort();
+        }
+      });
+    },
+    runRim(terrain, n, key) {
+      if (failed || !worker) return Promise.resolve(undefined);
+      return new Promise((resolve) => {
+        resolveRim = resolve;
+        try {
+          const copy = terrain.slice();
+          worker!.postMessage({ type: "rim", terrain: copy, n, key } satisfies FineWorkerRequest, [copy.buffer]);
+        } catch {
+          abort();
+        }
+      });
+    },
+    close() {
+      abort();
+    },
+  };
 }
 
 function configureDetail(contacts: Body[] | null) {
@@ -384,6 +489,7 @@ function cloneSurveyForCache(mesh: Survey, rim: RimSignals | undefined, ground: 
       normal: mesh.normal.slice(),
       exposure: mesh.exposure.slice(),
       shoulder: mesh.shoulder.slice(),
+      boundingSphere: [...mesh.boundingSphere],
     },
     rim: rim ? [rim[0].slice(), rim[1].slice(), rim[2].slice()] : undefined,
     ground: ground.slice(),
@@ -410,108 +516,206 @@ async function receive(e: MessageEvent<ToWorker>) {
     const key = msg.match?.level.seed ?? msg.key;
     const isBasin = landscapeOf(key) === "basin";
     const cacheKey = `survey:${key}`;
-    // Start WASM kernel fetch/compile in parallel with the IndexedDB read; on a cache
-    // miss, spawn FineWorker immediately without waiting for loadKernels() to finish.
+    // Start WASM kernel fetch/compile (pipes + terrain) and off-thread tiles:${key}:256 IDB read
+    // in parallel with survey:${key} (600 ms timeout avoids the main-thread Basin timeout cliff).
     const kernelsP = loadKernels();
-    const cachedRaw = await readCache<CachedSurvey>(cacheKey);
+    const terrainModP = loadTerrainModule();
+    let tilesDone = false;
+    let resolvedTiles: Tiles | null = null;
+    const cachedTilesP = readCache<Tiles>(`tiles:${key}:256`, 600).then((raw) => {
+      tilesDone = true;
+      resolvedTiles = isValidCachedTiles(raw) ? raw : null;
+      return resolvedTiles;
+    });
+    const cachedScenePrepP = readCache<ScenePrepCache>(`scene:${key}:balanced`, 600);
+    const cachedRaw = await readCache<CachedSurvey>(cacheKey, 600);
     const cached = isValidCachedSurvey(cachedRaw, isBasin) ? cachedRaw : null;
     const hasSpring = !!(cached && isValidSpringSnapshot(cached.spring, cached.ground));
 
     let run: Run;
     let sim: PlayableWater;
     let mesh: Survey;
+    let rim: RimSignals | undefined;
     let groundCopy: Float32Array | undefined;
     let kernels: Awaited<typeof kernelsP>;
     let restoredFromCache = false;
+    let fineSession: FineSession | null = null;
 
-    if (cached && hasSpring) {
-      // Repeat-visit fast path: emit preview relief immediately from cached ground and
-      // restore bit-exact post-warmup WASM state without running 1,200 warmup steps.
-      const groundBuf = cached.ground!.slice();
-      post({ type: "ground", heights: groundBuf }, [groundBuf.buffer]);
-      const [loadedKernels, m] = await Promise.all([kernelsP, msg.match ? Promise.resolve(msg.match) : matchReady]);
-      kernels = loadedKernels;
-      const homesMatch =
-        m.level.seed === key &&
-        m.level.homes.length === 5 &&
-        cached.spring!.homes.every((h, i) => h.id === m.level.homes[i]?.id && h.x === m.level.homes[i]?.x && h.y === m.level.homes[i]?.y);
-      const farmsMatch =
-        m.level.farms.length === 5 &&
-        cached.spring!.farms.every((f, i) => f.x === m.level.farms[i]?.x && f.y === m.level.farms[i]?.y);
-      if (homesMatch && farmsMatch) {
-        ({ run, sim } = restoreRun(m, cached.spring!, kernels?.live));
-        mesh = cached.mesh;
-        restoredFromCache = true;
+    try {
+      if (cached && hasSpring) {
+        // Repeat-visit fast path: emit preview relief immediately from cached ground and
+        // restore bit-exact post-warmup WASM state without running 1,200 warmup steps.
+        const groundBuf = cached.ground!.slice();
+        post({ type: "ground", heights: groundBuf }, [groundBuf.buffer]);
+        const [loadedKernels, m] = await Promise.all([kernelsP, msg.match ? Promise.resolve(msg.match) : matchReady]);
+        kernels = loadedKernels;
+        const homesMatch =
+          m.level.seed === key &&
+          m.level.homes.length === 5 &&
+          cached.spring!.homes.every((h, i) => h.id === m.level.homes[i]?.id && h.x === m.level.homes[i]?.x && h.y === m.level.homes[i]?.y);
+        const farmsMatch =
+          m.level.farms.length === 5 &&
+          cached.spring!.farms.every((f, i) => f.x === m.level.farms[i]?.x && f.y === m.level.farms[i]?.y);
+        if (homesMatch && farmsMatch) {
+          ({ run, sim } = restoreRun(m, cached.spring!, kernels?.live));
+          mesh = cached.mesh;
+          rim = cached.rim;
+          restoredFromCache = true;
+        } else {
+          const terrainMod = await terrainModP;
+          const terrainKernel = terrainMod ? createTerrainKernel(terrainMod) : undefined;
+          const year = withTerrainKernel(terrainKernel, () => warmYear(key, kernels));
+          groundCopy = cached.ground!.slice();
+          ({ run, sim, mesh } = prepare(m, kernels, { year, mesh: cached.mesh }));
+          rim = cached.rim;
+        }
       } else {
-        const year = warmYear(key, kernels);
-        groundCopy = cached.ground!.slice();
-        ({ run, sim, mesh } = prepare(m, kernels, { year, mesh: cached.mesh }));
+        const [loadedKernels, terrainMod] = await Promise.all([kernelsP, terrainModP]);
+        kernels = loadedKernels;
+        const terrainKernel = terrainMod ? createTerrainKernel(terrainMod) : undefined;
+        fineSession = cached ? null : startFineSession(key, terrainMod);
+        const year = withTerrainKernel(terrainKernel, () =>
+          withTerrainSnapshot(
+            (heights) => {
+              groundCopy = heights.slice();
+              post({ type: "ground", heights }, [heights.buffer]);
+            },
+            () => warmYear(key, kernels),
+          ),
+        );
+        // Overlap Survey Part 1 (headwaters + grid + relief + dryArea + refineRaw) with
+        // FineWorker while sim.worker would otherwise sit idle waiting on generateTerrain(1024).
+        const preparedSurvey = cached
+          ? undefined
+          : (() => {
+              const src = headwaters(year);
+              return prepareSurveyBase(key, src.bed, src.mask, year.game.homes);
+            })();
+        const m = msg.match ?? (await matchReady);
+        let builtMesh = cached?.mesh;
+        if (cached?.rim) rim = cached.rim;
+        if (!builtMesh && preparedSurvey) {
+          const fine = await fineSession?.fineP;
+          if (fine && fineSession) {
+            // Compute local = smooth(1) on sim.worker while FineWorker computes mass = smooth(3) + region = smooth(7).
+            const local = smooth1024(fine, 1);
+            const count = preparedSurvey.refined.position.length / 3;
+            const mid = count >> 1;
+            // Launch FineWorker on [mid..count) immediately, then run [0..mid) on sim.worker IN PARALLEL!
+            const secondHalfP = fineSession.runGeologyHalf(key, mid, count, local, preparedSurvey);
+            const smooth2 = await fineSession.smooth2P;
+            if (smooth2) {
+              const fields = { local, mass: smooth2.mass, region: smooth2.region };
+              const mix = new Float32Array(count);
+              const cut = new Float32Array(count);
+              applyGeologyRange(key, 0, mid, preparedSurvey.refined, preparedSurvey.mask, fine, fields, mix, cut);
+              const secondHalf = await secondHalfP;
+              if (!secondHalf) {
+                applyGeologyRange(key, mid, count, preparedSurvey.refined, preparedSurvey.mask, fine, fields, mix, cut);
+              }
+              builtMesh = finishSurvey(preparedSurvey, fine, { fields, preEvaluated: { mix, cut, secondHalf } });
+            } else {
+              builtMesh = withTerrainKernel(terrainKernel, () => finishSurvey(preparedSurvey, fine));
+            }
+          } else {
+            builtMesh = withTerrainKernel(terrainKernel, () => finishSurvey(preparedSurvey, fine));
+          }
+        }
+        ({ run, sim, mesh } = prepare(m, kernels, {
+          year,
+          mesh: builtMesh,
+        }));
       }
-    } else {
-      const fine = cached ? Promise.resolve(undefined) : prepareRelief(key);
-      kernels = await kernelsP;
-      const year = withTerrainSnapshot(
-        (heights) => {
-          groundCopy = heights.slice();
-          post({ type: "ground", heights }, [heights.buffer]);
-        },
-        () => warmYear(key, kernels),
-      );
-      // Overlap Survey Part 1 (headwaters + grid + relief + dryArea + refineRaw) with
-      // FineWorker while sim.worker would otherwise sit idle waiting on generateTerrain(1024).
-      const preparedSurvey = cached
-        ? undefined
-        : (() => {
-            const src = headwaters(year);
-            return prepareSurveyBase(key, src.bed, src.mask, year.game.homes);
-          })();
-      const m = msg.match ?? (await matchReady);
-      ({ run, sim, mesh } = prepare(m, kernels, {
-        year,
-        fine: await fine,
-        mesh: cached?.mesh,
-        preparedSurvey,
-      }));
-    }
 
-    world = run;
-    const kernel = kernels?.live;
-    pack = kernel?.pack;
-    accelerated = !!kernel;
-    coupled = sim;
-    const outer = coupled.reach.sim.terrain.slice();
-    const { n, terrain } = world.sim;
-    const rim = isBasin ? (cached?.rim ?? surveyRim(terrain, n, 1, rangeNoise(key))) : undefined;
-    pendingPersist =
-      restoredFromCache
-        ? null
-        : {
-            cacheKey,
-            snapshot: cloneSurveyForCache(mesh, rim, groundCopy ?? terrain, snapshotRun(world)),
-          };
-    if (persistRequested && pendingPersist) {
-      const job = pendingPersist;
-      pendingPersist = null;
-      void writeCache(job.cacheKey, job.snapshot);
+      world = run;
+      const kernel = kernels?.live;
+      pack = kernel?.pack;
+      accelerated = !!kernel;
+      coupled = sim;
+      const outer = coupled.reach.sim.terrain.slice();
+      const { n, terrain } = world.sim;
+      // On Basin, overlap exact post-grading surveyRim (~45 ms) on FineWorker with
+      // pack + outfalls + surveyMouths + settleMouths + findPlungeFeet + computeLandRange + cache clone!
+      const rimP =
+        isBasin && !rim && fineSession
+          ? fineSession.runRim(terrain, n, key)
+          : undefined;
+
+      spare = reachFrame();
+      if (pack) pack(spare.packed);
+      else packReach(coupled.reach.sim, spare.depth.buffer);
+      // Compute downstream river threads, plunge-mist feet, and landform range off-thread
+      // using the exact packed display depth (spare.river) for 0-diff parity with water.ts.
+      const { outlets, rivers } = leaving(coupled.reach, spare.river.slice());
+      const plungeFeet = findPlungeFeet(width, outer, spare.river);
+      const landRange = computeLandRange(key);
+      if (isBasin && !rim) {
+        rim = (await rimP) ?? surveyRim(terrain, n, 1, rangeNoise(key));
+      }
+      pendingPersist =
+        restoredFromCache
+          ? null
+          : {
+              cacheKey,
+              snapshot: cloneSurveyForCache(mesh, rim, groundCopy ?? terrain, snapshotRun(world)),
+            };
+      if (persistRequested && pendingPersist) {
+        const job = pendingPersist;
+        pendingPersist = null;
+        void writeCache(job.cacheKey, job.snapshot);
+      }
+      worldMs = performance.now() - t0;
+      const rawCachedScenePrep = await cachedScenePrepP;
+      const cachedTiles = tilesDone ? resolvedTiles : undefined;
+      const tilesPending = !tilesDone;
+      const cachedScenePrep = isValidScenePrepCache(rawCachedScenePrep) ? rawCachedScenePrep : null;
+      const terrainCopy = terrain.slice();
+      const transfers: Transferable[] = [
+        mesh.rows.buffer,
+        mesh.indices.buffer,
+        mesh.position.buffer,
+        mesh.uv.buffer,
+        mesh.normal.buffer,
+        mesh.exposure.buffer,
+        mesh.shoulder.buffer,
+        terrainCopy.buffer,
+        outer.buffer,
+      ];
+      if (rivers.lift) transfers.push(rivers.lift.buffer);
+      if (rivers.depth) transfers.push(rivers.depth.buffer);
+      for (const t of rivers.threads) transfers.push(t.path.buffer);
+      if (cachedTiles) transfers.push(...tileTransferables(cachedTiles));
+      if (cachedScenePrep) transfers.push(...scenePrepTransferables(cachedScenePrep));
+      post(
+        {
+          type: "terrain",
+          rim,
+          n,
+          terrain: terrainCopy,
+          phases: world.phases,
+          mesh,
+          outer,
+          outlets,
+          rivers,
+          plungeFeet,
+          landRange,
+          cachedTiles,
+          tilesPending,
+          cachedScenePrep,
+        },
+        transfers,
+      );
+      if (tilesPending) {
+        void cachedTilesP.then((tiles) => {
+          post({ type: "tiles", cachedTiles: tiles }, tiles ? tileTransferables(tiles) : []);
+        });
+      }
+      dirty = true;
+      flush();
+      publish();
+    } finally {
+      fineSession?.close();
     }
-    worldMs = performance.now() - t0;
-    spare = reachFrame();
-    post(
-      {
-        type: "terrain",
-        rim,
-        n,
-        terrain: terrain.slice(),
-        phases: world.phases,
-        mesh,
-        outer,
-        outlets: outfalls(coupled.reach),
-      },
-      Object.values(mesh).map((a) => a.buffer),
-    );
-    dirty = true;
-    flush();
-    publish();
   } else if (msg.type === "persist") {
     persistRequested = true;
     const job = pendingPersist;

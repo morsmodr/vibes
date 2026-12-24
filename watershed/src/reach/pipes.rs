@@ -82,10 +82,19 @@ fn advance<const N: usize, const W: usize, const SEALED: bool>(dt: f64, gain: f6
         t,
         b,
     } = unsafe { &mut *core::ptr::addr_of_mut!(GRID) };
+    // Vectorize surface = bed + depth (f32 + f32, bit-exact across 4 lanes; N is 256 or 288).
+    let bed_ptr = bed.as_ptr();
+    let dep_ptr = depth.as_ptr();
+    let s_ptr = s.as_mut_ptr();
     for y in 0..N {
-        for x in 0..N {
-            let i = y * N + x;
-            s[(y + 1) * W + 1 + x] = bed[i] + depth[i];
+        let src_row = y * N;
+        let dst_row = (y + 1) * W + 1;
+        for x in (0..N).step_by(4) {
+            unsafe {
+                let b4 = v128_load(bed_ptr.add(src_row + x).cast());
+                let d4 = v128_load(dep_ptr.add(src_row + x).cast());
+                v128_store(s_ptr.add(dst_row + x).cast(), f32x4_add(b4, d4));
+            }
         }
     }
     if !SEALED {
@@ -127,10 +136,32 @@ fn advance<const N: usize, const W: usize, const SEALED: bool>(dt: f64, gain: f6
         }
     }
     let mut deficit = 0.;
+    let gain_zero = gain == 0.;
+    let gain_v = f64x2_splat(gain);
+    let r_ptr = r.as_ptr();
+    let l_ptr = l.as_ptr();
+    let b_ptr = b.as_ptr();
+    let t_ptr = t.as_ptr();
+    let dep_mut = depth.as_mut_ptr();
     for y in 0..N {
         for x in (0..N).step_by(2) {
             let i = y * N + x;
             let p = (y + 1) * W + 1 + x;
+            if gain_zero {
+                // When dry with zero incoming flux and gain == 0, Pass 2 already zeroed outgoing
+                // fluxes, so net == 0, depth stays +0.0, and deficit is unchanged (0 ULP exact).
+                let active = unsafe {
+                    (dep_mut.add(i).cast::<u64>().read_unaligned()
+                        | r_ptr.add(p - 1).cast::<u64>().read_unaligned()
+                        | l_ptr.add(p + 1).cast::<u64>().read_unaligned()
+                        | b_ptr.add(p - W).cast::<u64>().read_unaligned()
+                        | t_ptr.add(p + W).cast::<u64>().read_unaligned())
+                        & 0x7fff_ffff_7fff_ffff
+                };
+                if active == 0 {
+                    continue;
+                }
+            }
             let incoming = f64x2_add(
                 f64x2_add(f64x2_add(pair(r, p - 1), pair(l, p + 1)), pair(b, p - W)),
                 pair(t, p + W),
@@ -144,7 +175,7 @@ fn advance<const N: usize, const W: usize, const SEALED: bool>(dt: f64, gain: f6
             );
             let d = f64x2_add(
                 f64x2_add(pair(depth, i), f64x2_mul(dt, net)),
-                f64x2_splat(gain),
+                gain_v,
             );
             put(depth, i, f64x2_pmax(zero, d));
             // Scalar reduction preserves the precise evaporation audit order.

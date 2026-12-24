@@ -3,7 +3,7 @@ import { tiles } from "./tiles.ts";
 import { simulation } from "./startup.ts";
 import { basin, key, study, landmarks, loadValleyMatch, valleyMatch } from "./place.ts";
 import { bearing, pitch, wind, balance, warmth, elevation } from "./light.ts";
-import { eyeAt, rimByBed, type Course } from "./approach.ts";
+import { eyeAt, rimByBed, riversByBed, type Course } from "./approach.ts";
 import { clouds, opening } from "./cloudbank.ts";
 
 const reduce = matchMedia("(prefers-reduced-motion: reduce)");
@@ -149,7 +149,18 @@ export function firstPaint() {
         }
         const sendSurface = () => {
           if (!dismissed && !revealing) {
-            worker.postMessage({ heights, depth, homes, rim: rimByBed.get(heights), landmarks: landmarks(heights), frame: frame() });
+            const flow = riversByBed.get(heights);
+            worker.postMessage({
+              heights,
+              depth,
+              homes,
+              rim: rimByBed.get(heights),
+              outlets: flow?.outlets,
+              outer: flow?.outer,
+              rivers: flow?.rivers,
+              landmarks: landmarks(heights),
+              frame: frame(),
+            });
           }
         };
         if (depth && !valleyMatch) void loadValleyMatch().then(sendSurface).catch(() => {});
@@ -164,7 +175,17 @@ export function firstPaint() {
     if (!depth && basin) source = heights;
     if (dismissed || revealing || !depth) return;
     void Promise.all([import("./preview.ts"), import("../drainage.ts"), loadValleyMatch()]).then(([{ approach, survey }, { valleyFocus }]) => {
-      const surface = { heights, depth, homes, rim: rimByBed.get(heights), landmarks: landmarks(heights) };
+      const flow = riversByBed.get(heights);
+      const surface = {
+        heights,
+        depth,
+        homes,
+        rim: rimByBed.get(heights),
+        outlets: flow?.outlets,
+        outer: flow?.outer,
+        rivers: flow?.rivers,
+        landmarks: landmarks(heights),
+      };
       if (preview?.ground !== ground || revealing) return;
       // Match the worker's pre-settlement headwater phase in the fallback.
       const flight = approach(ground, frame(), valley, source ? { ...surface, heights: source } : surface);

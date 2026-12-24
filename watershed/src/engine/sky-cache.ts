@@ -16,6 +16,7 @@ export const SKY_LUT_HEIGHT = 768;
 export interface SkyDomeCache {
   readonly target: THREE.RenderTarget;
   invalidate(): void;
+  compile(renderer: THREE.WebGPURenderer): Promise<void>;
   update(
     renderer: THREE.WebGPURenderer,
     clockVal: number,
@@ -75,6 +76,22 @@ export function createSkyDomeCache(
 
   function invalidate() {
     hasBaked = false;
+  }
+
+  async function compile(renderer: THREE.WebGPURenderer) {
+    const prevTarget = renderer.getRenderTarget();
+    const prevAutoClear = renderer.autoClear;
+    const prevShadow = renderer.shadowMap.enabled;
+    renderer.autoClear = false;
+    renderer.shadowMap.enabled = false;
+    try {
+      renderer.setRenderTarget(target);
+      await renderer.compileAsync(bakeScene, bakeCam);
+    } finally {
+      renderer.shadowMap.enabled = prevShadow;
+      renderer.autoClear = prevAutoClear;
+      renderer.setRenderTarget(prevTarget);
+    }
   }
 
   function update(
@@ -151,5 +168,5 @@ export function createSkyDomeCache(
     bakeMat.dispose();
   }
 
-  return { target, invalidate, update, sampleRay, dispose };
+  return { target, invalidate, compile, update, sampleRay, dispose };
 }

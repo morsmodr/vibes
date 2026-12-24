@@ -64,6 +64,8 @@ function isValidCachedRanges(v: RangesBuildOutput | null, { withBuckets, outerBe
   }
   if (outerBed && outlets) {
     if (
+      !(v.plants?.trees instanceof Float32Array) ||
+      !(v.plants.scrub instanceof Float32Array) ||
       !(v.banks instanceof Float32Array) ||
       !(v.washes instanceof Uint8Array) ||
       v.banks.length !== width * width ||
@@ -87,11 +89,13 @@ async function receive({ data }: MessageEvent<RangesBuildInput>) {
         riverbed: built.riverbed.slice(),
         exposure: built.exposure.slice(),
         indices: built.indices.slice(),
+        boundingSphere: built.boundingSphere?.slice() as [number, number, number, number] | undefined,
         bucketData: built.bucketData
           ? { buckets: built.bucketData.buckets, sourceIndices: built.bucketData.sourceIndices.slice() }
           : undefined,
         banks: built.banks?.slice(),
         washes: built.washes?.slice(),
+        plants: built.plants && { trees: built.plants.trees.slice(), scrub: built.plants.scrub.slice() },
       };
   const result: RangesWorkerResult = { ...built, fromCache };
   const transfers: Transferable[] = [
@@ -105,6 +109,7 @@ async function receive({ data }: MessageEvent<RangesBuildInput>) {
   if (result.bucketData) transfers.push(result.bucketData.sourceIndices.buffer);
   if (result.banks) transfers.push(result.banks.buffer);
   if (result.washes) transfers.push(result.washes.buffer);
+  if (result.plants) transfers.push(result.plants.trees.buffer, result.plants.scrub.buffer);
   self.postMessage(result, transfers);
   if (snapshot) {
     // Write to IndexedDB entirely off the main thread after cold-load handoff completes.

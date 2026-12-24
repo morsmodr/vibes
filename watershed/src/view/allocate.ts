@@ -57,6 +57,37 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
   /** Cleanup callbacks for offscreen engine resources (RVT RenderTargets, bake materials, LOD geometries). */
   const disposeHooks: (() => void)[] = [];
   const culled = new WeakSet<THREE.Object3D>();
+  // Shared 0-tap shadow materials for opaque SHADOW_LAYER-only instanced casters
+  // (Loose stone, Interior detail) so Three r187 never compiles or runs PBR colorNodes in shadows.
+  const opaqueShadowMats = new Map<string, THREE.MeshBasicNodeMaterial>();
+  const shadowNodeIds = new WeakMap<object, number>();
+  let nextShadowNodeId = 1;
+  const opaqueShadowMatFor = (mat: THREE.Material | THREE.Material[]): THREE.MeshBasicNodeMaterial | null => {
+    if (Array.isArray(mat)) return null;
+    const isNode = mat instanceof THREE.NodeMaterial;
+    if (
+      mat.transparent ||
+      mat.alphaTest > 0 ||
+      ("map" in mat && !!mat.map) ||
+      ("alphaMap" in mat && !!mat.alphaMap) ||
+      (isNode && (!!mat.opacityNode || !!mat.castShadowNode || !!mat.maskNode || !!mat.maskShadowNode || !!mat.depthNode))
+    ) return null;
+    const pos = isNode ? (mat.castShadowPositionNode || mat.positionNode || null) : null;
+    let pid = 0;
+    if (pos) {
+      pid = shadowNodeIds.get(pos) ?? 0;
+      if (!pid) { pid = nextShadowNodeId++; shadowNodeIds.set(pos, pid); }
+    }
+    const key = `${pid}:${mat.side}:${mat.shadowSide ?? -1}`;
+    let shared = opaqueShadowMats.get(key);
+    if (!shared) {
+      shared = new THREE.MeshBasicNodeMaterial({ side: mat.side });
+      if (mat.shadowSide != null) shared.shadowSide = mat.shadowSide;
+      if (pos) shared.positionNode = pos;
+      opaqueShadowMats.set(key, shared);
+    }
+    return shared;
+  };
   let dirty = true;
   scene.traverse((light) => {
     if (light instanceof THREE.DirectionalLight) light.shadow.camera.layers.enable(SHADOW_LAYER);
@@ -142,6 +173,12 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
       mesh.add(twinLod1);
       culled.add(twinLod1);
     }
+    // Now that visible twins hold the PBR material, replace opaque SHADOW_LAYER-only
+    // parents (Loose stone, Interior detail) with a shared 0-tap shadow material.
+    if (mesh.castShadow) {
+      const fastShadowMat = opaqueShadowMatFor(mesh.material);
+      if (fastShadowMat) mesh.material = fastShadowMat;
+    }
 
     if (!source.boundingSphere) source.computeBoundingSphere();
     const sphere = source.boundingSphere!;
@@ -186,7 +223,9 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
       If(shown, () => {
         if (to1 && counter1) {
           const dist = max(c.sub(view.eye).length(), float(1));
-          const lodThreshold = select(view.lossless.equal(uint(1)), float(lodPxCin), float(lodPxPerf));
+          // Stands past the border are scenery. They change over nearer the camera.
+          const beyond = max(c.x.abs(), c.z.abs()).greaterThan(128);
+          const lodThreshold = select(view.lossless.equal(uint(1)), float(lodPxCin), select(beyond, float(3 * lodPxPerf), float(lodPxPerf)));
           const useLod0 = view.full.equal(uint(1))
             .or(lodThreshold.lessThanEqual(float(0)))
             .or(r.mul(view.pixels).greaterThanEqual(dist.mul(lodThreshold)));
@@ -351,8 +390,9 @@ export function allocation(renderer: THREE.WebGPURenderer, scene: THREE.Scene, l
         // Precompile all compute pipelines asynchronously off the main thread before dispatch.
         const compileCompute = (renderer as unknown as { compileComputeAsync?: (nodes: THREE.ComputeNode[]) => Promise<void> }).compileComputeAsync;
         if (compileCompute) {
+          const t0 = performance.now();
           await compileCompute.call(renderer, passes);
-          await nextFrame();
+          if (performance.now() - t0 >= 4) await nextFrame();
         }
         let sliceStart = performance.now();
         for (const pass of passes) {

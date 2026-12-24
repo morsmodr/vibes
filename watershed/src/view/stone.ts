@@ -6,6 +6,7 @@ import { normalWorld, positionWorld, texture, vec3 } from "three/tsl";
 import { daylight, groundLight, storm, sunshine } from "./atmosphere.ts";
 import { basin } from "./place.ts";
 import type { Rect } from "../terrain.ts";
+import type { InstancedBatchData } from "../engine/scenePrepCache.ts";
 
 function pendingFractureMap() {
   const size = 256;
@@ -31,9 +32,7 @@ const fractureEntry = pendingFractureMap();
 export const fractures = fractureEntry.tile;
 export const fracturesReady: Promise<void> = fractureEntry.ready;
 
-// Scatter once on the initial catchment. Loose stone stays put as the
-// channel moves. A brush stroke removes the affected outcrops.
-export function* talusAsync(n: number, cell: number, heights: Float32Array, depth: Float32Array) {
+function createTalusGeometryAndMaterial() {
   const material = new THREE.MeshLambertNodeMaterial();
   material.userData.fastShadow = true;
   const fleck = texture(fractures, positionWorld.xz.add(positionWorld.y.mul(0.48)).mul(0.18));
@@ -61,6 +60,26 @@ export function* talusAsync(n: number, cell: number, heights: Float32Array, dept
     normal.fromBufferAttribute(normals, i).lerp(outward, 0.23).normalize();
     normals.setXYZ(i, normal.x, normal.y, normal.z);
   }
+  return { geometry, material };
+}
+
+export function talusFromCache(n: number, data: InstancedBatchData) {
+  const { geometry, material } = createTalusGeometryAndMaterial();
+  const count = data.ids.length;
+  const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, count));
+  (mesh.instanceMatrix.array as Float32Array).set(data.matrices);
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(count ? data.colors.slice() : new Float32Array(3), 3);
+  mesh.instanceColor.needsUpdate = true;
+  mesh.name = "Loose stone";
+  surfaces.set(material, { kind: "stone" });
+  return scatter(mesh, Array.from(data.ids), n);
+}
+
+// Scatter once on the initial catchment. Loose stone stays put as the
+// channel moves. A brush stroke removes the affected outcrops.
+export function* talusAsync(n: number, cell: number, heights: Float32Array, depth: Float32Array) {
+  const { geometry, material } = createTalusGeometryAndMaterial();
   yield;
   const mesh = new THREE.InstancedMesh(geometry, material, 3700);
   const indices: number[] = [];
@@ -153,7 +172,9 @@ export function scatter(mesh: THREE.InstancedMesh, indices: number[], n: number)
   mesh.receiveShadow = mesh.castShadow = true;
   function patch(rect: Rect) {
     for (let j = mesh.count - 1; j >= 0; j--) {
-      const i = indices[j], x = i % n - rect.x0, y = Math.floor(i / n) - rect.y0;
+      const i = indices[j];
+      if (i < 0) continue; // past the border
+      const x = i % n - rect.x0, y = Math.floor(i / n) - rect.y0;
       if (x < -1 || y < -1 || x > rect.w || y > rect.h) continue;
       // Disc-shaped edits and planting beds leave their corners intact.
       // Vary the last half-cell to break up a hard line of surviving scrub.
@@ -170,5 +191,5 @@ export function scatter(mesh: THREE.InstancedMesh, indices: number[], n: number)
       mesh.instanceColor!.needsUpdate = true;
     }
   }
-  return { mesh, patch };
+  return { mesh, patch, ids: indices };
 }

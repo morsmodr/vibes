@@ -241,7 +241,11 @@ export function supportedCuts(y: Float32Array, index: ArrayLike<number>, cut: Fl
     total[j] += cut[i];
     count[i]++;
     count[j]++;
-    if (y[i] < y[j]) [i, j] = [j, i];
+    if (y[i] < y[j]) {
+      const tmp = i;
+      i = j;
+      j = tmp;
+    }
     if (y[i] > y[up[j]]) up[j] = i;
     if (y[j] < y[down[i]]) down[i] = j;
   }

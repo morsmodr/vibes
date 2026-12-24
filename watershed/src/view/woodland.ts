@@ -6,6 +6,7 @@ type Place = (index: number, x: number, y: number, z: number,
   width: number, height: number, length: number, rx: number, ry: number, rz: number, tint: number) => void;
 
 export const treeLimit = (basin: boolean) => basin ? 415 : 1340;
+export const borderLimit = 240;
 
 // Reproduce the same stands at both levels of detail. Return the generator
 // at the first shrub so later batches keep the original random sequence.
@@ -18,16 +19,15 @@ export function* woodlandAsync(key: number, basin: boolean, n: number, cell: num
 
   // Start stands on the wet side of the divide, then let them thin out at
   // the treeline, on scree, and away from the water table in the dry basin.
-  for (let j = 0; j < 800 && count < limit; j++) {
-    if (j && j % 100 === 0) yield;
-    const x = 9 + Math.floor(random() * (n - 18)), y = 9 + Math.floor(random() * (n - 18));
+  function stand(random: () => number, x: number, y: number, limit: number) {
     const center = y * n + x;
-    if (!Number.isFinite(distance[center]) || heights[center] > (basin ? 29 : 28)) continue;
+    if (!Number.isFinite(distance[center]) || heights[center] > (basin ? 29 : 28)) return;
     const vigor = random();
     for (let k = 0; k < 27 && count < limit; k++) {
       const span = Math.sqrt(k) * (0.58 + 0.82 * vigor);
       const u = x + Math.round((2 * random() - 1) * span);
       const v = y + Math.round((2 * random() - 1) * span);
+      if (u < 1 || v < 1 || u > n - 2 || v > n - 2) continue;
       const i = v * n + u;
       const h = heights[i], d = distance[i];
       if (!Number.isFinite(d) || d < 1.5 || depth[i] > 0.018 || occupied[i]) continue;
@@ -46,6 +46,19 @@ export function* woodlandAsync(key: number, basin: boolean, n: number, cell: num
       count++;
       occupied[i] = 1;
     }
+  }
+  for (let j = 0; j < 800 && count < limit; j++) {
+    if (j && j % 100 === 0) yield;
+    stand(random, 9 + Math.floor(random() * (n - 18)), 9 + Math.floor(random() * (n - 18)), limit);
+  }
+  yield;
+  // Those stands keep clear of the border. Fill the ring they leave, as
+  // densely, from a sequence of its own, so the rest stay where they were.
+  const border = seededRandom(key ^ 0x1d72f5);
+  const most = count + borderLimit;
+  for (let j = 0; j < 800 && count < most; j++) {
+    const x = 1 + Math.floor(border() * (n - 2)), y = 1 + Math.floor(border() * (n - 2));
+    if (Math.min(x, y, n - 1 - x, n - 1 - y) < 9) stand(border, x, y, most);
   }
   return random;
 }

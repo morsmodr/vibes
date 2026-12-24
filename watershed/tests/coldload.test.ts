@@ -1,15 +1,22 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { RANGES_BUCKETS } from "../src/engine/buckets.ts";
+import { isValidScenePrepCache, scenePrepTransferables, type ScenePrepCache } from "../src/engine/scenePrepCache.ts";
 import { buildSvtTileIndex, SVT_TILE_COUNT } from "../src/engine/svtIndex.ts";
 import { readCache, writeCache } from "../src/engine/valleyCache.ts";
 import { levels, resolve } from "../src/reach/calendar.ts";
+import { headwaters } from "../src/reach/headwaters.ts";
+import { kernel } from "../src/reach/kernel.ts";
 import { LEVEL_SEEDS, resolveSeed } from "../src/reach/levelSeeds.ts";
 import { action } from "../src/reach/plan.ts";
-import { advance, prepare, restoreRun, snapshotRun, start } from "../src/reach/season.ts";
-import { generateTerrain } from "../src/terrain.ts";
+import { advance, prepare, replay, restoreRun, snapshotRun, start, warmYear } from "../src/reach/season.ts";
+import { finishSurvey, prepareSurveyBase } from "../src/reach/survey.ts";
+import { createTerrainKernel } from "../src/reach/terrainKernel.ts";
+import { generateTerrain, withTerrainKernel } from "../src/terrain.ts";
 import { createIncision, incision } from "../src/view/cuts.ts";
 import { buildRangesGeometry } from "../src/view/ranges.build.ts";
+import { applyGeologyRange, evalGeologySlice, smooth1024 } from "../src/view/surveyMesh.ts";
 
 test("ranges.build produces valid geometry, unit normals, and complete spatial partition", () => {
   const n = 256;
@@ -144,4 +151,127 @@ test("snapshotRun and restoreRun reproduce identical post-start water and rules 
   for (let i = 0; i < cold.sim.depth.length; i++) {
     assert.equal(restored.sim.depth[i], cold.sim.depth[i]);
   }
+});
+
+test("terrain.wasm matches JS generateTerrain(256) and generateTerrain(1024) bit-for-bit (0 ULP)", async () => {
+  const wasmMod = await WebAssembly.compile(readFileSync(new URL("../src/reach/terrain.wasm", import.meta.url)));
+  const tk = createTerrainKernel(wasmMod);
+  for (const [n, seed] of [
+    [256, 20280403],
+    [256, 7668520166],
+    [1024, 20280403],
+    [1024, 7668520166],
+  ] as const) {
+    const js = generateTerrain(n, seed);
+    const wa = tk.generate(n, seed);
+    const a = new Uint32Array(js.buffer);
+    const b = new Uint32Array(wa.buffer);
+    assert.equal(b.length, a.length);
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) assert.fail(`0-ULP mismatch at n=${n} seed=${seed} idx=${i}: js=${js[i]} wasm=${wa[i]}`);
+    }
+  }
+});
+
+test("2-way parallel finishSurvey matches single-threaded finishSurvey bit-for-bit", async () => {
+  const wasmMod = await WebAssembly.compile(readFileSync(new URL("../src/reach/terrain.wasm", import.meta.url)));
+  const pipesMod = await WebAssembly.compile(readFileSync(new URL("../src/reach/pipes.wasm", import.meta.url)));
+  const tk = createTerrainKernel(wasmMod);
+  const seed = 20280403;
+  const year = withTerrainKernel(tk, () => warmYear(seed, { survey: kernel(pipesMod, true), live: kernel(pipesMod) }));
+  const src = headwaters(year);
+  const fine = tk.generate(1024, seed);
+
+  const single = finishSurvey(prepareSurveyBase(seed, src.bed, src.mask, year.game.homes), fine);
+
+  const parBase = prepareSurveyBase(seed, src.bed, src.mask, year.game.homes);
+  const fields = { local: smooth1024(fine, 1), mass: smooth1024(fine, 3), region: smooth1024(fine, 7) };
+  const count = parBase.refined.position.length / 3;
+  const mid = count >> 1;
+  const secondHalf = evalGeologySlice(
+    seed,
+    mid,
+    count,
+    parBase.refined.position.slice(mid * 3, count * 3),
+    parBase.refined.uv.slice(mid * 2, count * 2),
+    parBase.refined.exposure.slice(mid, count),
+    parBase.refined.shoulder.slice(mid, count),
+    parBase.mask,
+    fine,
+    fields,
+    true,
+  );
+  const mix = new Float32Array(count);
+  const cut = new Float32Array(count);
+  applyGeologyRange(seed, 0, mid, parBase.refined, parBase.mask, fine, fields, mix, cut);
+  const parallel = finishSurvey(parBase, fine, { fields, preEvaluated: { mix, cut, secondHalf } });
+
+  assert.deepEqual(parallel.rows, single.rows);
+  assert.deepEqual(parallel.indices, single.indices);
+  assert.deepEqual(parallel.position, single.position);
+  assert.deepEqual(parallel.normal, single.normal);
+  assert.deepEqual(parallel.boundingSphere, single.boundingSphere);
+});
+
+test("optimized pipes.wasm + terrain.wasm match pure JS replay bit-for-bit across Alpine & Basin", async () => {
+  const wasmMod = await WebAssembly.compile(readFileSync(new URL("../src/reach/terrain.wasm", import.meta.url)));
+  const pipesMod = await WebAssembly.compile(readFileSync(new URL("../src/reach/pipes.wasm", import.meta.url)));
+  const tk = createTerrainKernel(wasmMod);
+  // Full 3-season 14,400-step replay on Alpine
+  const mAlpine = resolve(20280403, true);
+  const actAlpine = action(mAlpine, { site: mAlpine.level.sites[0].id, raised: [mAlpine.level.homes[0].id] });
+  const jsAlpine = replay(mAlpine, actAlpine);
+  const wasmAlpine = withTerrainKernel(tk, () =>
+    replay(mAlpine, actAlpine, { survey: kernel(pipesMod, true), live: kernel(pipesMod) }),
+  );
+  assert.deepEqual(wasmAlpine.game.result, jsAlpine.game.result);
+  assert.deepEqual(wasmAlpine.game.losses, jsAlpine.game.losses);
+  assert.equal(wasmAlpine.game.harvest, jsAlpine.game.harvest);
+
+  // Multi-weather 1,200-step replay on Basin (covers dry-pair skip, rain, evap, and exact deficit)
+  const mBasin = resolve(7668520166, true);
+  const actBasin = action(mBasin, { site: mBasin.level.sites[0].id, raised: [mBasin.level.homes[0].id] });
+  const jsBasin = prepare(mBasin);
+  const wasmBasin = withTerrainKernel(tk, () =>
+    prepare(mBasin, { survey: kernel(pipesMod, true), live: kernel(pipesMod) }),
+  );
+  start(jsBasin.run, actBasin);
+  start(wasmBasin.run, actBasin);
+  advance(jsBasin.run, 1200);
+  advance(wasmBasin.run, 1200);
+  assert.deepEqual(wasmBasin.run.game.homes, jsBasin.run.game.homes);
+  assert.deepEqual(wasmBasin.run.game.farms, jsBasin.run.game.farms);
+  assert.equal(wasmBasin.run.game.harvest, jsBasin.run.game.harvest);
+  for (let i = 0; i < jsBasin.sim.depth.length; i++) {
+    assert.equal(wasmBasin.sim.depth[i], jsBasin.sim.depth[i]);
+  }
+});
+
+test("scenePrepCache validates packed snapshots and collects unique transferables", () => {
+  const mkBatch = (n: number) => ({
+    matrices: new Float32Array(n * 16),
+    colors: new Float32Array(n * 3),
+    ids: new Int32Array(n),
+  });
+  const snap: ScenePrepCache = {
+    talus: mkBatch(10),
+    floodplainDist: new Float32Array(256 * 256),
+    floodplainSurf: new Float32Array(256 * 256),
+    trees: mkBatch(20),
+    scrub: mkBatch(15),
+    canopy: new Uint8Array(256 * 256 * 4),
+    habitatHorizonRA: new Uint8Array(256 * 256 * 2),
+    habitatMoisture: new Uint8Array(256 * 256),
+    clearedSites: "-100,200;150,-300",
+    populateBlocks: [mkBatch(4)],
+    populateChips: mkBatch(30),
+    habitatGB: new Uint8Array(256 * 256 * 2),
+    footprints: new Uint8Array(512 * 512),
+  };
+  assert.equal(isValidScenePrepCache(snap), true);
+  assert.equal(isValidScenePrepCache({ ...snap, canopy: new Uint8Array(16) }), false);
+  assert.equal(isValidScenePrepCache({ ...snap, clearedSites: 12 as unknown as string }), false);
+  const transfers = scenePrepTransferables(snap);
+  assert.ok(transfers.length >= 15);
+  assert.equal(new Set(transfers).size, transfers.length);
 });

@@ -7,6 +7,8 @@ import { basin, key, study } from "./place.ts";
 import { scatter } from "./stone.ts";
 import { bakeHabitat } from "./topsoil.ts";
 import { detailed, occlusion, mode } from "./studyMode.ts";
+import type { InstancedBatchData, ScenePrepCache } from "../engine/scenePrepCache.ts";
+import { writeCache } from "../engine/valleyCache.ts";
 type Habitat = ReturnType<typeof bakeHabitat> extends Generator<unknown, infer T> ? T : never;
 export { floatTexture, type Land } from "./land.ts";
 
@@ -28,7 +30,12 @@ export function createLand(...args: Parameters<typeof original>) {
       const dt = lastStart ? now - lastStart : 16.7;
       lastStart = now;
       const until = now + (dt > 22 ? 4 : 8);
-      while (!work.next().done) {
+      for (let step = work.next(); !step.done; step = work.next()) {
+        if (step.value === "wait") {
+          if (typeof document !== "undefined" && document.hidden) setTimeout(resume, 0);
+          else requestAnimationFrame(resume);
+          return;
+        }
         if (study || performance.now() < until) continue;
         if (typeof document !== "undefined" && document.hidden) setTimeout(resume, 0);
         else requestAnimationFrame(resume);
@@ -42,8 +49,25 @@ export function createLand(...args: Parameters<typeof original>) {
   function* prepare() {
     if (!waterDepth) return;
     const start = performance.now();
+    const preloaded = !study ? (scene.userData.preloadedScenePrep as ScenePrepCache | null | undefined) : undefined;
+    delete scene.userData.preloadedScenePrep;
+    if (!study && scene.userData.awaitSites) {
+      // Wait for all startup site groups (dams, homes, farms) before clearing & baking so
+      // clearedSites is deterministic across cold and repeat visits (no subset mismatch).
+      while (!scene.userData.sitesPlaced) yield "wait";
+    }
     yield;
+    if (preloaded?.footprints) scene.userData.deferFootprintsUpdate = true;
     scene.userData.clearSites?.();
+    delete scene.userData.deferFootprintsUpdate;
+    const siteCoords: string[] = [];
+    for (const o of scene.children) {
+      if (o instanceof THREE.Group) {
+        siteCoords.push(`${Math.round(o.position.x * 10)},${Math.round(o.position.z * 10)}`);
+      }
+    }
+    siteCoords.sort();
+    const clearedSites = siteCoords.join(";");
     yield;
     const grid = scene.children.find(
       (m) => m instanceof THREE.Mesh && m.geometry.hasAttribute("shoulder"),
@@ -68,10 +92,87 @@ export function createLand(...args: Parameters<typeof original>) {
     }
     const stones: THREE.InstancedMesh[] = [];
     yield;
-    if (occlusion) site = yield* bakeHabitat(heights, waterDepth, trees, stones);
-    if (detailed) patches = yield* populate(scene, n, cell, heights, waterDepth, grid.geometry, site, land.sampleHeight);
+    const hasHabitat = !!(preloaded?.habitatHorizonRA && preloaded.habitatMoisture);
+    const fullMatch =
+      hasHabitat &&
+      preloaded!.clearedSites === clearedSites &&
+      !!preloaded!.habitatGB &&
+      (!detailed || !!preloaded!.populateChips);
+    if (occlusion) {
+      site = yield* bakeHabitat(
+        heights,
+        waterDepth,
+        trees,
+        stones,
+        hasHabitat
+          ? {
+              horizonRA: preloaded!.habitatHorizonRA!,
+              moisture: preloaded!.habitatMoisture!,
+              gb: fullMatch ? preloaded!.habitatGB : undefined,
+            }
+          : undefined,
+      );
+    }
+    let popSnapshot: { blocks: InstancedBatchData[]; chips: InstancedBatchData } | undefined;
+    if (detailed) {
+      if (fullMatch && preloaded?.populateChips) {
+        patches = yield* populateFromCache(scene, n, preloaded.populateBlocks ?? [], preloaded.populateChips);
+      } else {
+        const built = yield* populate(scene, n, cell, heights, waterDepth, grid.geometry, site, land.sampleHeight);
+        patches = built.placed;
+        popSnapshot = built.snapshot;
+      }
+    }
     stones.push(...patches.filter((b) => b.mesh.castShadow).map((b) => b.mesh));
-    if (site && stones.length) yield* site.stampContacts(true);
+    if (site && stones.length && !fullMatch) yield* site.stampContacts(true);
+
+    // Restore or finish footprints contact map now that clearedGroupCount match is known.
+    const fpApi = scene.userData.footprintsApi as
+      | { copyData(): Uint8Array<ArrayBuffer>; restore(src: Uint8Array, totalCount: number): void; update(t: THREE.InstancedMesh, b: THREE.InstancedMesh, s: THREE.InstancedMesh): void }
+      | undefined;
+    const fpMeshes = scene.userData.footprintsMeshes as
+      | { trees: THREE.InstancedMesh; brush: THREE.InstancedMesh; debris: THREE.InstancedMesh }
+      | undefined;
+    if (preloaded?.footprints && fpApi && fpMeshes) {
+      if (fullMatch) {
+        fpApi.restore(preloaded.footprints, fpMeshes.trees.count + fpMeshes.brush.count + fpMeshes.debris.count);
+      } else {
+        fpApi.update(fpMeshes.trees, fpMeshes.brush, fpMeshes.debris);
+      }
+    }
+
+    // On cold miss in gameplay, finalize the compact ~3 MB ScenePrep cache snapshot (BEFORE
+    // allocation.scan() replaces instanceMatrix) for idle persistence after landing.
+    const draft = !study ? (scene.userData.scenePrepDraft as ScenePrepCache | undefined) : undefined;
+    delete scene.userData.scenePrepDraft;
+    if (draft && mode) {
+      if (site) {
+        const cells = n * n;
+        const horizonRA = new Uint8Array(cells * 2);
+        const gb = new Uint8Array(cells * 2);
+        const f = site.field;
+        for (let i = 0; i < cells; i++) {
+          horizonRA[2 * i] = f[4 * i];
+          horizonRA[2 * i + 1] = f[4 * i + 3];
+          gb[2 * i] = f[4 * i + 1];
+          gb[2 * i + 1] = f[4 * i + 2];
+        }
+        draft.habitatHorizonRA = horizonRA;
+        draft.habitatMoisture = new Uint8Array(site.moisture);
+        draft.habitatGB = gb;
+      }
+      draft.clearedSites = clearedSites;
+      if (popSnapshot) {
+        draft.populateBlocks = popSnapshot.blocks;
+        draft.populateChips = popSnapshot.chips;
+      }
+      if (fpApi) draft.footprints = fpApi.copyData();
+      const cacheKey = `scene:${key}:${mode}`;
+      scene.userData.persistScenePrep = () => {
+        void writeCache(cacheKey, draft);
+      };
+    }
+
     scene.userData.invalidateRvt?.();
     const clear = scene.userData.clearSites;
     let seen = 0;
@@ -117,6 +218,66 @@ export function createLand(...args: Parameters<typeof original>) {
         maxZ: (rect.y0 + rect.h + 13 - half) * cell,
       });
     },
+  };
+}
+
+function* populateFromCache(
+  scene: THREE.Scene,
+  n: number,
+  cachedBlocks: InstancedBatchData[],
+  cachedChips: InstancedBatchData,
+) {
+  const useLod = !!scene.userData.allocation;
+  const rock = rockMaterial();
+  const rockLod = useLod ? rockLodMaterial() : undefined;
+  surfaces.set(rock, { kind: "stone" });
+  const placed: ReturnType<typeof scatter>[] = [];
+  if (!basin) {
+    for (let k = 0; k < cachedBlocks.length; k++) {
+      const data = cachedBlocks[k];
+      if (!data.ids.length) continue;
+      const mesh = new THREE.InstancedMesh(block(931 + k, false), rock, data.ids.length);
+      mesh.name = "Interior detail";
+      if (useLod) {
+        mesh.userData.lodGeometry = block(931 + k, true);
+        mesh.userData.lodMaterial = rockLod;
+        mesh.userData.lodPx = 16;
+        mesh.userData.lodPxCinematic = 7;
+      }
+      (mesh.instanceMatrix.array as Float32Array).set(data.matrices);
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(data.colors.slice(), 3);
+      mesh.instanceColor.needsUpdate = true;
+      scene.add(mesh);
+      placed.push(scatter(mesh, Array.from(data.ids), n));
+      yield;
+    }
+  }
+  if (cachedChips.ids.length) {
+    const mesh = new THREE.InstancedMesh(block(511, true), rock, cachedChips.ids.length);
+    mesh.name = "Interior detail";
+    if (useLod) {
+      mesh.userData.lodGeometry = blockLod(511);
+      mesh.userData.lodMaterial = rockLod;
+      mesh.userData.lodPx = 12;
+      mesh.userData.lodPxCinematic = 5;
+    }
+    (mesh.instanceMatrix.array as Float32Array).set(cachedChips.matrices);
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(cachedChips.colors.slice(), 3);
+    mesh.instanceColor.needsUpdate = true;
+    scene.add(mesh);
+    placed.push(scatter(mesh, Array.from(cachedChips.ids), n));
+  }
+  return placed;
+}
+
+function packInstanced(mesh: THREE.InstancedMesh, ids: number[]): InstancedBatchData {
+  const count = ids.length;
+  return {
+    matrices: (mesh.instanceMatrix.array as Float32Array).slice(0, count * 16),
+    colors: mesh.instanceColor ? (mesh.instanceColor.array as Float32Array).slice(0, count * 3) : new Float32Array(count * 3),
+    ids: Int32Array.from(ids),
   };
 }
 
@@ -318,6 +479,8 @@ function* populate(
     }
   }
   const placed: ReturnType<typeof scatter>[] = [];
+  const blockSnaps: InstancedBatchData[] = blocks.map(({ mesh, ids }) => packInstanced(mesh, ids));
+  const chipSnap = packInstanced(chips.mesh, chips.ids);
   for (const { mesh, ids } of batches) {
     if (!ids.length) {
       mesh.geometry.dispose();
@@ -328,5 +491,5 @@ function* populate(
     scene.add(mesh);
     placed.push(scatter(mesh, ids, n));
   }
-  return placed;
+  return { placed, snapshot: { blocks: blockSnaps, chips: chipSnap } };
 }

@@ -1,7 +1,20 @@
 import { landscapeOf } from "./view/landscape.ts";
 import { seededRandom } from "./random.ts";
 import { drainage, valleyFocus } from "./drainage.ts";
+import type { TerrainKernel } from "./reach/terrainKernel.ts";
 export { valleyFocus };
+
+let activeTerrainKernel: TerrainKernel | undefined;
+/** Temporarily route generateTerrain() through the bit-exact terrain.wasm SIMD kernel. */
+export function withTerrainKernel<T>(kernel: TerrainKernel | undefined, build: () => T): T {
+  const previous = activeTerrainKernel;
+  activeTerrainKernel = kernel;
+  try {
+    return build();
+  } finally {
+    activeTerrainKernel = previous;
+  }
+}
 
 // Seeded terrain: a tilted, domain-warped mix of ridged mountains and rolling hills,
 // so rain gathers into valleys and drains toward the low (front) edge.
@@ -111,6 +124,7 @@ export function withTerrainSnapshot<T>(snapshot: NonNullable<typeof carved>, bui
 
 /** Heights in world units, row-major n×n (row = z, col = x). */
 export function generateTerrain(n: number, seed: number): Float32Array {
+  if (activeTerrainKernel && n <= 1024) return activeTerrainKernel.generate(n, seed);
   const h = relief(n, seed);
   erode(h, n, seed);
   return h;

@@ -64,6 +64,10 @@ function pendingTile(url: URL) {
 const [rockEntry, soilEntry] = surfaces.map(pendingTile);
 const rock = rockEntry.map;
 const soil = soilEntry.map;
+export const strataTextures: readonly { texture: THREE.Texture; ready: Promise<void> }[] = [
+  { texture: rockEntry.map, ready: rockEntry.ready },
+  { texture: soilEntry.map, ready: soilEntry.ready },
+];
 export const strataReady: Promise<void> = Promise.all([rockEntry.ready, soilEntry.ready]).then(() => {});
 
 // Each material projection owns its offsets, weights and continuous mip

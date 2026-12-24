@@ -1,4 +1,5 @@
-import { centre, type Match } from "../reach/plan.ts";
+import { challengeOfSeed } from "../daily.ts";
+import { centre, match, version, type Level, type Match } from "../reach/plan.ts";
 import { resolveSeed } from "../reach/levelSeeds.ts";
 import { landscapeOf, landscapeSeed } from "./landscape.ts";
 
@@ -23,10 +24,33 @@ export const basin = landscapeOf(key) === "basin";
 export let valleyMatch: Match | null = null;
 let matchPromise: Promise<Match | null> | undefined;
 
+async function fetchValleyMatch(): Promise<Match> {
+  const daily = practice ? null : challengeOfSeed(request);
+  if (!practice && !daily) throw Error("Invalid UTC day");
+  try {
+    const base = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? "/";
+    const res = await fetch(new URL(`${base}levels/${key}.json`, location.href));
+    if (!res.ok) throw new Error(String(res.status));
+    const data = (await res.json()) as { version?: Record<string, unknown>; level?: Level };
+    if (
+      !data?.level ||
+      data.level.seed !== key ||
+      !data.version ||
+      Object.entries(version).some(([k, v]) => data.version![k] !== v)
+    ) {
+      throw new Error("Outdated survey");
+    }
+    return match(data.level, daily);
+  } catch {
+    const { resolve } = await import("../reach/catalog.ts");
+    return resolve(request, practice);
+  }
+}
+
 export function loadValleyMatch(): Promise<Match | null> {
   if (study) return Promise.resolve(null);
-  return (matchPromise ??= import("../reach/catalog.ts").then(({ resolve }) => {
-    valleyMatch = resolve(request, practice);
+  return (matchPromise ??= fetchValleyMatch().then((resolved) => {
+    valleyMatch = resolved;
     return valleyMatch;
   }));
 }

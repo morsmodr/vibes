@@ -366,45 +366,80 @@ function smooth(a: Float32Array, scale: number, r: number, scratch: Float32Array
   return out;
 }
 
-function geology(key: number, field: Float32Array, scale: number, cuts?: Float32Array) {
-  const width = N * scale;
+export function smooth1024(field: Float32Array, r: number): Float32Array {
   const scratch = new Float32Array(field.length);
-  const colSums = new Float64Array(width);
-  const local = smooth(field, scale, 1, scratch, colSums),
-    mass = smooth(field, scale, 3, scratch, colSums),
-    region = smooth(field, scale, 7, scratch, colSums);
+  const colSums = new Float64Array(N * 4);
+  return smooth(field, 4, r, scratch, colSums);
+}
+
+export interface SmoothFields {
+  local: Float32Array;
+  mass: Float32Array;
+  region: Float32Array;
+}
+
+export interface GeologySliceResult {
+  start: number;
+  end: number;
+  posX: Float32Array;
+  posY: Float32Array;
+  posZ: Float32Array;
+  mix: Float32Array;
+  cut?: Float32Array;
+}
+
+const AX0_I = Math.cos(0) * 3, AX0_J = Math.sin(0) * 3;
+const AX1_I = Math.cos(0.7854) * 3, AX1_J = Math.sin(0.7854) * 3;
+const AX2_I = Math.cos(1.571) * 3, AX2_J = Math.sin(1.571) * 3;
+const AX3_I = Math.cos(2.356) * 3, AX3_J = Math.sin(2.356) * 3;
+
+function createGeologyEval(
+  key: number,
+  local: Float32Array,
+  mass: Float32Array,
+  region: Float32Array,
+  scale: number,
+  cuts?: Float32Array,
+  cutOffset = 0,
+) {
+  const width = N * scale;
   const basin = landscapeOf(key) === "basin";
   const evalIncision = cuts ? createIncision(basin, key) : null;
   const phase = key % 239;
-  const ax0i = Math.cos(0) * 3, ax0j = Math.sin(0) * 3;
-  const ax1i = Math.cos(0.7854) * 3, ax1j = Math.sin(0.7854) * 3;
-  const ax2i = Math.cos(1.571) * 3, ax2j = Math.sin(1.571) * 3;
-  const ax3i = Math.cos(2.356) * 3, ax3j = Math.sin(2.356) * 3;
+  // Hoisted helpers eliminate ~900k per-vertex closure allocations across 448k vertices.
   return (x: number, z: number, h: number, runoff: number, bank: number, index: number) => {
-    const read = (a: Float32Array, dx = 0, dz = 0) => sample(a, (x + dx) * scale, (z + dz) * scale, width);
     const center = (x + z * width) * scale;
-    const short = scale === 4 ? local[center] : read(local),
-      body = scale === 4 ? mass[center] : read(mass),
-      broad = scale === 4 ? region[center] : read(region);
-    const dx = (scale === 4 ? mass[center + 8] - mass[center - 8] : read(mass, 2) - read(mass, -2)) * 0.25,
-      dz = (scale === 4 ? mass[center + 8 * width] - mass[center - 8 * width] : read(mass, 0, 2) - read(mass, 0, -2)) * 0.25;
+    const short = scale === 4 ? local[center] : sample(local, x * scale, z * scale, width),
+      body = scale === 4 ? mass[center] : sample(mass, x * scale, z * scale, width),
+      broad = scale === 4 ? region[center] : sample(region, x * scale, z * scale, width);
+    const dx = (scale === 4 ? mass[center + 8] - mass[center - 8] : sample(mass, (x + 2) * scale, z * scale, width) - sample(mass, (x - 2) * scale, z * scale, width)) * 0.25,
+      dz = (scale === 4 ? mass[center + 8 * width] - mass[center - 8 * width] : sample(mass, x * scale, (z + 2) * scale, width) - sample(mass, x * scale, (z - 2) * scale, width)) * 0.25;
     const grade = Math.hypot(dx, dz),
       u = dx / (grade + 0.001),
       v = dz / (grade + 0.001);
-    let support = Math.min(read(local, ax0i, ax0j), read(local, -ax0i, -ax0j));
-    const s1 = Math.min(read(local, ax1i, ax1j), read(local, -ax1i, -ax1j));
+    let support = Math.min(
+      sample(local, (x + AX0_I) * scale, (z + AX0_J) * scale, width),
+      sample(local, (x - AX0_I) * scale, (z - AX0_J) * scale, width),
+    );
+    const s1 = Math.min(
+      sample(local, (x + AX1_I) * scale, (z + AX1_J) * scale, width),
+      sample(local, (x - AX1_I) * scale, (z - AX1_J) * scale, width),
+    );
     if (s1 > support) support = s1;
-    const s2 = Math.min(read(local, ax2i, ax2j), read(local, -ax2i, -ax2j));
+    const s2 = Math.min(
+      sample(local, (x + AX2_I) * scale, (z + AX2_J) * scale, width),
+      sample(local, (x - AX2_I) * scale, (z - AX2_J) * scale, width),
+    );
     if (s2 > support) support = s2;
-    const s3 = Math.min(read(local, ax3i, ax3j), read(local, -ax3i, -ax3j));
+    const s3 = Math.min(
+      sample(local, (x + AX3_I) * scale, (z + AX3_J) * scale, width),
+      sample(local, (x - AX3_I) * scale, (z - AX3_J) * scale, width),
+    );
     if (s3 > support) support = s3;
     const orphan = s(short - support, 1.1, 4.8);
     const rock = s(grade, 0.35, 1.55);
     const wx = x - 127.5, wz = z - 127.5;
-    const weather = (height: number) => {
-      if (cuts && evalIncision) cuts[index] = evalIncision(wx, wz, height, bank, grade, u, v, orphan, short, body);
-      return height;
-    };
+    let height: number;
     if (basin) {
       const wall = s(Math.abs(body - broad) + grade, 0.7, 3.5);
       const core = lerp(short, body, 0.25 + 0.43 * orphan);
@@ -431,42 +466,130 @@ function geology(key: number, field: Float32Array, scale: number, cuts?: Float32
         bed + 1.2 - 0.051 * wx + 0.024 * wz + 1.25 * bank,
         0.61 * ledgeTop * (1 - s(Math.abs(level - 1.2), 1.1, 3.9)),
       );
-      return weather(
+      height =
         cap +
         rock * ((1.34 * ledge - 0.67 * alcove) * (1 - opening) - 1.23 * opening) -
         0.81 * slots * (1 - 0.57 * orphan) +
-        0.47 * apron,
-      );
+        0.47 * apron;
+    } else {
+      const left = sample(local, (x - v * 3) * scale, (z + u * 3) * scale, width),
+        right = sample(local, (x + v * 3) * scale, (z - u * 3) * scale, width);
+      const divide = short - (left + right) * 0.5;
+      const fork =
+        sample(local, (x + u * 3) * scale, (z + v * 3) * scale, width) -
+        0.5 *
+          (sample(local, (x + 3 * u - 2 * v) * scale, (z + 3 * v + 2 * u) * scale, width) +
+            sample(local, (x + 3 * u + 2 * v) * scale, (z + 3 * v - 2 * u) * scale, width));
+      const crest = s(body - broad, -0.8, 2.4) * (1 - orphan);
+      const high = s(body, 11, 33),
+        meadow = (1 - s(grade, 0.2, 0.86)) * (1 - high);
+      const spine = Math.tanh(0.64 * divide + 0.45 * fork);
+      const neck = sample(local, (x + 1.55 * u) * scale, (z + 1.55 * v) * scale, width);
+      const lobe =
+        neck -
+        0.5 *
+          (sample(local, (x + 1.55 * u - v * 1.48) * scale, (z + 1.55 * v + u * 1.48) * scale, width) +
+            sample(local, (x + 1.55 * u + v * 1.48) * scale, (z + 1.55 * v - u * 1.48) * scale, width));
+      const link = s(Math.abs(fork + divide), 0.18, 1.17);
+      const rib = link * Math.tanh(0.91 * lobe + 0.41 * fork);
+      const slope = lerp(body, short, (0.58 + 0.16 * crest + 0.15 * rock) * (1 - 0.59 * orphan));
+      const trough = s(broad - body, 0.2, 2.5) * (1 - rock);
+      const fluting =
+        (0.17 + 0.82 * rock) * (0.55 * spine + 0.98 * rib - 0.56 * s(-runoff, 0.22, 0.8)) * (1 - 0.76 * orphan);
+      const shoulder = lerp(slope, broad, 0.065 + 0.42 * meadow);
+      height =
+        shoulder +
+        (1 - meadow) * ((0.26 + 0.28 * rock) * (h - short) + fluting + 0.68 * crest * Math.max(0, spine)) +
+        0.31 * trough;
     }
-    const left = read(local, -v * 3, u * 3),
-      right = read(local, v * 3, -u * 3);
-    const divide = short - (left + right) * 0.5;
-    const fork =
-      read(local, u * 3, v * 3) -
-      0.5 * (read(local, 3 * u - 2 * v, 3 * v + 2 * u) + read(local, 3 * u + 2 * v, 3 * v - 2 * u));
-    const crest = s(body - broad, -0.8, 2.4) * (1 - orphan);
-    const high = s(body, 11, 33),
-      meadow = (1 - s(grade, 0.2, 0.86)) * (1 - high);
-    const spine = Math.tanh(0.64 * divide + 0.45 * fork);
-    const neck = read(local, 1.55 * u, 1.55 * v);
-    const lobe =
-      neck -
-      0.5 *
-        (read(local, 1.55 * u - v * 1.48, 1.55 * v + u * 1.48) +
-          read(local, 1.55 * u + v * 1.48, 1.55 * v - u * 1.48));
-    const link = s(Math.abs(fork + divide), 0.18, 1.17);
-    const rib = link * Math.tanh(0.91 * lobe + 0.41 * fork);
-    const slope = lerp(body, short, (0.58 + 0.16 * crest + 0.15 * rock) * (1 - 0.59 * orphan));
-    const trough = s(broad - body, 0.2, 2.5) * (1 - rock);
-    const fluting =
-      (0.17 + 0.82 * rock) * (0.55 * spine + 0.98 * rib - 0.56 * s(-runoff, 0.22, 0.8)) * (1 - 0.76 * orphan);
-    const shoulder = lerp(slope, broad, 0.065 + 0.42 * meadow);
-    return weather(
-      shoulder +
-      (1 - meadow) * ((0.26 + 0.28 * rock) * (h - short) + fluting + 0.68 * crest * Math.max(0, spine)) +
-      0.31 * trough,
-    );
+    if (cuts && evalIncision) {
+      cuts[index - cutOffset] = evalIncision(wx, wz, height, bank, grade, u, v, orphan, short, body);
+    }
+    return height;
   };
+}
+
+/** Evaluates geology + incision over an independent vertex range [start, end) (0 ULP parallel split). */
+export function evalGeologySlice(
+  key: number,
+  start: number,
+  end: number,
+  position: Float32Array,
+  uv: Float32Array,
+  exposure: Float32Array,
+  shoulder: Float32Array,
+  mask: Float32Array,
+  fine: Float32Array,
+  fields: SmoothFields,
+  cuts: boolean,
+): GeologySliceResult {
+  const len = end - start;
+  const posX = new Float32Array(len);
+  const posY = new Float32Array(len);
+  const posZ = new Float32Array(len);
+  const mix = new Float32Array(len);
+  const cut = cuts ? new Float32Array(len) : undefined;
+  const shape = createGeologyEval(key, fields.local, fields.mass, fields.region, 4, cut, start);
+  for (let k = 0; k < len; k++) {
+    const i = start + k;
+    const i3 = k * 3;
+    const px = position[i3], py = position[i3 + 1], pz = position[i3 + 2];
+    posX[k] = px;
+    posY[k] = py;
+    posZ[k] = pz;
+    const x = Math.round(uv[k * 2] * 1020) / 4,
+      z = Math.round((1 - uv[k * 2 + 1]) * 1020) / 4;
+    if (x < 9 || x > 246 || z < 9 || z > 246) continue;
+    const w = sample(mask, x, z);
+    if (!w) continue;
+    const h = fine[Math.round(x * 4) + Math.round(z * 4) * 1024];
+    const goal = shape(x, z, h, exposure[k], shoulder[k], i);
+    posY[k] = lerp(py, goal, w);
+    posX[k] = lerp(px, x - 127.5, w);
+    posZ[k] = lerp(pz, z - 127.5, w);
+    mix[k] = w;
+  }
+  return { start, end, posX, posY, posZ, mix, cut };
+}
+
+/** Applies geology + incision in-place over [start, end) so sim.worker runs [0..mid) concurrently with FineWorker. */
+export function applyGeologyRange(
+  key: number,
+  start: number,
+  end: number,
+  refined: RawSurveyMesh,
+  mask: Float32Array,
+  fine: Float32Array,
+  fields: SmoothFields,
+  mix: Float32Array,
+  cut?: Float32Array,
+) {
+  const pa = refined.position;
+  const uva = refined.uv;
+  const expa = refined.exposure;
+  const shla = refined.shoulder;
+  const shape = createGeologyEval(key, fields.local, fields.mass, fields.region, 4, cut, 0);
+  for (let i = start; i < end; i++) {
+    const x = Math.round(uva[i * 2] * 1020) / 4,
+      z = Math.round((1 - uva[i * 2 + 1]) * 1020) / 4;
+    if (x < 9 || x > 246 || z < 9 || z > 246) continue;
+    const w = sample(mask, x, z);
+    if (!w) continue;
+    const h = fine[Math.round(x * 4) + Math.round(z * 4) * 1024];
+    const i3 = i * 3;
+    const py = pa[i3 + 1];
+    const goal = shape(x, z, h, expa[i], shla[i], i);
+    pa[i3 + 1] = lerp(py, goal, w);
+    pa[i3] = lerp(pa[i3], x - 127.5, w);
+    pa[i3 + 2] = lerp(pa[i3 + 2], z - 127.5, w);
+    mix[i] = w;
+  }
+}
+
+export interface PreEvaluatedGeology {
+  mix: Float32Array;
+  cut?: Float32Array;
+  secondHalf?: GeologySliceResult;
 }
 
 /** Applies geology, cuts, and indexed vertex normals onto an already-refined RawSurveyMesh. */
@@ -478,6 +601,7 @@ export function finishVariantRaw(
   fine: Float32Array,
   rules: boolean,
   cuts: boolean,
+  precomputed?: { fields?: SmoothFields; preEvaluated?: PreEvaluatedGeology },
 ): RawSurveyMesh {
   const pa = refined.position;
   const na = refined.normal;
@@ -485,31 +609,62 @@ export function finishVariantRaw(
   const expa = refined.exposure;
   const shla = refined.shoulder;
   const count = pa.length / 3;
-  const cut = cuts ? new Float32Array(count) : undefined;
-  const shape = rules ? geology(key, fine, 4, cut) : null;
-  const mix = new Float32Array(count);
-  for (let i = 0; i < count; i++) {
-    const x = Math.round(uva[i * 2] * 1020) / 4,
-      z = Math.round((1 - uva[i * 2 + 1]) * 1020) / 4;
-    if (x < 9 || x > 246 || z < 9 || z > 246) continue;
-    const w = sample(mask, x, z);
-    if (!w) continue;
-    const fx = Math.floor(x), fz = Math.floor(z);
-    const j = fx + N * fz, a = x - fx, b = z - fz;
-    const old =
-      a + b <= 1
-        ? terrain[j] * (1 - a - b) + terrain[j + 1] * a + terrain[j + N] * b
-        : terrain[j + N + 1] * (a + b - 1) + terrain[j + N] * (1 - a) + terrain[j + 1] * (1 - b);
-    const h = fine[Math.round(x * 4) + Math.round(z * 4) * 1024];
-    const i3 = i * 3;
-    const py = pa[i3 + 1];
-    const goal = shape ? shape(x, z, h, expa[i], shla[i], i) : py + h - old;
-    pa[i3 + 1] = lerp(py, goal, w);
-    if (shape) {
-      pa[i3] = lerp(pa[i3], x - 127.5, w);
-      pa[i3 + 2] = lerp(pa[i3 + 2], z - 127.5, w);
+  let cut: Float32Array | undefined;
+  let mix: Float32Array;
+  if (rules && precomputed?.preEvaluated) {
+    mix = precomputed.preEvaluated.mix;
+    cut = precomputed.preEvaluated.cut;
+    if (precomputed.preEvaluated.secondHalf) {
+      const { start, end, posX, posY, posZ, mix: mix2, cut: cut2 } = precomputed.preEvaluated.secondHalf;
+      for (let k = 0, i = start; i < end; k++, i++) {
+        const i3 = i * 3;
+        pa[i3] = posX[k];
+        pa[i3 + 1] = posY[k];
+        pa[i3 + 2] = posZ[k];
+        mix[i] = mix2[k];
+        if (cut && cut2) cut[i] = cut2[k];
+      }
     }
-    mix[i] = w;
+  } else {
+    cut = cuts ? new Float32Array(count) : undefined;
+    let shape: ReturnType<typeof createGeologyEval> | null = null;
+    if (rules) {
+      let fields = precomputed?.fields;
+      if (!fields) {
+        const scratch = new Float32Array(fine.length);
+        const colSums = new Float64Array(N * 4);
+        fields = {
+          local: smooth(fine, 4, 1, scratch, colSums),
+          mass: smooth(fine, 4, 3, scratch, colSums),
+          region: smooth(fine, 4, 7, scratch, colSums),
+        };
+      }
+      shape = createGeologyEval(key, fields.local, fields.mass, fields.region, 4, cut, 0);
+    }
+    mix = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const x = Math.round(uva[i * 2] * 1020) / 4,
+        z = Math.round((1 - uva[i * 2 + 1]) * 1020) / 4;
+      if (x < 9 || x > 246 || z < 9 || z > 246) continue;
+      const w = sample(mask, x, z);
+      if (!w) continue;
+      const fx = Math.floor(x), fz = Math.floor(z);
+      const j = fx + N * fz, a = x - fx, b = z - fz;
+      const old =
+        a + b <= 1
+          ? terrain[j] * (1 - a - b) + terrain[j + 1] * a + terrain[j + N] * b
+          : terrain[j + N + 1] * (a + b - 1) + terrain[j + N] * (1 - a) + terrain[j + 1] * (1 - b);
+      const h = fine[Math.round(x * 4) + Math.round(z * 4) * 1024];
+      const i3 = i * 3;
+      const py = pa[i3 + 1];
+      const goal = shape ? shape(x, z, h, expa[i], shla[i], i) : py + h - old;
+      pa[i3 + 1] = lerp(py, goal, w);
+      if (shape) {
+        pa[i3] = lerp(pa[i3], x - 127.5, w);
+        pa[i3 + 2] = lerp(pa[i3 + 2], z - 127.5, w);
+      }
+      mix[i] = w;
+    }
   }
   if (cut) {
     const y = new Float32Array(count);
