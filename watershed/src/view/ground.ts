@@ -198,7 +198,7 @@ function evalGroundSurface(
   // In Basin the same read is stretched down the valley, to lay out its washes.
   const blades = texture(field, basin
     ? vec2(p.x.mul(0.0083), p.z.mul(0.0034)).add(valley.mul(0.16)).add(noise.mul(0.035))
-    : axis.mul(vec2(0.036, 0.051)).add(valley.mul(0.53)).add(noise.mul(0.17)));
+    : axis.mul(vec2(0.036, 0.051)).add(valley.mul(0.53)).add(noise.mul(0.04)));
   const flecks = blades.a.sub(0.5).mul(0.82).add(grain.mul(0.59)).add(blades.r.sub(0.5).mul(0.46)).sub(0.036);
   const sward = vec3(0.152, 0.261, 0.094).mul(shelter.mul(-0.37).add(1.05).max(0.51));
   const grass = mix(turf, sward, meadow.mul(0.68)).mul(mix(vec3(1), tint.mul(flecks.add(1)), close));
@@ -471,7 +471,7 @@ function evalGroundSurface(
     const green = mix(mix(vec3(0.078, 0.166, 0.05), vec3(0.138, 0.224, 0.058), smoothstep(0, 0.55, ripe)),
       vec3(0.25, 0.25, 0.09), smoothstep(0.52, 1.1, ripe));
     const sward = mix(mix(green, vec3(0.074, 0.147, 0.056), sedge.mul(0.7)), vec3(0.232, 0.172, 0.082), seed.mul(0.42));
-    const nap = fineGrain.b.mul(1.7).add(dirt.b.mul(0.7)).add(blades.a.sub(0.5).mul(0.9)).add(grain.mul(0.35)).add(1).clamp(0.45, 1.7);
+    const nap = fineGrain.b.mul(2.3).add(dirt.b.mul(0.9)).add(blades.a.sub(0.5).mul(0.7)).add(grain.mul(0.35)).add(1).clamp(0.45, 1.7);
     let herbs: THREE.Node<"vec3"> = sward.mul(nap);
     // Flowers come in drifts, thickest where the grass is neither rank nor parched.
     // Past the map they are too far away to see, so they thin out before its edge.

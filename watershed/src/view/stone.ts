@@ -110,6 +110,14 @@ export function talusFromCache(n: number, data: InstancedBatchData) {
   return scatter(mesh, Array.from(data.ids), n);
 }
 
+/** The drawn ground between cells, which splits each square corner to corner. */
+function seat(heights: Float32Array, n: number, u: number, v: number) {
+  const a = u % 1, b = v % 1, q = Math.floor(v) * n + Math.floor(u);
+  return a + b < 1
+    ? heights[q] * (1 - a - b) + heights[q + 1] * a + heights[q + n] * b
+    : heights[q + n + 1] * (a + b - 1) + heights[q + 1] * (1 - b) + heights[q + n] * (1 - a);
+}
+
 // Scatter once on the initial catchment. Loose stone stays put as the
 // channel moves. A brush stroke removes the affected outcrops.
 export function* talusAsync(n: number, cell: number, heights: Float32Array, depth: Float32Array) {
@@ -137,17 +145,20 @@ export function* talusAsync(n: number, cell: number, heights: Float32Array, dept
     if (depth[i] > 0.42 || (channel ? cliff < 0.29 : cliff < 1.37 || h > 28)) continue;
     const radius = (channel ? 0.31 : 0.42) + random() * Math.min(cliff * 0.29, 0.79);
     const turn = random() * 3;
+    // Seated on whole cells, a dense fall of rock showed the grid from above.
+    const offX = (turn * 7.31) % 1 - 0.5, offZ = (turn * 13.17) % 1 - 0.5;
     for (let k = 0; k < 5 && indices.length < mesh.instanceMatrix.count; k++) {
       const spread = k * 0.78;
-      const u = x + Math.round((random() - 0.5) * 2 * spread);
-      const v = y + Math.round((random() - 0.5) * 2 * spread);
-      const index = v * n + u;
+      const u = x + offX + (random() - 0.5) * 2 * spread;
+      const v = y + offZ + (random() - 0.5) * 2 * spread;
+      if (Math.min(u, v) < 1.5 || Math.max(u, v) > n - 2.5) continue;
+      const index = Math.round(v) * n + Math.round(u);
       // Loose debris comes to rest on lower ledges and along the toe.
       const dx = heights[index + 1] - heights[index - 1];
       const dz = heights[index + n] - heights[index - n];
       if (depth[index] > 0.48 || dx * dx + dz * dz > 3.24 * cell * cell) continue;
       const r = radius * (1 - k * 0.19) * (channel ? 0.82 : 1);
-      pose.position.set((u - half) * cell, heights[index] - r * 0.31, (v - half) * cell);
+      pose.position.set((u - half) * cell, seat(heights, n, u, v) - r * 0.31, (v - half) * cell);
       pose.scale.set((1.13 + 0.24 * Math.cos(turn)) * r, r * (0.4 + random() * 0.48), (0.57 + 0.1 * k) * r);
       pose.rotation.set(random() * 0.7, turn + random() * 0.65, random() * 0.58);
       pose.updateMatrix();
@@ -175,15 +186,10 @@ export function* talusAsync(n: number, cell: number, heights: Float32Array, dept
     for (let k = 0; k < 9 && indices.length < edge; k++) {
       const along = (random() - 0.5) * (0.68 + k * 0.5), across = random() * 1.45 - 0.87;
       const u = x + along * alongX - across * alongZ, v = z + along * alongZ + across * alongX;
-      const a = u % 1, b = v % 1;
-      const q = Math.floor(v) * n + Math.floor(u);
       const index = Math.round(v) * n + Math.round(u);
       const r = size * (1 - k * 0.087) * (0.59 + random() * 0.62);
       if (depth[index] > r + 0.08) continue;
-      const h = a + b < 1
-        ? heights[q] * (1 - a - b) + heights[q + 1] * a + heights[q + n] * b
-        : heights[q + n + 1] * (a + b - 1) + heights[q + 1] * (1 - b) + heights[q + n] * (1 - a);
-      pose.position.set((u - half) * cell, h - 0.14 * r, (v - half) * cell);
+      pose.position.set((u - half) * cell, seat(heights, n, u, v) - 0.14 * r, (v - half) * cell);
       pose.scale.set(r, r * (0.33 + random() * 0.41), r * (0.5 + random() * 0.42));
       pose.rotation.set(random() * 0.61, turn + random() - 0.5, random() * 0.6 - 0.3);
       pose.updateMatrix();

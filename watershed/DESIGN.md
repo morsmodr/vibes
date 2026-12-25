@@ -454,6 +454,10 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
   - **No cost per frame.** The lines go into the yard sheet that the ground already reads. The same valley gives the same bytes on a first visit, a repeat visit and in Cinematic, which needed the router to wait for the last tree, not the first.
   - **Yards were buried.** The meadow and desert colours of earlier in the month were laid over the yard sheet, and hid worn doorsteps and most of the contact shade under trees. That sheet now goes on after them.
   - **Cost against `729b37b`.** RTX 2080 SUPER, 1600 × 900, both orders, on a shared machine. Performance on 42 and 7257725019 and Cinematic on 42 within 0.6% in undisturbed readings. One disturbed run on 42 read 17–23% slower; repeated in both orders it was within 0.4%. Cold loads over six interleaved rounds, medians: 10.4 s against 11.3 s on 42, 12.8 s against 12.6 s on 7668520166.
+- **Turf, not marbled paper; scree, not a grid (25 Dec 2026).**
+  - **Bend gently.** The fine soil grain was slid by up to 11 units along a noise that turns every few units, which drew it into whorls close up. In Alpine, slow waves now do most of the sliding; in the Basin a smaller bend is enough. Sliding less without the waves, or shrinking the tile, brought back a woven repeat from straight above, so check both heights after touching it.
+  - **Stones sit where they fall.** Canyon chips snapped to the corners of the drawn grid and cliff boulders to whole cells, so a dense fall of rock was a lattice. Both now rest inside the drawn triangle. The valley cache moved to `v13-stones-1`.
+  - **Cost against `5070949`.** RTX 2080 SUPER, 1600 × 900, averaged over both orders: Performance within 0.5% on 42 and 7257725019, Cinematic on 42 level. Cold loads over four interleaved rounds were level within their scatter.
 
 ### Stream 3: interface
 

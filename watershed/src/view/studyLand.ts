@@ -317,6 +317,7 @@ function* populate(
     half = (n - 1) * 0.5;
   const { exposure, shoulder } = g.attributes;
   const pose = new THREE.Object3D(),
+    corner = new THREE.Vector3(),
     color = new THREE.Color();
   const useLod = !!scene.userData.allocation;
   const rock = rockMaterial();
@@ -389,11 +390,16 @@ function* populate(
     if (basin && y > 12 && Math.max(h[i - n], h[i + n], h[i + 1], h[i - 1]) < y + ys * 0.83) return;
     if (mode === "cover") return;
     if (j >= b.mesh.instanceMatrix.count || depth[i] > 0.018) return;
-    // Debris high on a cut must sit on the displaced face. Anchor to a
-    // rendered vertex rather than the flat simulation triangle underneath.
+    // Debris high on a cut must sit on the displaced face. Anchor inside the
+    // rendered triangle rather than the flat one simulated underneath. Snapped
+    // to its corners, a dense fall of chips drew the grid.
     if (basin && b === chips && y > 3 && g.attributes.normal.getY(i) < 0.97) {
       if (xs < 0.21 || g.attributes.normal.getY(i) < 0.73) return;
-      pose.position.fromBufferAttribute(g.attributes.position, i);
+      const a = u % 1, b = v % 1, q = Math.floor(v) * n + Math.floor(u), over = a + b > 1;
+      const { position } = g.attributes;
+      pose.position.fromBufferAttribute(position, over ? q + n + 1 : q).multiplyScalar(Math.abs(1 - a - b))
+        .addScaledVector(corner.fromBufferAttribute(position, q + 1), over ? 1 - b : a)
+        .addScaledVector(corner.fromBufferAttribute(position, q + n), over ? 1 - a : b);
       pose.position.y -= ys * 0.32;
     } else pose.position.set((u - half) * cell, y, (v - half) * cell);
     pose.rotation.set(pitch, turn, roll, "YXZ");

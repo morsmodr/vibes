@@ -357,11 +357,14 @@ export function debris(drift: THREE.Node<"vec2">, bend: THREE.Node<"vec2">) {
   const uv = p.add(drift.mul(5)).mul(rate);
   const sample = patches(uv);
   const dirt = sample(soil, true).rgb;
-  // The bend slides each copy of the tile against its neighbours, or from the
-  // air they line up like cloth.
-  const q = p.sub(drift.yx.mul(8)).add(bend.mul(11));
+  // Slow waves slide each copy of the tile against its neighbours, or from the
+  // air they line up like cloth. The ground's own noise turns too sharply for
+  // this: it drew the grain out into whorls, like marbled paper.
+  const slid = p.sub(drift.yx.mul(8)).add(bend.mul(basin ? 6 : 4));
+  // The desert's coarser sand hides its tiles without them.
+  const q = basin ? slid : slid.add(sin(p.yx.mul(vec2(0.071, 0.053)).add(p.mul(0.031))).mul(7));
   const rotated = vec2(q.x.mul(0.8).add(q.y.mul(0.6)), q.y.mul(0.8).sub(q.x.mul(0.6)));
-  const t = texture(soil, rotated.mul(rate * 3.21)).sub(0.5);
+  const t = texture(soil, rotated.mul(rate * (basin ? 3.21 : 3.6))).sub(0.5);
   const fineGrain = vec3(t.x.mul(0.8).sub(t.y.mul(0.6)), t.y.mul(0.8).add(t.x.mul(0.6)), t.b);
   return { dirt, fineGrain, sample };
 }
