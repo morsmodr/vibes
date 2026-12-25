@@ -13,6 +13,7 @@
 // - Progressive cold-load Tier-1 streaming (1-2 micro-tiles/frame during descent, 0 prepare() stall).
 
 import * as THREE from "three/webgpu";
+import { EarthMaterial } from "./earth.ts";
 import { dFdx, dFdy, dot, float, Fn, If, ivec2, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, textureLoad, transformNormalToView, uv, vec2, vec3, vec4 } from "three/tsl";
 import { groundLight, storm } from "../view/atmosphere.ts";
 import { computeWallNormal } from "../view/ground.ts";
@@ -617,7 +618,7 @@ export function createSparseVirtualTerrain(halfExtent: number): SparseVirtualTer
 export function createPlayableSvtMaterial(
   svt: SparseVirtualTerrain,
   liveWet: THREE.Node<"float">,
-): THREE.MeshStandardNodeMaterial {
+): EarthMaterial {
   const half = svt.halfExtent;
   const span = 2 * half;
   const invSpan = 1 / span;
@@ -702,7 +703,7 @@ export function createPlayableSvtMaterial(
     bounce = bounce.add(baseApprox.mul(warmth).mul(floor).mul(storm.mul(-0.6).add(1)));
   }
 
-  const material = new THREE.MeshStandardNodeMaterial();
+  const material = new EarthMaterial();
   material.normalNode = transformNormalToView(finalNormal);
   material.colorNode = pigment.mul(incident);
   material.roughnessNode = roughness;

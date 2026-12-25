@@ -1,6 +1,7 @@
 import { plantBreeze } from "./wind.ts";
 import { habitat, rockMaps } from "./topsoil.ts";
 import * as THREE from "three/webgpu";
+import { EarthMaterial } from "../engine/earth.ts";
 import {
   attribute,
   dot, float,
@@ -127,7 +128,7 @@ export function blockLod(seed: number) {
 
 /** What ties a boulder to the slope: turf creeping up its foot, or sand in the
  *  Basin, and the light the ground around it throws back into the shade. */
-function seated(mat: THREE.MeshLambertNodeMaterial | THREE.MeshStandardNodeMaterial, color: THREE.Node<"vec3">, rough: THREE.Node<"float">) {
+function seated(mat: THREE.MeshLambertNodeMaterial, color: THREE.Node<"vec3">, rough: THREE.Node<"float">) {
   const foot = smoothstep(-0.22, 0.72, positionGeometry.y.add(rough.sub(0.5).mul(1.5))).oneMinus();
   const soil = basin ? vec3(0.72, 0.46, 0.3) : vec3(0.27, 0.33, 0.12);
   const body = mix(color, soil.mul(rough.mul(0.7).add(0.45)), foot.mul(basin ? 0.5 : 0.72));
@@ -150,7 +151,7 @@ export function rockLodMaterial() {
 }
 
 export function rockMaterial() {
-  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.84 });
+  const mat = new EarthMaterial();
   const p = positionWorld,
     n = normalWorldGeometry;
   const h = p.y.add(p.x.mul(0.051)).sub(p.z.mul(0.024));

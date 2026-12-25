@@ -293,7 +293,7 @@ export function createTerrainRvtCache(
 export function createPlayableRvtMaterial(
   cache: TerrainRvtCache,
   liveWet: THREE.Node<"float">,
-): THREE.MeshStandardNodeMaterial {
+): EarthMaterial {
   const layer = cache.layers[0];
   const half = layer.halfExtent;
   const invSpan = 1 / (2 * half);
@@ -332,7 +332,7 @@ export function createPlayableRvtMaterial(
     bounce = bounce.add(baseApprox.mul(warmth).mul(floor).mul(storm.mul(-0.6).add(1)));
   }
 
-  const material = new THREE.MeshStandardNodeMaterial();
+  const material = new EarthMaterial();
   material.normalNode = transformNormalToView(finalNormal);
   material.colorNode = pigment.mul(incident);
   material.roughnessNode = roughness;

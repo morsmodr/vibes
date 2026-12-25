@@ -424,6 +424,7 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
   - **How it was measured.** Shift a picture against itself and look for a peak. The worst views fell from 4.6 (Alpine) and 6.3% (Basin) to 3% or less over four valleys.
   - **High ground sorts by slope.** Heath holds the ledges until the cold thins it, broken stone lies below the faces, and the faces are clean, cool rock. One tan soil used to cover all three.
   - **Slim light for the mountains.** `earth.ts` keeps the diffuse light and the broad glint of each lamp, and drops the reflections and metals of the standard model, which rock never shows. It matches to about 1% in brightness. Plain Lambert was faster still, but 3 to 6% darker with up to 12% less blue near the camera.
+  - **The same light for all ground.** The valley, the cliffs beside the camera and the boulders use it too, on both backends. Against `5a2714d` Performance draws 4 to 8% faster in every view, close up included, and Cinematic 3 to 5%, within about 1% in brightness dry and in a storm.
   - **Cost against `5880948`** (RTX 2080 SUPER, `frame-ab.mjs`): Performance 4 to 6% faster in wide views and level close up, Cinematic 1 to 4% faster.
   - **Forest litter fades at the border.** It was painted only inside the map, and stopped on a straight line under the trees.
 

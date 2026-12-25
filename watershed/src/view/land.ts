@@ -452,7 +452,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   // Capture filmSheet synchronously before filmLand.ts's endLand() clears it.
   const activeSheet = filmSheet;
   let landSvt: SparseVirtualTerrain | undefined;
-  let landRvtMat: THREE.MeshStandardNodeMaterial | undefined;
+  let landRvtMat: ReturnType<typeof createPlayableSvtMaterial> | undefined;
   let bakeMesh: THREE.Mesh | undefined;
   let landBakeMat: THREE.NodeMaterial | undefined;
   let landFiller: { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial } | undefined;

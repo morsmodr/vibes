@@ -31,8 +31,8 @@ class EarthLighting extends THREE.LightingModel {
     const { ambientOcclusion, irradiance, reflectedLight } = builder.context as unknown as {
       ambientOcclusion: THREE.Node<"float">; irradiance: THREE.Node<"vec3">; reflectedLight: { indirectDiffuse: THREE.Node<"vec3"> };
     };
-    // The glint of the whole sky takes about a twentieth from the soil's own colour.
-    reflectedLight.indirectDiffuse.addAssign(irradiance.mul(diffuseColor.rgb).mul(0.95 / Math.PI).mul(ambientOcclusion));
+    // The glint of the whole sky takes a few hundredths from the soil's own colour.
+    reflectedLight.indirectDiffuse.addAssign(irradiance.mul(diffuseColor.rgb).mul(0.965 / Math.PI).mul(ambientOcclusion));
   }
 }
 

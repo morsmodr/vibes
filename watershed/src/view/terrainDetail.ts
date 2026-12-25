@@ -273,7 +273,7 @@ export function landDetail(
   scene: THREE.Scene,
   mesh: THREE.Mesh,
   n: number,
-  rvtMaterial?: THREE.MeshStandardNodeMaterial,
+  rvtMaterial?: THREE.NodeMaterial,
   prebuilt?: Promise<Tiles | null>,
   onSvtIndex?: (index: SvtTileIndex) => void,
 ): Promise<void> {

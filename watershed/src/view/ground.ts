@@ -7,6 +7,7 @@ import { sandstonePixels, sectionHeight } from "./materials.ts";
 import { rockSurface, debris, wandering } from "./strata.ts";
 import { basin, key, integrated } from "./place.ts";
 import * as THREE from "three/webgpu";
+import { EarthMaterial } from "../engine/earth.ts";
 import { textureLoad, ivec2, attribute, cameraPosition, cross, dFdx, dFdy, dot, float, Fn, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, uniform, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { plantBreeze } from "./wind.ts";
 import { clock, daylight, field, groundLight, storm, sunshine } from "./atmosphere.ts";
@@ -569,7 +570,7 @@ export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, bey
     return { pigment: styled, color: styled.mul(incident.add(indirect).add(bounceLight)) };
   };
   if(mapped || (integrated && beyond)){
-    const material = new THREE.MeshStandardNodeMaterial();
+    const material = new EarthMaterial();
     material.normalNode = viewNormal;
     if (inlineRecipe) {
       const styled = shadeWithRecipe(pigment);
