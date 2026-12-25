@@ -58,6 +58,7 @@ function isValidCachedRanges(v: RangesBuildOutput | null, { withBuckets, outerBe
     v.indices.length === 0 ||
     v.indices.length % 3 !== 0
   ) return false;
+  if (carve && v.lines?.length !== 4 * carveSize * carveSize) return false;
   if (carve && !(v.rings instanceof Float32Array && v.relief instanceof Uint8Array && v.relief.length === 4 * carveSize * carveSize)) return false;
   if (withBuckets) {
     if (
@@ -143,6 +144,7 @@ function copy(built: RangesBuildOutput): RangesBuildOutput {
     washes: built.washes?.slice(),
     plants: built.plants && { trees: built.plants.trees.slice(), scrub: built.plants.scrub.slice() },
     relief: built.relief?.slice(),
+    lines: built.lines?.slice(),
     rings: built.rings?.slice(),
   };
 }
@@ -161,6 +163,7 @@ function send(result: RangesWorkerResult) {
   if (result.washes) transfers.push(result.washes.buffer);
   if (result.plants) transfers.push(result.plants.trees.buffer, result.plants.scrub.buffer);
   if (result.relief) transfers.push(result.relief.buffer);
+  if (result.lines) transfers.push(result.lines.buffer);
   if (result.rings) transfers.push(result.rings.buffer);
   self.postMessage(result, transfers);
 }

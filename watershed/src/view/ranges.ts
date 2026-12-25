@@ -14,6 +14,7 @@ import { createRangesRvtMaterial, createTerrainRvtCache, makeRvtBakeMaterial, ty
 import { recordCacheTouch } from "../engine/valleyCache.ts";
 import { carveSize } from "./carveSize.ts";
 import { layRings, surfaceAt } from "./ranges.rings.ts";
+import type { Waterlines } from "./waterlines.ts";
 import type { RangesBuildInput, RangesBuildOutput, RangesPalette } from "./ranges.build.ts";
 import type { RangesWorkerResult } from "./ranges.worker.ts";
 import * as THREE from "three/webgpu";
@@ -35,7 +36,7 @@ export function createRanges(
   landFiller?: { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial } | (() => { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial } | undefined),
   landRange?: readonly [number, number],
   /** The bed and banks as the calm river leaves them. */
-  calm?: THREE.DataTexture,
+  lines?: Waterlines,
 ) {
   const resolveLandFiller = () => (typeof landFiller === "function" ? landFiller() : landFiller);
   const half = (n - 1) * cell / 2;
@@ -148,6 +149,7 @@ export function createRanges(
       relief.image = { data: result.relief as Uint8Array<ArrayBuffer>, width: carveSize, height: carveSize };
       relief.needsUpdate = true;
     }
+    if (result.lines) lines?.lay(result.lines);
     built = true;
     // Initial applyBuilt matches worker heights/bucketData already; skip redundant 570k-index refreshBounds.
     patch(true);
@@ -299,7 +301,8 @@ export function createRanges(
   const p = positionWorld.xz;
   const beyond = p.x.abs().max(p.y.abs()).sub(half);
   const damp = texture(soil, p.div(n * cell).add(0.5)).rg.mul(smoothstep(0, 9, beyond).oneMinus());
-  const settled = calm && texture(calm, p.div(calm.image.width * cell).add(0.5));
+  const settled = lines?.at(p.div(cell));
+  const washed = allocation && outerBed ? settled?.ba : undefined;
   const riverbed = settled?.r, banks = settled ? settled.g.mul(smoothstep(0, 9, beyond).oneMinus()) : damp.g;
   const fine = relief && {
     relief: texture(relief, p.add(carveSize / 2).div(carveSize)),
@@ -307,7 +310,7 @@ export function createRanges(
     shade: carvedLand.mul(smoothstep(0, 2, beyond)).mul(smoothstep(carveSize / 2 - half - 90, carveSize / 2 - half - 8, beyond).oneMinus()),
     sun: vec3(bearing, pitch, -1).normalize(),
   };
-  const mesh = new THREE.Mesh(geometry, ground(damp.r, banks, beyond, undefined, activeSheet, !!allocation, riverbed, fine));
+  const mesh = new THREE.Mesh(geometry, ground(damp.r, banks, beyond, undefined, activeSheet, !!allocation, riverbed, fine, washed));
   const surface = surfaces.get(mesh.material);
   if (surface?.kind === "ranges") surface.moisture = soil.image.data as Uint8Array;
   mesh.receiveShadow = !!outerBed;
@@ -333,7 +336,7 @@ export function createRanges(
       const submerged = sampleSubmerged(activeSheet, attribute<"float">("riverbed", "float").max(0));
       const liveWet = soaked(damp.r, submerged, beyond);
       rangesRvtMat = createRangesRvtMaterial(rangesRvt, liveWet, grit());
-      rangeBakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), banks, beyond, undefined, activeSheet, riverbed, fine));
+      rangeBakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), banks, beyond, undefined, activeSheet, riverbed, fine, washed));
       allocation.onDispose(() => {
         rangesRvt?.dispose();
         rangeBakeMat?.dispose();

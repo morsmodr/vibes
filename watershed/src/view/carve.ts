@@ -9,6 +9,7 @@ import { erode } from "./erosion.ts";
 import { farShade } from "./farShade.ts";
 import { planted, type Outskirts } from "./outskirtsMeta.ts";
 import { rightTriangles } from "./rightTriangles.ts";
+import { washes } from "./washes.ts";
 import type { Ring } from "./ranges.rings.ts";
 
 /** How far the grid reaches from the middle. Its samples lie one unit apart, on the same half units as the map's own vertices. */
@@ -37,10 +38,15 @@ export interface Rough {
   valley: Float32Array;
   bearing: number;
   pitch: number;
+  /** Depth of the calm rivers over the solver's cells, `width` to a side. */
+  water?: Float32Array;
 }
 export interface Carved {
   /** One texel a sample: normal x and z, signed relief, and sunlight. */
   relief: Uint8Array;
+  /** Where storm water runs, the valley included. Four bytes a sample: two left
+   *  to the calm river, the wash, and how its banks lean toward the sun. */
+  lines: Uint8Array;
   position: Float32Array;
   normal: Float32Array;
   riverbed: Float32Array;
@@ -253,6 +259,24 @@ export function carve(rough: Rough): Carved {
   const across = 2 * half + 1, first = far - half, lie = h.slice();
   for (let z = 0; z < across; z++) lie.set(rough.valley.subarray(z * across, (z + 1) * across), (first + z) * n + first);
   const sunlight = farShade(lie, n, outside, rough.bearing, rough.pitch);
+  const lines = new Uint8Array(4 * size);
+  {
+    const sinks = new Uint8Array(size), { water } = rough, wide = water ? Math.sqrt(water.length) : 0;
+    for (let i = 0; i < size; i++) {
+      const x = i % n, z = (i - x) / n, u = x - (n - wide) / 2, v = z - (n - wide) / 2;
+      sinks[i] = +(!x || !z || x === n - 1 || z === n - 1 || (u >= 0 && v >= 0 && u < wide && v < wide ? water![v * wide + u] > 0.06 : river[i] > 0));
+    }
+    const run = washes(lie, n, sinks, noise, half, seam + 2, basin ? 130 : 55, basin ? 1 : 1.5);
+    // The sun never moves, so the lean of a bank is one number, and the ground
+    // needs no reads of its neighbours to find it.
+    const long = Math.hypot(rough.bearing, 1);
+    for (let i = 0; i < size; i++) {
+      const lean = (((run[i + 1] ?? 0) - run[i]) * rough.bearing - ((run[i + n] ?? 0) - run[i])) / long;
+      const x = i % n, rim = Math.max(Math.abs(x - far), Math.abs((i - x) / n - far));
+      lines[4 * i + 2] = run[i] * (1 - smoothstep(rim, 470, 505));
+      lines[4 * i + 3] = clamp(Math.round(128 + lean / 2), 0, 255);
+    }
+  }
   // Draw the grid between them.
   const relief = new Uint8Array(4 * size);
   const miss = new Float32Array(size), normals = new Float32Array(3 * size);
@@ -311,5 +335,5 @@ export function carve(rough: Rough): Carved {
     if (w <= u) out.push(outer[++j % outer.length][1]);
     else out.push(inner[++i % inner.length][1]);
   }
-  return { relief, position: Float32Array.from(position), normal: Float32Array.from(normal), riverbed: Float32Array.from(riverbed), exposure: Float32Array.from(exposure), indices: Uint32Array.from(out) };
+  return { relief, lines, position: Float32Array.from(position), normal: Float32Array.from(normal), riverbed: Float32Array.from(riverbed), exposure: Float32Array.from(exposure), indices: Uint32Array.from(out) };
 }

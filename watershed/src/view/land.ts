@@ -22,6 +22,7 @@ import { film } from "./quality.ts";
 import { filmSheet } from "./scene.ts";
 import { lightAir } from "./atmosphere.ts";
 import { createRanges } from "./ranges.ts";
+import { waterlines } from "./waterlines.ts";
 import { SHADOW_LAYER, type Allocation } from "./allocate.ts";
 import type { InstancedBatchData, ScenePrepCache } from "../engine/scenePrepCache.ts";
 import { makeRvtBakeMaterial } from "../engine/rvt.ts";
@@ -436,15 +437,15 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   // the flood, and met pages baked before or after it along straight edges.
   // It reaches as far as the river's own sheet, so a bend crosses the border whole.
   const sheet = filmSheet, reach: number = sheet?.image.width ?? n, inset = (reach - n) / 2;
-  const calm = new THREE.DataTexture(new Uint8Array(2 * reach * reach), reach, reach, THREE.RGFormat);
-  calm.minFilter = calm.magFilter = THREE.LinearFilter;
-  calm.needsUpdate = true;
+  const lines = waterlines(reach);
   const footprints = contacts(n, cell);
   const contact = sample(footprints.map, soilUV).r;
   // A film opens in the middle of its storm, so it has no calm river to read.
-  const settled = sample(calm, soilUV.mul(n).add(inset).div(reach));
+  const settled = lines.at(soilUV.sub(0.5).mul(n));
   const riverbed = film ? undefined : settled.r, banks = film ? wetness.g : settled.g;
-  const material = ground(wetness.r, banks, undefined, contact, filmSheet, false, riverbed);
+  const washed = outerBed && !film && scene.userData.allocation ? settled.ba : undefined;
+  lines.changed = () => landSvt?.invalidate(undefined, true);
+  const material = ground(wetness.r, banks, undefined, contact, filmSheet, false, riverbed, undefined, washed);
   if (survey) {
     // Fade only sub-cell displacement as the wet margin moves. Lattice
     // vertices have zero residual and stay on the hydraulic bed.
@@ -475,7 +476,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     landSvt = createSparseVirtualTerrain(((n - 1) * cell) * 0.5);
     landRvtMat = createPlayableSvtMaterial(landSvt, wetness.r);
     lightAir(scene, landRvtMat);
-    const bakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), banks, undefined, contact, activeSheet, riverbed));
+    const bakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), banks, undefined, contact, activeSheet, riverbed, undefined, washed));
     if (material.positionNode) {
       bakeMat.positionNode = material.positionNode;
     }
@@ -568,7 +569,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     if (firstSoak) {
       // The bank fell from full to nothing inside one cell, so a pool ending
       // on the grid had a square beach. Spread it for the shingle to break up.
-      const kept = calm.image.data as Uint8Array, bank = new Float32Array(reach * reach);
+      const kept = new Uint8Array(2 * reach * reach), bank = new Float32Array(reach * reach);
       const water = (sheet?.image.data ?? waterDepth) as Float32Array;
       const inside = (x: number, y: number) => x >= inset && y >= inset && x < n + inset && y < n + inset;
       for (let y = 0; y < reach; y++)
@@ -596,7 +597,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
           kept[2 * i] = 255 * (inside(x, y) ? smoothstep(water[i], 0.014, 0.19) : smoothstep(water[i], 0.1, 0.35));
           kept[2 * i + 1] = sum / 16;
         }
-      calm.needsUpdate = true;
+      lines.settle(kept);
       landSvt?.refreshBounds(n, cell, heights, normal);
       landSvt?.invalidate();
       ranges.invalidateRvt();
@@ -606,7 +607,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   mesh.castShadow = !webglShadow;
   const landRange = scene.userData.landRange as readonly [number, number] | undefined;
   delete scene.userData.landRange;
-  const ranges = createRanges(n, cell, heights, colors, normal, wet, outerBed, original, outlets, undefined, allocation, () => landFiller, landRange, film ? undefined : calm);
+  const ranges = createRanges(n, cell, heights, colors, normal, wet, outerBed, original, outlets, undefined, allocation, () => landFiller, landRange, film ? undefined : lines);
   scene.userData.invalidateRangesRvt = ranges.invalidateRvt;
   scene.userData.persistRanges = ranges.persist;
   scene.userData.disposeRanges = ranges.dispose;

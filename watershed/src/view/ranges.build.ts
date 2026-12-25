@@ -64,6 +64,7 @@ export interface RangesBuildOutput {
   plants?: Outskirts;
   /** Once carved: slopes finer than the triangles, and the plain rings the water was laid on. */
   relief?: Uint8Array;
+  lines?: Uint8Array;
   rings?: Float32Array;
 }
 
@@ -420,11 +421,11 @@ export function* buildRangesGeometryGen(input: RangesBuildInput, then?: (refine:
     return model && d > 64 && d < 735 && h > 5 ? model(x, z, h, 0) : h;
   };
   if (cell === 1 && outerBed) then?.((base) => {
-    const { relief, normal, ...mesh } = carve({ ...base, rings, banks, half, basin, noise, shape, valley: heights, bearing, pitch: input.pitch });
+    const { relief, lines, normal, ...mesh } = carve({ ...base, rings, banks, half, basin, noise, shape, valley: heights, bearing, pitch: input.pitch, water: survey?.depth });
     const work = dress(mesh, normal);
     let step = work.next();
     while (!step.done) step = work.next();
-    return { ...step.value, relief, rings: base.position.slice(0, 3 * laid.count), banks: base.banks, washes: base.washes, plants: base.plants };
+    return { ...step.value, relief, lines, rings: base.position.slice(0, 3 * laid.count), banks: base.banks, washes: base.washes, plants: base.plants };
   });
   return {
     ...drawn,

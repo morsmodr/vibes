@@ -26,7 +26,7 @@ const power45 = Float32Array.from({ length: ((0x4c000000 >>> shift) - lowest) },
 });
 
 /** A flood inward from the fixed cells: the order water reaches them, and where each drains. */
-function route(h: Float32Array, n: number, fixed: Uint8Array, level: Float32Array, order: Int32Array, next: Int32Array) {
+export function route(h: Float32Array, n: number, fixed: Uint8Array, level: Float32Array, order: Int32Array, next: Int32Array) {
   let low = Infinity, high = -Infinity;
   for (let i = 0; i < h.length; i++) { if (h[i] < low) low = h[i]; if (h[i] > high) high = h[i]; }
   const scale = (bins - 2) / Math.max(1, high - low + 2);

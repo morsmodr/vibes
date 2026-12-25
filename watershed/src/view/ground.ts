@@ -15,6 +15,7 @@ import { yardMap } from "./yard.ts";
 import { fractures } from "./stone.ts";
 import { film, photographic } from "./quality.ts";
 import { surfaceRecipe } from "./sunbreak.ts";
+import { sunward } from "./waterlines.ts";
 
 let cachedSandstone: THREE.DataTexture | undefined;
 function sandstoneSection() {
@@ -95,6 +96,7 @@ function evalGroundSurface(
   /** Where the river lies when it is calm. */
   calm?: THREE.Node<"float">,
   carved?: CarvedGround,
+  washed?: THREE.Node<"vec2">,
 ) {
   const p = positionWorld, drawn = normalWorldGeometry;
   const slopes = carved?.relief.xy.sub(0.5).mul(2);
@@ -395,6 +397,18 @@ function evalGroundSurface(
     const groove = drip.g.sub(0.5).mul(1.5);
     detail = mix(detail, detail.mul(0.69).add(vec3(weight, 0, weight.oneMinus()).mul(groove)), wall);
   }
+  // Slopes of what running water has cut into the ground.
+  let cut: THREE.Node<"vec3"> | undefined;
+  if (washed && !basin) {
+    // Rain gathers down the low lines of a meadow. Rushes grow dark there, and
+    // where enough of it meets, a thread of wet stones and peat shows through.
+    const frayed = washed.x.mul(grain.mul(1.5).add(noise).add(fineGrain.b).add(dirt.b.mul(0.5)).add(1));
+    const turfy = rock.add(shore.mul(3)).add(p.y.sub(18).mul(0.08).max(0)).oneMinus().max(0);
+    const damper = smoothstep(0.02, 0.5, frayed).mul(turfy);
+    land = land.mul(damper.mul(vec3(-0.7, -0.48, -0.66)).add(1));
+    land = mix(land, gritColor.mul(0.4), frayed.sub(0.66).mul(4).clamp().mul(damper));
+    cut = vec3(...sunward).mul(washed.y.sub(128 / 255).mul(damper).mul(4.5));
+  }
   if (contact) {
     const yard = texture(yardMap, vec2(uv().x, uv().y.oneMinus()));
     const worn = yard.r.mul(smoothstep(.78, .98, n.y)).mul(dirt.b.mul(1.35).add(.86)).clamp();
@@ -485,18 +499,34 @@ function evalGroundSurface(
     // whatever water there is. Everything else is iron-red sand.
     const open = smoothstep(9, 17, p.y).oneMinus().mul(smoothstep(0.84, 0.97, n.y))
       .mul(smoothstep(0.08, 0.5, shore.max(wet).max(stain).add(grain.mul(0.35))).oneMinus());
-    // The contour lines of a field stretched down the valley wind and part as
-    // washes do, and stay narrow. The second channel is the finer braid.
-    const course = blades.r.sub(0.5).add(grain.mul(0.03));
-    const braid = blades.a.sub(0.5).add(noise.mul(0.12)).add(grain.mul(0.05));
-    const bank = smoothstep(0.02, 0.085, course.abs()).oneMinus();
-    const bed = smoothstep(0.006, 0.038, course.abs()).oneMinus()
-      .max(smoothstep(0.002, 0.03, braid.abs()).oneMinus().mul(smoothstep(0.02, 0.2, wash.add(noise.mul(0.5)).add(0.08))).mul(0.5));
+    let bank: THREE.Node<"float">, bed: THREE.Node<"float">, brushy: THREE.Node<"float"> | undefined;
+    if (washed) {
+      // Where storm water runs: down the land itself, in branches. The edges
+      // fray, and bars of gravel part the wider beds. Tiles near cliffs work
+      // this out every frame, so it is kept short.
+      const rough = grain.mul(1.5).add(noise.mul(0.9)).add(fineGrain.b).add(dirt.b.mul(0.4)).add(1);
+      const frayed = washed.x.mul(rough);
+      bank = smoothstep(0.1, 0.38, frayed);
+      bed = smoothstep(0.3, 0.72, frayed).mul(blades.a.sub(0.5).add(grain.mul(0.7)).abs().mul(7).add(0.35).min(1));
+      // One bank catches the sun and the other lies in shade, and brush holds both.
+      const banks = bank.sub(bed).max(0).mul(open);
+      cut = vec3(...sunward).mul(washed.y.sub(128 / 255).mul(banks).mul(2.6));
+      brushy = rough.sub(0.94).mul(4).clamp().mul(banks).mul(0.62);
+    } else {
+      // Without them, the contour lines of a field stretched down the valley
+      // wind and part as washes do, and stay narrow.
+      const course = blades.r.sub(0.5).add(grain.mul(0.03));
+      const braid = blades.a.sub(0.5).add(noise.mul(0.12)).add(grain.mul(0.05));
+      bank = smoothstep(0.02, 0.085, course.abs()).oneMinus();
+      bed = smoothstep(0.006, 0.038, course.abs()).oneMinus()
+        .max(smoothstep(0.002, 0.03, braid.abs()).oneMinus().mul(smoothstep(0.02, 0.2, wash.add(noise.mul(0.5)).add(0.08))).mul(0.5));
+    }
     const paved = smoothstep(0.0, 0.17, noise.sub(spur.mul(0.6)).add(grain.mul(0.5))).mul(bank.oneMinus());
     const sand = mix(vec3(0.33, 0.158, 0.082), vec3(0.47, 0.262, 0.146), smoothstep(-0.2, 0.22, spur.add(noise.mul(0.5)).add(grain.mul(0.3))));
     const grains = fineGrain.b.mul(1.5).add(dirt.b.mul(0.9)).add(1).clamp(0.45, 1.6);
     let ground = mix(mix(sand, vec3(0.185, 0.098, 0.068), paved.mul(0.66)), vec3(0.6, 0.43, 0.285), bed.mul(0.66)).mul(grains);
-    if (!beyond) {
+    if (brushy) ground = mix(ground, vec3(0.128, 0.112, 0.06), brushy);
+    if (!beyond && !washed) {
       // Sagebrush too small to plant thickens along the margins of a wash.
       const speck = wandering(axis.mul(0.53).add(noise.mul(0.7)))(fractures).a;
       const brush = smoothstep(0.56, 0.72, speck).mul(bank.sub(bed).max(0).add(0.03))
@@ -538,7 +568,7 @@ function evalGroundSurface(
     const floor=float(30).sub(p.y).div(25).clamp().mul(R.bounceFloor);
     bounce=bounce.add(base.mul(warmth).mul(floor).mul(storm.mul(-.6).add(1)));
   }
-  let normalWorld = normalize(wallNormal.add(tangent));
+  let normalWorld = normalize(cut ? wallNormal.add(tangent).add(cut) : wallNormal.add(tangent));
   if (carved) {
     // Ground in a mountain's shadow turns side on to the sun. It loses the
     // sunlight and keeps the sky, and the cache holds it like any other slope.
@@ -580,16 +610,17 @@ export function groundRvtBake(
   sheet: THREE.DataTexture | undefined = filmSheet,
   calm?: THREE.Node<"float">,
   carved?: CarvedGround,
+  washed?: THREE.Node<"vec2">,
 ) {
-  const { pigment: rawPigment, normalDelta, roughness, pores } = evalGroundSurface(wet, shore, beyond, contact, sheet, true, true, calm, carved);
+  const { pigment: rawPigment, normalDelta, roughness, pores } = evalGroundSurface(wet, shore, beyond, contact, sheet, true, true, calm, carved, washed);
   const pigment = photographic ? applyRecipePigment(rawPigment).styled : rawPigment;
   return { pigment, normalDelta, roughness, pores };
 }
 
 // Shading only. The surface used for picking and flow stays at the simulated height.
-export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">, sheet: THREE.DataTexture | undefined = filmSheet, besideCache = false, calm?: THREE.Node<"float">, carved?: CarvedGround) {
+export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">, sheet: THREE.DataTexture | undefined = filmSheet, besideCache = false, calm?: THREE.Node<"float">, carved?: CarvedGround, washed?: THREE.Node<"vec2">) {
   const { base, pigment, incident, normalWorld, roughness, pores, bounce, saturation, mapped } =
-    evalGroundSurface(wet, shore, beyond, contact, sheet, false, besideCache, calm, carved);
+    evalGroundSurface(wet, shore, beyond, contact, sheet, false, besideCache, calm, carved, washed);
   const viewNormal = transformNormalToView(normalWorld);
   const kind = beyond ? "ranges" : "terrain";
   // Live WebGPU gameplay applies constant surfaceRecipe directly here (no runtime trial.js
