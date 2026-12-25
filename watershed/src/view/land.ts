@@ -113,7 +113,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     // Launch ranges.worker on the first dry() frame (separate from synchronous createLand)
     // so outer mountains build in parallel with dry() without stacking onto terrain arrival.
     if (!syncBuild) {
-      scene.userData.rangesReady = ranges.startWorker(!scene.userData.surveyFromCache).then(plantBeyondAsync);
+      scene.userData.rangesReady = ranges.startWorker(!scene.userData.surveyFromCache, true).then(plantBeyondAsync);
       yield;
     }
     // Kick off land tile LOD simplification + SVT tile partitioning immediately on terrain arrival,

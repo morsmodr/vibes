@@ -84,8 +84,12 @@ function evalGroundSurface(
   besideCache = forRvtBake,
   /** Where the river lies when it is calm. */
   calm?: THREE.Node<"float">,
+  /** Finer slopes than the mesh has: normal x and z, signed relief, and how far to trust them. */
+  carved?: THREE.Node<"vec4">,
 ) {
-  const p = positionWorld, n = normalWorldGeometry;
+  const p = positionWorld, drawn = normalWorldGeometry;
+  const slopes = carved?.xy.sub(0.5).mul(2);
+  const n = carved && slopes ? normalize(mix(drawn, vec3(slopes.x, dot(slopes, slopes).oneMinus().max(0.01).sqrt(), slopes.y), carved.w)) : drawn;
   // RVT bakes must be strictly clear-sky (storm = 0) so scissored patches during rain
   // never double-darken or leave permanent storm scars after the weather clears.
   const stormFactor = forRvtBake ? float(0) : storm;
@@ -94,7 +98,7 @@ function evalGroundSurface(
   const close = besideCache
     ? (beyond ? smoothstep(145, 520, length(p.xz)).oneMinus().min(0.95) : float(0.95))
     : smoothstep(145, 520, length(p.sub(cameraPosition))).oneMinus();
-  const exposure = reliefAttribute("exposure");
+  const exposure = carved ? mix(reliefAttribute("exposure"), carved.z.sub(0.5).mul(2), carved.w) : reliefAttribute("exposure");
   const turf = attribute("color", "vec3");
   // One broad displacement across the entire catchment. Rotate the
   // finer layers independently so their repeat axes never line up.
@@ -526,7 +530,8 @@ function evalGroundSurface(
     bounce=bounce.add(base.mul(warmth).mul(floor).mul(storm.mul(-.6).add(1)));
   }
   const normalWorld = normalize(wallNormal.add(tangent));
-  const normalDelta = normalWorld.sub(wallNormal);
+  // The cache holds what to add to the drawn triangles' own normal.
+  const normalDelta = normalWorld.sub(carved ? computeWallNormal() : wallNormal);
   const pigment = mapped ? base.mul(pores.mul(0.52).add(0.48)) : base;
   return { base, pigment, incident, normalWorld, normalDelta, roughness, pores, bounce, saturation, mapped };
 }
@@ -558,16 +563,17 @@ export function groundRvtBake(
   contact?: THREE.Node<"float">,
   sheet: THREE.DataTexture | undefined = filmSheet,
   calm?: THREE.Node<"float">,
+  carved?: THREE.Node<"vec4">,
 ) {
-  const { pigment: rawPigment, normalDelta, roughness, pores } = evalGroundSurface(wet, shore, beyond, contact, sheet, true, true, calm);
+  const { pigment: rawPigment, normalDelta, roughness, pores } = evalGroundSurface(wet, shore, beyond, contact, sheet, true, true, calm, carved);
   const pigment = photographic ? applyRecipePigment(rawPigment).styled : rawPigment;
   return { pigment, normalDelta, roughness, pores };
 }
 
 // Shading only. The surface used for picking and flow stays at the simulated height.
-export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">, sheet: THREE.DataTexture | undefined = filmSheet, besideCache = false, calm?: THREE.Node<"float">) {
+export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">, sheet: THREE.DataTexture | undefined = filmSheet, besideCache = false, calm?: THREE.Node<"float">, carved?: THREE.Node<"vec4">) {
   const { base, pigment, incident, normalWorld, roughness, pores, bounce, saturation, mapped } =
-    evalGroundSurface(wet, shore, beyond, contact, sheet, false, besideCache, calm);
+    evalGroundSurface(wet, shore, beyond, contact, sheet, false, besideCache, calm, carved);
   const viewNormal = transformNormalToView(normalWorld);
   const kind = beyond ? "ranges" : "terrain";
   // Live WebGPU gameplay applies constant surfaceRecipe directly here (no runtime trial.js

@@ -7,6 +7,7 @@ export { layRings, surfaceAt, type Ring };
 import type { Outlet } from "../reach/outfalls.ts";
 import { buildRangesBuckets, type CompactedBucketData } from "../engine/buckets.ts";
 import { basinRim, type Rim } from "./basinRim.ts";
+import { carve } from "./carve.ts";
 import { riverbedMask, throat, valleyFloor } from "./downstreamFloor.ts";
 import { horizon } from "./horizon.ts";
 import { soilPalette } from "./materials.ts";
@@ -43,6 +44,8 @@ export interface RangesBuildInput {
   palette: RangesPalette;
   withBuckets: boolean;
   skipCache?: boolean;
+  /** Follow the rings with land carved by running water. */
+  carve?: boolean;
 }
 
 export interface RangesBuildOutput {
@@ -58,7 +61,13 @@ export interface RangesBuildOutput {
   banks?: Float32Array;
   washes?: Uint8Array;
   plants?: Outskirts;
+  /** Once carved: slopes finer than the triangles, and the plain rings the water was laid on. */
+  relief?: Uint8Array;
+  rings?: Float32Array;
 }
+
+/** What the worker can still do with the rings once the page has them. */
+export type Refine = (rings: RangesBuildOutput) => RangesBuildOutput;
 
 function computeIndexedVertexNormals(pos: Float32Array, indices: Uint16Array | Uint32Array, vertexCount: number): Float32Array {
   const normals = new Float32Array(vertexCount * 3);
@@ -133,7 +142,7 @@ function settleSnow(pos: Float32Array, normal: Float32Array, exposure: Float32Ar
   return snow;
 }
 
-export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void, RangesBuildOutput, void> {
+export function* buildRangesGeometryGen(input: RangesBuildInput, then?: (refine: Refine) => void): Generator<void, RangesBuildOutput, void> {
   const { n, cell, key, basin, bearing, balance, warmth, heights, outerBed, original, outlets, rivers, rim, landRange, palette, withBuckets } = input;
   const half = (n - 1) * cell / 2;
   const width = 4 * (n - 1);
@@ -397,89 +406,117 @@ export function* buildRangesGeometryGen(input: RangesBuildInput): Generator<void
   const finalExposure = exposure.length === count ? exposure : exposure.slice(0, count);
   const finalIndices = indices.length === idxAt ? indices : indices.slice(0, idxAt);
 
-  const finalNormal = computeIndexedVertexNormals(finalPos, finalIndices, count);
-  yield;
-
-  // Settled snow travels to the shader in the riverbed channel, below zero.
-  const snow = basin ? undefined : settleSnow(finalPos, finalNormal, finalExposure, finalIndices, half, noise);
-  if (snow) for (let i = 0; i < count; i++) if (snow[i] > 0 && !finalRiverbed[i]) finalRiverbed[i] = -snow[i];
-  yield;
-
-  // Colour the finished surface with the playable valley's own soils, and
-  // let the paler tones of the ranges take over with distance.
-  const color = new Float32Array(count * 3);
-  const soils = soilPalette(basin, false), c = { r: 0, g: 0, b: 0 }, tone = { r: 0, g: 0, b: 0 };
-  const mix = (to: typeof c, [r, g, b]: readonly [number, number, number], t: number) => {
-    to.r += (r - to.r) * t;
-    to.g += (g - to.g) * t;
-    to.b += (b - to.b) * t;
-  };
-  for (let i = 0; i < count; i++) {
-    if (i % 16384 === 16383) yield;
-    const i3 = i * 3, x = finalPos[i3], h = finalPos[i3 + 1], z = finalPos[i3 + 2];
+  const drawn = yield* dress({ position: finalPos, riverbed: finalRiverbed, exposure: finalExposure, indices: finalIndices });
+  // The land itself, without the rings' facets.
+  const spare = new Uint8Array(1);
+  const shape = (x: number, z: number) => {
     const d = Math.max(Math.abs(x), Math.abs(z)) - half;
-    const up = Math.max(0.08, finalNormal[i3 + 1]), dx = finalNormal[i3] / up;
-    const hollow = -0.4 * finalExposure[i];
-    soils(c, h, Math.hypot(dx, finalNormal[i3 + 2] / up), hollow);
-    const relief = clamp(-hollow + dx * 0.33, -1, 1);
-    mix(c, relief > 0 ? palette.dry : palette.moss, Math.abs(relief) * (1 - smoothstep(h, 13, 25)) * 0.6);
-    const t = smoothstep(d, 60, 260);
-    if (t) {
-      const warp = noise(x * 0.029, z * 0.029);
-      [tone.r, tone.g, tone.b] = palette.grass;
-      mix(tone, palette.rock, smoothstep(d, 0, 220));
-      mix(tone, palette.slate, smoothstep(h, 48, 92));
-      if (snow) mix(tone, palette.ice, smoothstep(snow[i], 0.2, 0.8));
-      else {
-        const snowLine = 88 + 11 * warp + 5 * noise(x * 0.081, z * 0.072);
-        mix(tone, palette.ice, smoothstep(h, snowLine - 10, snowLine + 12));
-      }
-      mix(c, [tone.r, tone.g, tone.b], t);
+    let h = ridgeHeight(x, z, d);
+    if (outlets) {
+      if (d < 2 * pad + 90) h = Math.max(h, coverAt(survey, x + half, z + half));
+      h = valleyFloor(outlets, x, z, h, spare, 0);
     }
-    color[i3] = c.r; color[i3 + 1] = c.g; color[i3 + 2] = c.b;
-  }
-  yield;
-
-  // Precompute exact bounding sphere off-thread so main thread skips lazy 96k-vertex scan on warm render.
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  for (let i = 0; i < finalPos.length; i += 3) {
-    const x = finalPos[i], y = finalPos[i + 1], z = finalPos[i + 2];
-    if (x < minX) minX = x; if (x > maxX) maxX = x;
-    if (y < minY) minY = y; if (y > maxY) maxY = y;
-    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-  }
-  const cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5, cz = (minZ + maxZ) * 0.5;
-  let maxR2 = 0;
-  for (let i = 0; i < finalPos.length; i += 3) {
-    const dx = finalPos[i] - cx, dy = finalPos[i + 1] - cy, dz = finalPos[i + 2] - cz;
-    const r2 = dx * dx + dy * dy + dz * dz;
-    if (r2 > maxR2) maxR2 = r2;
-  }
-  const boundingSphere: [number, number, number, number] = [cx, cy, cz, Math.sqrt(maxR2)];
-
-  const bucketData = withBuckets
-    ? buildRangesBuckets(finalPos, finalNormal, finalIndices, half, basin)
-    : undefined;
-
+    return model && d > 64 && d < 735 && h > 5 ? model(x, z, h, 0) : h;
+  };
+  if (cell === 1 && outerBed) then?.((base) => {
+    const { relief, normal, ...mesh } = carve({ ...base, rings, banks, half, basin, noise, shape });
+    const work = dress(mesh, normal);
+    let step = work.next();
+    while (!step.done) step = work.next();
+    return { ...step.value, relief, rings: base.position.slice(0, 3 * laid.count), banks: base.banks, washes: base.washes, plants: base.plants };
+  });
   return {
-    position: finalPos,
-    normal: finalNormal,
-    color,
-    riverbed: finalRiverbed,
-    exposure: finalExposure,
-    indices: finalIndices,
-    boundingSphere,
-    bucketData,
+    ...drawn,
     banks: survey?.banks,
     washes: survey?.washes,
     plants: outerBed && outlets && cell === 1
       ? plantOutskirts(key, basin, outlets, (x, z) => surfaceAt(rings, half, finalPos, x, z)) : undefined,
   };
+
+  // Light, snow and soil for a finished surface, and its order for culling.
+  function* dress(mesh: Pick<RangesBuildOutput, "position" | "riverbed" | "exposure" | "indices">, finer?: Float32Array): Generator<void, RangesBuildOutput, void> {
+    const { position: finalPos, riverbed: finalRiverbed, exposure: finalExposure, indices: finalIndices } = mesh, count = finalPos.length / 3;
+    const finalNormal = computeIndexedVertexNormals(finalPos, finalIndices, count);
+    if (finer) for (let i = 0; i < finer.length; i++) if (finer[i - i % 3 + 1]) finalNormal[i] = finer[i];
+    yield;
+
+    // Settled snow travels to the shader in the riverbed channel, below zero.
+    const snow = basin ? undefined : settleSnow(finalPos, finalNormal, finalExposure, finalIndices, half, noise);
+    if (snow) for (let i = 0; i < count; i++) if (snow[i] > 0 && !finalRiverbed[i]) finalRiverbed[i] = -snow[i];
+    yield;
+
+    // Colour the finished surface with the playable valley's own soils, and
+    // let the paler tones of the ranges take over with distance.
+    const color = new Float32Array(count * 3);
+    const soils = soilPalette(basin, false), c = { r: 0, g: 0, b: 0 }, tone = { r: 0, g: 0, b: 0 };
+    const mix = (to: typeof c, [r, g, b]: readonly [number, number, number], t: number) => {
+      to.r += (r - to.r) * t;
+      to.g += (g - to.g) * t;
+      to.b += (b - to.b) * t;
+    };
+    for (let i = 0; i < count; i++) {
+      if (i % 16384 === 16383) yield;
+      const i3 = i * 3, x = finalPos[i3], h = finalPos[i3 + 1], z = finalPos[i3 + 2];
+      const d = Math.max(Math.abs(x), Math.abs(z)) - half;
+      const up = Math.max(0.08, finalNormal[i3 + 1]), dx = finalNormal[i3] / up;
+      const hollow = -0.4 * finalExposure[i];
+      soils(c, h, Math.hypot(dx, finalNormal[i3 + 2] / up), hollow);
+      const relief = clamp(-hollow + dx * 0.33, -1, 1);
+      mix(c, relief > 0 ? palette.dry : palette.moss, Math.abs(relief) * (1 - smoothstep(h, 13, 25)) * 0.6);
+      const t = smoothstep(d, 60, 260);
+      if (t) {
+        const warp = noise(x * 0.029, z * 0.029);
+        [tone.r, tone.g, tone.b] = palette.grass;
+        mix(tone, palette.rock, smoothstep(d, 0, 220));
+        mix(tone, palette.slate, smoothstep(h, 48, 92));
+        if (snow) mix(tone, palette.ice, smoothstep(snow[i], 0.2, 0.8));
+        else {
+          const snowLine = 88 + 11 * warp + 5 * noise(x * 0.081, z * 0.072);
+          mix(tone, palette.ice, smoothstep(h, snowLine - 10, snowLine + 12));
+        }
+        mix(c, [tone.r, tone.g, tone.b], t);
+      }
+      color[i3] = c.r; color[i3 + 1] = c.g; color[i3 + 2] = c.b;
+    }
+    yield;
+
+    // Precompute exact bounding sphere off-thread so main thread skips lazy 96k-vertex scan on warm render.
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (let i = 0; i < finalPos.length; i += 3) {
+      const x = finalPos[i], y = finalPos[i + 1], z = finalPos[i + 2];
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    }
+    const cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5, cz = (minZ + maxZ) * 0.5;
+    let maxR2 = 0;
+    for (let i = 0; i < finalPos.length; i += 3) {
+      const dx = finalPos[i] - cx, dy = finalPos[i + 1] - cy, dz = finalPos[i + 2] - cz;
+      const r2 = dx * dx + dy * dy + dz * dz;
+      if (r2 > maxR2) maxR2 = r2;
+    }
+    const boundingSphere: [number, number, number, number] = [cx, cy, cz, Math.sqrt(maxR2)];
+
+    const bucketData = withBuckets
+      ? buildRangesBuckets(finalPos, finalNormal, finalIndices, half, basin)
+      : undefined;
+
+    return {
+      position: finalPos,
+      normal: finalNormal,
+      color,
+      riverbed: finalRiverbed,
+      exposure: finalExposure,
+      indices: finalIndices,
+      boundingSphere,
+      bucketData,
+    };
+  }
 }
 
-export function buildRangesGeometry(input: RangesBuildInput): RangesBuildOutput {
-  const gen = buildRangesGeometryGen(input);
+export function buildRangesGeometry(input: RangesBuildInput, then?: (refine: Refine) => void): RangesBuildOutput {
+  const gen = buildRangesGeometryGen(input, then);
   let step = gen.next();
   while (!step.done) step = gen.next();
   return step.value;

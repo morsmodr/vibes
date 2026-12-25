@@ -12,6 +12,7 @@ import { CompactedMeshIndex, FastFrustum, type CompactedBucketData } from "../en
 import { RANGES_BUCKETS, RANGES_STEEP } from "../engine/buckets.ts";
 import { createRangesRvtMaterial, createTerrainRvtCache, makeRvtBakeMaterial, type TerrainRvtCache } from "../engine/rvt.ts";
 import { recordCacheTouch } from "../engine/valleyCache.ts";
+import { carveSize } from "./carveSize.ts";
 import { layRings, surfaceAt } from "./ranges.rings.ts";
 import type { RangesBuildInput, RangesBuildOutput, RangesPalette } from "./ranges.build.ts";
 import type { RangesWorkerResult } from "./ranges.worker.ts";
@@ -50,7 +51,7 @@ export function createRanges(
   // Capture filmSheet synchronously before filmLand.ts's endLand() clears it.
   const activeSheet = sheet ?? filmSheet;
 
-  const geometry = new THREE.BufferGeometry();
+  let geometry = new THREE.BufferGeometry();
   geometry.userData.horizon = true;
 
   const grass = new THREE.Color(basin ? "#b6703e" : "#738d61");
@@ -69,11 +70,13 @@ export function createRanges(
   };
 
   let built = false, plants: RangesBuildOutput["plants"];
+  // The water lies on the plain rings, and stays there when finer land replaces them.
+  let laid: Float32Array | undefined;
   let posAttr: THREE.BufferAttribute | undefined;
   let colorAttr: THREE.BufferAttribute | undefined;
   let normalAttr: THREE.BufferAttribute | undefined;
 
-  function makeBuildInput(cloneBuffers: boolean, skipCache = false): RangesBuildInput {
+  function makeBuildInput(cloneBuffers: boolean, skipCache = false, carve = false): RangesBuildInput {
     const rim = basin && outerBed ? rimByBed.get(heights) : undefined;
     return {
       n,
@@ -102,7 +105,18 @@ export function createRanges(
       palette,
       withBuckets: !!allocation,
       skipCache,
+      carve: carve && cell === 1 && !!outerBed,
     };
+  }
+
+  /** Slopes finer than the triangles, once the worker has carved them. */
+  const relief = allocation && outerBed ? new THREE.DataTexture(new Uint8Array(4), 1, 1) : undefined;
+  if (relief) {
+    relief.magFilter = THREE.LinearFilter;
+    relief.minFilter = THREE.LinearMipmapLinearFilter;
+    relief.generateMipmaps = true;
+    relief.anisotropy = 4;
+    relief.needsUpdate = true;
   }
 
   function applyBuilt(result: RangesBuildOutput) {
@@ -125,17 +139,36 @@ export function createRanges(
       survey.washes = result.washes;
     }
     plants = result.plants;
+    laid ??= result.rings ?? result.position;
+    if (relief && result.relief) {
+      relief.dispose();
+      relief.image = { data: result.relief as Uint8Array<ArrayBuffer>, width: carveSize, height: carveSize };
+      relief.needsUpdate = true;
+    }
     built = true;
     // Initial applyBuilt matches worker heights/bucketData already; skip redundant 570k-index refreshBounds.
     patch(true);
     initCullingAndRvt(result.bucketData);
   }
 
+  // Finer land from the worker. Between frames, so nothing sees half of it.
+  let finer: RangesBuildOutput | undefined;
+  function adopt() {
+    if (!finer || !built) return;
+    const result = finer, old = geometry;
+    finer = undefined;
+    geometry = new THREE.BufferGeometry();
+    geometry.userData.horizon = true;
+    applyBuilt(result);
+    mesh.geometry = geometry;
+    old.dispose();
+  }
+
   // Lay the water over the finished land, now or with its first frame.
   function* drape(): Generator<void> {
     const survey = outlets && surveyed(outlets);
     if (!survey) return;
-    survey.drawn = (x, z) => surfaceAt(rings, half, posAttr!.array, x, z);
+    survey.drawn = (x, z) => surfaceAt(rings, half, laid!, x, z);
     if (survey.finished) yield* survey.finished();
   }
 
@@ -181,11 +214,18 @@ export function createRanges(
   }
 
   // Resolves to nothing wherever a worker cannot be had.
-  function inWorker(worker: Worker, skipCache: boolean): Promise<RangesBuildOutput | undefined> {
+  function inWorker(worker: Worker, skipCache: boolean, carve: boolean): Promise<RangesBuildOutput | undefined> {
     return new Promise((resolve) => {
       const begun = performance.now();
       const settle = (result?: RangesWorkerResult) => {
         worker.onerror = worker.onmessageerror = worker.onmessage = null;
+        // Should the finer land fail, the rings stand.
+        if (result?.more) worker.onmessage = ({ data }: MessageEvent<RangesBuildOutput>) => {
+          worker.onmessage = null;
+          performance.measure("ranges carved", { start: begun });
+          finer = data;
+          if (!allocation) adopt();
+        };
         if (result) {
           performance.measure("ranges worker", { start: begun });
           if (result.fromCache && result.cacheKey) {
@@ -205,7 +245,7 @@ export function createRanges(
       worker.onerror = worker.onmessageerror = () => settle();
       worker.onmessage = ({ data }: MessageEvent<RangesWorkerResult>) => settle(data);
       try {
-        const job = makeBuildInput(true, skipCache);
+        const job = makeBuildInput(true, skipCache, carve);
         const transfers: Transferable[] = [job.heights.buffer];
         if (job.outerBed) transfers.push(job.outerBed.buffer);
         if (job.original) transfers.push(job.original.buffer);
@@ -220,16 +260,16 @@ export function createRanges(
   }
 
   let readyPromise: Promise<void> | undefined;
-  function startWorker(skipCache = false): Promise<void> {
-    return (readyPromise ??= start(skipCache));
+  function startWorker(skipCache = false, carve = false): Promise<void> {
+    return (readyPromise ??= start(skipCache, carve));
   }
-  async function start(skipCache: boolean) {
+  async function start(skipCache: boolean, carve: boolean) {
     if (built) return;
     let worker: Worker | undefined;
     try {
       worker = new Worker(new URL("./ranges.worker.ts", import.meta.url), { type: "module" });
     } catch { /* build it here */ }
-    const result = worker && await inWorker(worker, skipCache);
+    const result = worker && await inWorker(worker, skipCache, carve);
     applyBuilt(result ?? await inSlices((await import("./ranges.build.ts")).buildRangesGeometryGen(makeBuildInput(false))));
     await inSlices(drape());
   }
@@ -258,7 +298,8 @@ export function createRanges(
   const damp = texture(soil, p.div(n * cell).add(0.5)).rg.mul(smoothstep(0, 9, beyond).oneMinus());
   const settled = calm && texture(calm, p.div(calm.image.width * cell).add(0.5));
   const riverbed = settled?.r, banks = settled ? settled.g.mul(smoothstep(0, 9, beyond).oneMinus()) : damp.g;
-  const mesh = new THREE.Mesh(geometry, ground(damp.r, banks, beyond, undefined, activeSheet, !!allocation, riverbed));
+  const fine = relief && texture(relief, p.add(carveSize / 2).div(carveSize));
+  const mesh = new THREE.Mesh(geometry, ground(damp.r, banks, beyond, undefined, activeSheet, !!allocation, riverbed, fine));
   const surface = surfaces.get(mesh.material);
   if (surface?.kind === "ranges") surface.moisture = soil.image.data as Uint8Array;
   mesh.receiveShadow = !!outerBed;
@@ -267,6 +308,8 @@ export function createRanges(
   let rangeBakeMat: THREE.NodeMaterial | undefined;
   let rangesRvtMat: ReturnType<typeof createRangesRvtMaterial> | undefined;
   let rangesCulleBoundsDirty = false;
+  // What the per-frame hooks draw from. Finer land replaces all of it.
+  let culled: { bake(renderer: THREE.WebGPURenderer): boolean; cull(camera: THREE.Camera, full: boolean, lossless: boolean): void; remove(): void } | undefined;
 
   function initCullingAndRvt(sorted?: CompactedBucketData) {
     if (!sorted || !allocation) return;
@@ -282,13 +325,21 @@ export function createRanges(
       const submerged = sampleSubmerged(activeSheet, attribute<"float">("riverbed", "float").max(0));
       const liveWet = soaked(damp.r, submerged, beyond);
       rangesRvtMat = createRangesRvtMaterial(rangesRvt, liveWet, grit());
-      rangeBakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), banks, beyond, undefined, activeSheet, riverbed));
+      rangeBakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), banks, beyond, undefined, activeSheet, riverbed, fine));
       allocation.onDispose(() => {
         rangesRvt?.dispose();
         rangeBakeMat?.dispose();
+        relief?.dispose();
       });
+      allocation.onBake((renderer, _camera, _full, stepOnly) => {
+        if (!stepOnly && (mesh.parent as THREE.Scene | null)?.userData?.deferBakes) return false;
+        adopt();
+        return culled?.bake(renderer) ?? false;
+      });
+      allocation.onCull((camera, full, lossless) => culled?.cull(camera, full, !!lossless));
     }
     if (!rangeBakeMat || !rangesRvtMat) return;
+    culled?.remove();
     const culler = new CompactedMeshIndex(
       geometry,
       RANGES_BUCKETS,
@@ -344,24 +395,29 @@ export function createRanges(
         bk.maxX >= -shadowExtentX && bk.minX <= shadowExtentX &&
         bk.maxZ >= -shadowExtentZ && bk.minZ <= shadowExtentZ,
     };
-    allocation.onBake((renderer, _camera, _full, stepOnly) => {
-      if (!stepOnly && (mesh.parent as THREE.Scene | null)?.userData?.deferBakes) return false;
+    const own = geometry;
+    culled = { bake, cull, remove() {
+      mesh.remove(rvtMesh, rvtFarMesh);
+      rvtGeo.dispose();
+      rvtFarGeo.dispose();
+    } };
+    function bake(renderer: THREE.WebGPURenderer) {
       if (rangesCulleBoundsDirty) {
-        culler.refreshBounds(geometry);
+        culler.refreshBounds(own);
         rangesCulleBoundsDirty = false;
       }
       return rangesRvt!.bakePending(
         renderer,
         mesh,
         rangeBakeMat!,
-        () => culler.showAll(geometry),
+        () => culler.showAll(own),
         resolveLandFiller(),
         1,
       ) > 0;
-    });
-    allocation.onCull((camera, full, lossless) => {
+    }
+    function cull(camera: THREE.Camera, full: boolean, lossless: boolean) {
       if (full) {
-        culler.showAll(geometry);
+        culler.showAll(own);
         rvtGeo.setDrawRange(0, 0);
         rvtFarGeo.setDrawRange(0, 0);
         return;
@@ -372,7 +428,7 @@ export function createRanges(
       const cliffMaxSq = lossless ? 260 * 260 : 250 * 250;
       const cliffCut = 0.52;
       culler.cullAndSplit(
-        geometry,
+        own,
         rvtGeo,
         rvtLive,
         rvtIndexAttr,
@@ -384,7 +440,7 @@ export function createRanges(
         6,
         unshadowedFar,
       );
-    });
+    }
   }
 
   return {

@@ -1,13 +1,17 @@
 // Dedicated Web Worker for building outer mountain range geometry and spatial culling buckets
 // off the main thread, with fast IndexedDB read-through caching for instant repeat visits.
+import { MeshoptSimplifier } from "three/examples/jsm/libs/meshopt_simplifier.module.js";
 import { width } from "../reach/domain.ts";
 import { RANGES_BUCKETS } from "../engine/buckets.ts";
 import { readCache, writeCache } from "../engine/valleyCache.ts";
-import { buildRangesGeometry, type RangesBuildInput, type RangesBuildOutput } from "./ranges.build.ts";
+import { buildRangesGeometry, type RangesBuildInput, type RangesBuildOutput, type Refine } from "./ranges.build.ts";
+import { carveSize } from "./carveSize.ts";
 
 export interface RangesWorkerResult extends RangesBuildOutput {
   fromCache?: boolean;
   cacheKey?: string;
+  /** The rings are out. A finer cut of the same land follows them. */
+  more?: boolean;
 }
 
 // The land now follows the ground and the traced rivers as well as the seed.
@@ -33,7 +37,7 @@ function fingerprint({ heights, outerBed, original, rivers }: RangesBuildInput) 
   return (a >>> 0).toString(36) + (b >>> 0).toString(36);
 }
 
-function isValidCachedRanges(v: RangesBuildOutput | null, { withBuckets, outerBed, outlets }: RangesBuildInput): v is RangesBuildOutput {
+function isValidCachedRanges(v: RangesBuildOutput | null, { withBuckets, outerBed, outlets, carve }: RangesBuildInput): v is RangesBuildOutput {
   if (!v) return false;
   if (
     !(v.position instanceof Float32Array) ||
@@ -54,6 +58,7 @@ function isValidCachedRanges(v: RangesBuildOutput | null, { withBuckets, outerBe
     v.indices.length === 0 ||
     v.indices.length % 3 !== 0
   ) return false;
+  if (carve && !(v.rings instanceof Float32Array && v.relief instanceof Uint8Array && v.relief.length === 4 * carveSize * carveSize)) return false;
   if (withBuckets) {
     if (
       !v.bucketData ||
@@ -99,28 +104,50 @@ async function receive({ data }: MessageEvent<RangesWorkerRequest>) {
     flushPersist();
     return;
   }
-  const cacheKey = `ranges:${data.key}:${data.n}:${data.withBuckets ? 1 : 0}:${data.outerBed ? 1 : 0}:${data.rim ? 1 : 0}:${fingerprint(data)}`;
+  const cacheKey = `ranges:${data.key}:${data.n}:${data.withBuckets ? 1 : 0}:${data.outerBed ? 1 : 0}:${data.rim ? 1 : 0}:${data.carve ? 1 : 0}:${fingerprint(data)}`;
   const cached = data.skipCache ? null : await readCache<RangesBuildOutput>(cacheKey);
   const fromCache = isValidCachedRanges(cached, data);
-  const built = fromCache ? cached : buildRangesGeometry(data);
-  const snapshot: RangesBuildOutput | null = fromCache
-    ? null
-    : {
-        position: built.position.slice(),
-        normal: built.normal.slice(),
-        color: built.color.slice(),
-        riverbed: built.riverbed.slice(),
-        exposure: built.exposure.slice(),
-        indices: built.indices.slice(),
-        boundingSphere: built.boundingSphere?.slice() as [number, number, number, number] | undefined,
-        bucketData: built.bucketData
-          ? { buckets: built.bucketData.buckets, sourceIndices: built.bucketData.sourceIndices.slice() }
-          : undefined,
-        banks: built.banks?.slice(),
-        washes: built.washes?.slice(),
-        plants: built.plants && { trees: built.plants.trees.slice(), scrub: built.plants.scrub.slice() },
-      };
-  const result: RangesWorkerResult = { ...built, fromCache, cacheKey: fromCache ? cacheKey : undefined };
+  let refine: Refine | undefined;
+  const built = fromCache ? cached : buildRangesGeometry(data, data.carve ? (then) => { refine = then; } : undefined);
+  let snapshot = fromCache ? null : copy(built);
+  send({ ...built, fromCache, cacheKey: fromCache ? cacheKey : undefined, more: !!refine });
+  if (refine && snapshot) {
+    await MeshoptSimplifier.ready;
+    const finer = refine(snapshot);
+    snapshot = copy(finer);
+    send(finer);
+  }
+  if (snapshot) {
+    // Wait for explicit post-landing "persist" signal so the ~20 MB IDB write never hitches
+    // the 60 fps arrival flight (25 s safety timeout for headless ?still pages).
+    pendingPersist = { cacheKey, snapshot };
+    fallbackTimer = setTimeout(flushPersist, 25000);
+  } else {
+    self.close();
+  }
+}
+
+function copy(built: RangesBuildOutput): RangesBuildOutput {
+  return {
+    position: built.position.slice(),
+    normal: built.normal.slice(),
+    color: built.color.slice(),
+    riverbed: built.riverbed.slice(),
+    exposure: built.exposure.slice(),
+    indices: built.indices.slice(),
+    boundingSphere: built.boundingSphere?.slice() as [number, number, number, number] | undefined,
+    bucketData: built.bucketData
+      ? { buckets: built.bucketData.buckets, sourceIndices: built.bucketData.sourceIndices.slice() }
+      : undefined,
+    banks: built.banks?.slice(),
+    washes: built.washes?.slice(),
+    plants: built.plants && { trees: built.plants.trees.slice(), scrub: built.plants.scrub.slice() },
+    relief: built.relief?.slice(),
+    rings: built.rings?.slice(),
+  };
+}
+
+function send(result: RangesWorkerResult) {
   const transfers: Transferable[] = [
     result.position.buffer,
     result.normal.buffer,
@@ -133,15 +160,9 @@ async function receive({ data }: MessageEvent<RangesWorkerRequest>) {
   if (result.banks) transfers.push(result.banks.buffer);
   if (result.washes) transfers.push(result.washes.buffer);
   if (result.plants) transfers.push(result.plants.trees.buffer, result.plants.scrub.buffer);
+  if (result.relief) transfers.push(result.relief.buffer);
+  if (result.rings) transfers.push(result.rings.buffer);
   self.postMessage(result, transfers);
-  if (snapshot) {
-    // Wait for explicit post-landing "persist" signal so the ~20 MB IDB write never hitches
-    // the 60 fps arrival flight (25 s safety timeout for headless ?still pages).
-    pendingPersist = { cacheKey, snapshot };
-    fallbackTimer = setTimeout(flushPersist, 25000);
-  } else {
-    self.close();
-  }
 }
 // Rethrow outside the promise, or the page never hears of it and waits for ever.
 self.onmessage = (event: MessageEvent<RangesWorkerRequest>) =>
