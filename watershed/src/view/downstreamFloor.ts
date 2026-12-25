@@ -210,16 +210,16 @@ export function throat(outlets: Outlet[], bed: Float32Array) {
     const u = x + half, v = z + half;
     const d = Math.max(Math.abs(x), Math.abs(z)) - half;
     const i = cellAt(u, v), out = d - pad;
-    let bank = Infinity, level = 0, deep = 1, shore = 0, grassy: boolean | undefined;
-    for (const { outlet, later, path, from, to, u0, u1, v0, v1, wide } of stretches) {
-      if (Math.hypot(Math.max(0, u0 - u, u - u1), Math.max(0, v0 - v, v - v1)) - 1.02 * wide >= Math.min(bank, 80)) continue;
+    let bank = Infinity, level = 0, deep = 1, wide = 1, shore = 0, grassy: boolean | undefined;
+    for (const { outlet, later, path, from, to, u0, u1, v0, v1, wide: most } of stretches) {
+      if (Math.hypot(Math.max(0, u0 - u, u - u1), Math.max(0, v0 - v, v - v1)) - 1.02 * most >= Math.min(bank, 80)) continue;
       const own = wobble(outlet ? (outlet.side < 2 ? z : x) : x + z, out);
       for (let k = from + stride; k <= to; k += stride) {
         const a = k - stride, dx = path[k] - path[a], dz = path[k + 1] - path[a + 1];
         const t = clamp(((u - path[a]) * dx + (v - path[a + 1]) * dz) / Math.max(1e-6, dx * dx + dz * dz), 0, 1);
         const b = Math.hypot(u - path[a] - t * dx, v - path[a + 1] - t * dz) - path[k + 3] * (0.9 + 0.075 * own);
         if (b >= bank) continue;
-        bank = b; shore = own; grassy = later;
+        bank = b; shore = own; grassy = later; wide = path[k + 3];
         level = lerp(path[a + 2], path[k + 2], t);
         deep = lerp(path[a + 4], path[k + 4], t);
       }
@@ -251,7 +251,9 @@ export function throat(outlets: Outlet[], bed: Float32Array) {
     drawn.height = lerp(land, dry, start);
     if (bank === Infinity) return drawn;
     const cut = section(dry, level, bank, deep, shore);
-    const under = lerp(deep < 0 ? cut.bed : Math.min(cut.bed, bed[i]), cut.bed, Math.max(smoothstep(bank, -0.5, 1), smoothstep(out, -6, 0)));
+    // Slope from the banks to the solver's floor. Taken straight down at the
+    // waterline, it made every river a box with dark walls.
+    const under = lerp(deep < 0 ? cut.bed : Math.min(cut.bed, bed[i]), cut.bed, Math.max(smoothstep(bank, -Math.min(4, 0.95 * wide), 0.5), smoothstep(out, -6, 0)));
     // The river may cut a corner over a bump in the solver's floor.
     const open = lerp(bed[i], deep < 0 ? bed[i] : Math.min(bed[i], cut.bed), smoothstep(d, 0, 1.5));
     drawn.height = lerp(lerp(open, land, smoothstep(bank, -1, 3)), lerp(dry, under, cut.amount), start);

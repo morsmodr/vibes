@@ -18,7 +18,7 @@ import { basin, study, integrated } from "./place.ts";
 
 import * as THREE from "three/webgpu";
 import { advanceAtmosphere, atmosphere, clearing, storm } from "./atmosphere.ts";
-import { BasicShadowFilter, Fn, PCFShadowFilter, uniform } from "three/tsl";
+import { BasicShadowFilter, Fn, mix, PCFShadowFilter, smoothstep, uniform } from "three/tsl";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MAX_HEIGHT } from "../reach/constants.ts";
 
@@ -208,8 +208,12 @@ export async function createStage(canvas: HTMLCanvasElement, gpu: boolean) {
     (sun.shadow as unknown as { filterNode?: unknown }).filterNode = Fn(
       ({ depthTexture, shadowCoord, shadow, depthLayer }: ShadowFilterInput, builder: THREE.NodeBuilder) => {
         const inputs = { depthTexture, shadowCoord, shadow, depthLayer };
-        if ((builder.material as THREE.Material | null)?.userData?.fastShadow) return basicFilter(inputs);
-        return pcfFilter(inputs);
+        const lit = (builder.material as THREE.Material | null)?.userData?.fastShadow ? basicFilter(inputs) : pcfFilter(inputs);
+        // The map ends in a straight line around the valley. Let it run out there.
+        // Only the land outside lies that far, so nothing else pays for it.
+        if (!builder.geometry?.userData.horizon) return lit;
+        const off = shadowCoord.xy.sub(0.5).abs().toVar();
+        return mix(lit, 1, smoothstep(0.482, 0.5, off.x.max(off.y)));
       },
     );
   }

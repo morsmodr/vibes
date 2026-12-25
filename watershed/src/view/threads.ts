@@ -235,7 +235,7 @@ export function settleMouths(outlets: Outlet[], depth: Float32Array, arriving: {
     return beside;
   }
   const sunk = new Set<Outlet>();
-  function trace(starts: number[], radius: number, near: readonly Outlet["side"][], wash?: Outlet["mouths"][number], only?: Outlet, later = false) {
+  function trace(starts: number[], radius: number, near: readonly Outlet["side"][], wash?: Outlet["mouths"][number], only?: Outlet, later = false, run?: [number, number]) {
     const dry = !!wash;
     const { cost, from } = spread(starts, bed, depth);
     const goals = only ? [only] : outlets.filter((o) => near.includes(o.side) && !sunk.has(o));
@@ -281,6 +281,13 @@ export function settleMouths(outlets: Outlet[], depth: Float32Array, arriving: {
     let x = cells.map((i) => i % width - pad), z = cells.map((i) => Math.floor(i / width) - pad);
     const soften = (a: number[]) => a.map((v, k) => k && k < a.length - 1 ? (a[k - 1] + 2 * v + a[k + 1]) / 4 : v);
     for (let k = 0; k < 6; k++) { x = soften(x); z = soften(z); }
+    // The cheapest way out can begin beside one bank. Begin in the middle of
+    // the river instead, or its banks jump sideways at the border.
+    if (run) {
+      const line = near[0] < 2 ? z : x, from = line[0], room = radius - 0.3;
+      const middle = run[1] - run[0] <= 2 * room ? (run[0] + run[1]) / 2 : Math.min(run[1] - room, Math.max(run[0] + room, from));
+      for (let k = 0; k < line.length; k++) { const t = Math.max(0, 1 - k / 12); line[k] += (middle - from) * t * t * (3 - 2 * t); }
+    }
     const path = new Float32Array(cells.length * stride);
     let level = Infinity, wet = 0;
     for (let k = 0; k < cells.length; k++) {
@@ -308,7 +315,7 @@ export function settleMouths(outlets: Outlet[], depth: Float32Array, arriving: {
       shared.depth = Math.max(shared.depth, dry ? clear : depth[best]);
     } else own.push({ center, radius, depth: dry ? clear : Math.max(0.2, depth[best]), later: later && sinks });
   }
-  const runs: { starts: number[]; deep: number; radius: number; near: Outlet["side"][] }[] = [];
+  const runs: { starts: number[]; deep: number; radius: number; near: Outlet["side"][]; run: [number, number] }[] = [];
   for (const side of sides) {
     // Two outlets can share a corner, so also offer the neighbouring sides.
     const near = [side, ...sides.filter((s) => (s < 2) !== (side < 2))];
@@ -318,12 +325,12 @@ export function settleMouths(outlets: Outlet[], depth: Float32Array, arriving: {
       let deep = 0;
       for (; j < size && depth[face(side, j)] > shallow; j++) deep = Math.max(deep, depth[face(side, j)]);
       for (let k = first; k < j; k++) if (depth[face(side, k)] > deep * 0.7) starts.push(face(side, k));
-      runs.push({ starts, deep, radius: Math.min(7, Math.max(1.6, (j - first) / 2 + 0.3)), near });
+      runs.push({ starts, deep, radius: Math.min(7, Math.max(1.6, (j - first) / 2 + 0.3)), near, run: [first, j - 1] });
     }
   }
   // Rivers first. A film of water beside one is no river of its own.
   runs.sort((a, b) => b.deep - a.deep);
-  for (const { starts, deep, radius, near } of runs) if (deep >= film) trace(starts, radius, near);
+  for (const { starts, deep, radius, near, run } of runs) if (deep >= film) trace(starts, radius, near, undefined, undefined, false, run);
   // Then the rivers still on their way down the valley. Without a bed to
   // receive them they stopped dead at the border when they came. Of two close
   // together, the water takes the lower. Up on the hills nobody sees it stop,

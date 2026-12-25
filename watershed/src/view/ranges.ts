@@ -3,7 +3,7 @@ import { filmSheet, surfaces } from "./scene.ts";
 import type { Outlet } from "../reach/outfalls.ts";
 import { balance, bearing, pitch, warmth } from "./light.ts";
 import { basin, key } from "./place.ts";
-import { attribute, float, positionWorld, smoothstep, texture } from "three/tsl";
+import { attribute, float, positionWorld, smoothstep, texture, uniform, vec3 } from "three/tsl";
 import { ground, groundRvtBake, sampleSubmerged, soaked } from "./ground.ts";
 import { grit } from "./strata.ts";
 import { riversOf, surveyed, surveyMouths } from "./threads.ts";
@@ -84,6 +84,7 @@ export function createRanges(
       key,
       basin,
       bearing,
+      pitch,
       balance,
       warmth,
       heights: cloneBuffers ? heights.slice() : heights,
@@ -109,7 +110,8 @@ export function createRanges(
     };
   }
 
-  /** Slopes finer than the triangles, once the worker has carved them. */
+  /** Slopes finer than the triangles and the mountains' shadows, once the worker has carved them. */
+  const carvedLand = uniform(0);
   const relief = allocation && outerBed ? new THREE.DataTexture(new Uint8Array(4), 1, 1) : undefined;
   if (relief) {
     relief.magFilter = THREE.LinearFilter;
@@ -141,6 +143,7 @@ export function createRanges(
     plants = result.plants;
     laid ??= result.rings ?? result.position;
     if (relief && result.relief) {
+      carvedLand.value = 1;
       relief.dispose();
       relief.image = { data: result.relief as Uint8Array<ArrayBuffer>, width: carveSize, height: carveSize };
       relief.needsUpdate = true;
@@ -298,7 +301,12 @@ export function createRanges(
   const damp = texture(soil, p.div(n * cell).add(0.5)).rg.mul(smoothstep(0, 9, beyond).oneMinus());
   const settled = calm && texture(calm, p.div(calm.image.width * cell).add(0.5));
   const riverbed = settled?.r, banks = settled ? settled.g.mul(smoothstep(0, 9, beyond).oneMinus()) : damp.g;
-  const fine = relief && texture(relief, p.add(carveSize / 2).div(carveSize));
+  const fine = relief && {
+    relief: texture(relief, p.add(carveSize / 2).div(carveSize)),
+    trust: carvedLand.mul(smoothstep(16, 30, beyond)).mul(smoothstep(carveSize / 2 - half - 34, carveSize / 2 - half - 8, beyond).oneMinus()),
+    shade: carvedLand.mul(smoothstep(0, 2, beyond)).mul(smoothstep(carveSize / 2 - half - 90, carveSize / 2 - half - 8, beyond).oneMinus()),
+    sun: vec3(bearing, pitch, -1).normalize(),
+  };
   const mesh = new THREE.Mesh(geometry, ground(damp.r, banks, beyond, undefined, activeSheet, !!allocation, riverbed, fine));
   const surface = surfaces.get(mesh.material);
   if (surface?.kind === "ranges") surface.moisture = soil.image.data as Uint8Array;

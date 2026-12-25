@@ -74,6 +74,16 @@ export function soaked(wet: THREE.Node<"float">, submerged: THREE.Node<"float">,
   return wet.max(beyond ? full.min(wet.add(smoothstep(0, 9, beyond))) : full);
 }
 
+/** What the carved land knows beyond its triangles. */
+export interface CarvedGround {
+  /** Normal x and z, signed relief, and sunlight. */
+  relief: THREE.Node<"vec4">;
+  /** How far to follow its slopes, and its shadows. */
+  trust: THREE.Node<"float">;
+  shade: THREE.Node<"float">;
+  sun: THREE.Node<"vec3">;
+}
+
 function evalGroundSurface(
   wet: THREE.Node<"float">,
   shore: THREE.Node<"float">,
@@ -84,12 +94,11 @@ function evalGroundSurface(
   besideCache = forRvtBake,
   /** Where the river lies when it is calm. */
   calm?: THREE.Node<"float">,
-  /** Finer slopes than the mesh has: normal x and z, signed relief, and how far to trust them. */
-  carved?: THREE.Node<"vec4">,
+  carved?: CarvedGround,
 ) {
   const p = positionWorld, drawn = normalWorldGeometry;
-  const slopes = carved?.xy.sub(0.5).mul(2);
-  const n = carved && slopes ? normalize(mix(drawn, vec3(slopes.x, dot(slopes, slopes).oneMinus().max(0.01).sqrt(), slopes.y), carved.w)) : drawn;
+  const slopes = carved?.relief.xy.sub(0.5).mul(2);
+  const n = carved && slopes ? normalize(mix(drawn, vec3(slopes.x, dot(slopes, slopes).oneMinus().max(0.01).sqrt(), slopes.y), carved.trust)) : drawn;
   // RVT bakes must be strictly clear-sky (storm = 0) so scissored patches during rain
   // never double-darken or leave permanent storm scars after the weather clears.
   const stormFactor = forRvtBake ? float(0) : storm;
@@ -98,7 +107,7 @@ function evalGroundSurface(
   const close = besideCache
     ? (beyond ? smoothstep(145, 520, length(p.xz)).oneMinus().min(0.95) : float(0.95))
     : smoothstep(145, 520, length(p.sub(cameraPosition))).oneMinus();
-  const exposure = carved ? mix(reliefAttribute("exposure"), carved.z.sub(0.5).mul(2), carved.w) : reliefAttribute("exposure");
+  const exposure = carved ? mix(reliefAttribute("exposure"), carved.relief.z.sub(0.5).mul(2), carved.trust) : reliefAttribute("exposure");
   const turf = attribute("color", "vec3");
   // One broad displacement across the entire catchment. Rotate the
   // finer layers independently so their repeat axes never line up.
@@ -529,7 +538,14 @@ function evalGroundSurface(
     const floor=float(30).sub(p.y).div(25).clamp().mul(R.bounceFloor);
     bounce=bounce.add(base.mul(warmth).mul(floor).mul(storm.mul(-.6).add(1)));
   }
-  const normalWorld = normalize(wallNormal.add(tangent));
+  let normalWorld = normalize(wallNormal.add(tangent));
+  if (carved) {
+    // Ground in a mountain's shadow turns side on to the sun. It loses the
+    // sunlight and keeps the sky, and the cache holds it like any other slope.
+    const { sun } = carved, shade = carved.relief.w.oneMinus().mul(carved.shade);
+    const aside = normalize(vec3(0, 1, 0).sub(sun.mul(sun.y)));
+    normalWorld = normalize(normalWorld.sub(sun.mul(dot(normalWorld, sun).max(0).mul(shade))).add(aside.mul(shade.mul(0.2))));
+  }
   // The cache holds what to add to the drawn triangles' own normal.
   const normalDelta = normalWorld.sub(carved ? computeWallNormal() : wallNormal);
   const pigment = mapped ? base.mul(pores.mul(0.52).add(0.48)) : base;
@@ -563,7 +579,7 @@ export function groundRvtBake(
   contact?: THREE.Node<"float">,
   sheet: THREE.DataTexture | undefined = filmSheet,
   calm?: THREE.Node<"float">,
-  carved?: THREE.Node<"vec4">,
+  carved?: CarvedGround,
 ) {
   const { pigment: rawPigment, normalDelta, roughness, pores } = evalGroundSurface(wet, shore, beyond, contact, sheet, true, true, calm, carved);
   const pigment = photographic ? applyRecipePigment(rawPigment).styled : rawPigment;
@@ -571,7 +587,7 @@ export function groundRvtBake(
 }
 
 // Shading only. The surface used for picking and flow stays at the simulated height.
-export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">, sheet: THREE.DataTexture | undefined = filmSheet, besideCache = false, calm?: THREE.Node<"float">, carved?: THREE.Node<"vec4">) {
+export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">, sheet: THREE.DataTexture | undefined = filmSheet, besideCache = false, calm?: THREE.Node<"float">, carved?: CarvedGround) {
   const { base, pigment, incident, normalWorld, roughness, pores, bounce, saturation, mapped } =
     evalGroundSurface(wet, shore, beyond, contact, sheet, false, besideCache, calm, carved);
   const viewNormal = transformNormalToView(normalWorld);

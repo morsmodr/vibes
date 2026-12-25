@@ -7,7 +7,7 @@ import { lightPalette, optics } from "./materials.ts";
 
 import { basin } from "./place.ts";
 import * as THREE from "three/webgpu";
-import { extendWater } from "./downstream.ts";
+import { brimTexture, extendWater } from "./downstream.ts";
 import { plungeMist } from "./mist.ts";
 import type { PlungeFoot } from "./plungeFeet.ts";
 import { surveyed } from "./threads.ts";
@@ -80,7 +80,22 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
     : d;
   const offset = select(d.greaterThan(0.06), corrected, bankLevel);
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true });
-  material.positionNode = vec3(positionLocal.x, ground.add(offset).add(positionLocal.y), positionLocal.z);
+  const surface = ground.add(offset).add(positionLocal.y);
+  // Just past the map a flood lies on the drawn land: its height, and how deep.
+  // Only a river still follows the solver there.
+  const brim = outlets && brimTexture(), margin = attribute("pool", "vec4");
+  const flood = brim ? Fn(() => {
+    const top = vec2(surface, -1).toVar();
+    If(margin.w.greaterThanEqual(0), () => {
+      const row = textureLoad(brim, ivec2(int(margin.w), int(0))).rg;
+      const arrives = margin.w.fract(), deep = row.r.mul(arrives).sub(arrives.oneMinus().mul(0.05));
+      const afloat = deep.greaterThan(0), lies = margin.y.add(deep);
+      const over = select(afloat.or(margin.y.greaterThan(margin.z)), min(lies, row.g), lies);
+      If(margin.x.lessThanEqual(0).or(afloat.and(over.greaterThan(surface))), () => { top.assign(vec2(over, over.sub(margin.z).max(0))); });
+    });
+    return top;
+  })().toVar() : vec2(surface, -1);
+  material.positionNode = vec3(positionLocal.x, flood.x, positionLocal.z);
   // Past the map the solver spreads each river thinly over a receiving floor,
   // while the drawn bed stays a channel. Deepen only its optics, gradually,
   // so the river does not change colour along a straight line.
@@ -104,7 +119,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
         most.assign(most.max(depthAt(u, v)));
       }
       // At the edge itself follow the river's own shape, shoals included.
-      const own = depthAt(near, far), pool = attribute("pool", "float");
+      const own = depthAt(near, far), pool = margin.x;
       most.assign(mix(own, most, smoothstep(0, 7, out)));
       // Its pools gather only as much as still arrives, so a river that runs
       // low in the valley runs low below it. A flood outside its banks stays
@@ -114,6 +129,10 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
       // Rain also pools on the solver's floor out there. Draw only water that
       // has come from the valley.
       fed.assign(mix(1, smoothstep(0.05, 0.3, most), smoothstep(0, 4, out).mul(smoothstep(18, 30, out).oneMinus())));
+      If(flood.y.greaterThanEqual(0), () => {
+        seen.assign(flood.y);
+        fed.assign(1);
+      });
     });
     return vec2(seen, fed);
   })().toVar() : vec2(body, 1);
@@ -451,7 +470,7 @@ export function createWater(n: number, cell: number, terrainTex: THREE.DataTextu
   material.colorNode = layer("live");
   surfaces.set(material, { kind: "water", depth: vDepth, offset, current: currentVector, layer });
   const geometry = gridGeometry(n + 2 * apron, cell);
-  const extend = outlets && extendWater(geometry, outlets);
+  const extend = outlets && extendWater(geometry, outlets, brim);
   // Pre-set conservative bounds covering both the apron and extended downstream rivers
   // (up to ~500 wu along south outlets) so Three skips the 83k+ vertex bounding scan without culling.
   if (outlets) {

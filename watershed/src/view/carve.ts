@@ -6,6 +6,7 @@ import { clamp, smoothstep } from "three/src/math/MathUtils.js";
 import { MeshoptSimplifier } from "three/examples/jsm/libs/meshopt_simplifier.module.js";
 import { carveSize } from "./carveSize.ts";
 import { erode } from "./erosion.ts";
+import { farShade } from "./farShade.ts";
 import { planted, type Outskirts } from "./outskirtsMeta.ts";
 import { rightTriangles } from "./rightTriangles.ts";
 import type { Ring } from "./ranges.rings.ts";
@@ -32,9 +33,13 @@ export interface Rough {
   plants?: Outskirts;
   /** Height of the same land anywhere past the solver's margin. */
   shape: (x: number, z: number) => number;
+  /** The valley's own heights, and the way to the sun: across, and up, for each unit back. */
+  valley: Float32Array;
+  bearing: number;
+  pitch: number;
 }
 export interface Carved {
-  /** Fine slopes and relief, one texel a sample: normal x and z, signed relief, and how far to trust them. */
+  /** One texel a sample: normal x and z, signed relief, and sunlight. */
   relief: Uint8Array;
   position: Float32Array;
   normal: Float32Array;
@@ -245,6 +250,9 @@ export function carve(rough: Rough): Carved {
     const a = oldOut(given[t]), b = oldOut(given[t + 1]), c = oldOut(given[t + 2]);
     if (Math.max(a, b, c) < seam + 0.01 || Math.min(a, b, c) > next - 0.01) out.push(fromOld(given[t]), fromOld(given[t + 1]), fromOld(given[t + 2]));
   }
+  const across = 2 * half + 1, first = far - half, lie = h.slice();
+  for (let z = 0; z < across; z++) lie.set(rough.valley.subarray(z * across, (z + 1) * across), (first + z) * n + first);
+  const sunlight = farShade(lie, n, outside, rough.bearing, rough.pitch);
   // Draw the grid between them.
   const relief = new Uint8Array(4 * size);
   const miss = new Float32Array(size), normals = new Float32Array(3 * size);
@@ -258,7 +266,7 @@ export function carve(rough: Rough): Carved {
     relief[4 * i] = 127.5 * (1 - gx * inv) + 0.5;
     relief[4 * i + 1] = 127.5 * (1 - gz * inv) + 0.5;
     relief[4 * i + 2] = 127.5 * (1 + stands(i)) + 0.5;
-    relief[4 * i + 3] = 255 * smoothstep(d, seam, 30) * (1 - smoothstep(d, far - half - 34, far - half - 8)) + 0.5;
+    relief[4 * i + 3] = 255 * sunlight[i] + 0.5;
   }
   const hole = half + seam;
   const rightAngled = rightTriangles(h, n, (i, off) => miss[i] === Infinity ? 2 : off * miss[i],

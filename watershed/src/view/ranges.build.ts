@@ -31,6 +31,7 @@ export interface RangesBuildInput {
   key: number;
   basin: boolean;
   bearing: number;
+  pitch: number;
   balance: number;
   warmth: number;
   heights: Float32Array;
@@ -419,7 +420,7 @@ export function* buildRangesGeometryGen(input: RangesBuildInput, then?: (refine:
     return model && d > 64 && d < 735 && h > 5 ? model(x, z, h, 0) : h;
   };
   if (cell === 1 && outerBed) then?.((base) => {
-    const { relief, normal, ...mesh } = carve({ ...base, rings, banks, half, basin, noise, shape });
+    const { relief, normal, ...mesh } = carve({ ...base, rings, banks, half, basin, noise, shape, valley: heights, bearing, pitch: input.pitch });
     const work = dress(mesh, normal);
     let step = work.next();
     while (!step.done) step = work.next();

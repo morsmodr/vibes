@@ -10,7 +10,15 @@ const { smoothstep } = THREE.MathUtils;
 const edge = (width - 1) / 2;
 const half = (size - 1) / 2;
 
-export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
+/** For each cell of the last playable row, how far a flood stands above the calm
+ *  river there, and the level it stands at. */
+export function brimTexture() {
+  const map = new THREE.DataTexture(new Float32Array(8 * size), 4 * size, 1, THREE.RGFormat, THREE.FloatType);
+  map.needsUpdate = true;
+  return map;
+}
+
+export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[], brim?: THREE.DataTexture) {
   const sunk = new Map((surveyed(outlets)?.threads ?? []).filter((t) => t.head !== undefined).map((t) => [t.outlet!, t]));
   const p = grid.getAttribute("position");
   const strips: { start: number; end: number; control: number; controls: number[] }[] = [];
@@ -118,8 +126,10 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
   grid.setAttribute("sourceCell", attribute);
   // How deep each point past the map may look: shallow along its banks and
   // over its shoals. One shared depth painted a flat band of colour there.
-  const pools = new Float32Array(source.length / 2).fill(0.5);
-  const pool = new THREE.BufferAttribute(pools, 1);
+  // In the margin it also carries what a flood lies on there, the land drawn
+  // beneath, and its cell of the brim with how much of the flood gets so far.
+  const pools = new Float32Array(2 * source.length).map((_, k) => [0.5, 0, 0, -1][k % 4]);
+  const pool = new THREE.BufferAttribute(pools, 4);
   grid.setAttribute("pool", pool);
   const poolAt = (x: number, z: number, bank: number) =>
     smoothstep(-bank, 0, 3.6) * (0.35 + 0.65 * smoothstep(uneven(1.9 * x, 1.9 * z), 0.2, 0.75));
@@ -149,7 +159,7 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
     return hidden;
   }
   function* drape(survey: NonNullable<ReturnType<typeof surveyed>>) {
-    const { bed, banks, washes, drawn } = survey;
+    const { bed, banks, washes, drawn, depth: calm } = survey;
     const points = grid.getAttribute("position") as THREE.BufferAttribute;
     const sag = (i: number, x: number, z: number) => Math.min(0, drawn!(x, z) - bed[i]) * smoothstep(banks[i], 0, 4);
     for (let i = 0; i < p.count; i++) {
@@ -158,7 +168,12 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
       if (Math.max(Math.abs(x), Math.abs(z)) <= half) continue;
       points.setY(i, sag(i, x, z));
       source[2 * i + 1] = Math.max(soaking(x, z, banks[i], !!washes[i]), under(x, z) || -1);
-      pools[i] = poolAt(x, z, banks[i]);
+      const land = drawn!(x, z), out = Math.max(Math.abs(x), Math.abs(z)) - half, s = Math.abs(x) >= Math.abs(z) ? +(x > 0) : 2 + +(z > 0);
+      const along = Math.min(size - 1, Math.max(0, Math.round((s < 2 ? z : x) + half)));
+      // It soaks away over the meadow unevenly, and farther on beside a river.
+      const from = Math.min(8.5, 0.5 + 6 * uneven(1.7 * x, 1.7 * z) + 4 * (1 - smoothstep(banks[i], 2, 14)));
+      pools.set([poolAt(x, z, banks[i]), Math.max(land, calm && calm[i] > 0.02 ? bed[i] + calm[i] : -Infinity), land,
+        s * size + along + 0.99 * (1 - smoothstep(out, from, from + 7))], 4 * i);
     }
     for (const [i, { row, cell, outlet, distance }] of fringe.entries()) {
       if (i % 1024 === 0) yield;
@@ -181,7 +196,7 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
       const side = outlet ? smoothstep(bank, 1.5, 4 + 3 * uneven(2 * x, 2 * z)) * (own ? 1 : smoothstep(distance, 4, 20))
         : 1 - smoothstep(banks[cell], 2, 6);
       source[2 * row + 1] = Math.max(source[2 * row + 1], soaking(x, z, bank, dry), side || -1);
-      pools[row] = poolAt(x, z, bank);
+      pools[4 * row] = poolAt(x, z, bank);
     }
     // Faces that have soaked away everywhere are never seen again, yet each of
     // their pixels ran the water shader to find that out. Fold them up.
@@ -196,8 +211,37 @@ export function extendWater(grid: THREE.BufferGeometry, outlets: Outlet[]) {
     attribute.addUpdateRange(0, source.length);
     points.needsUpdate = attribute.needsUpdate = pool.needsUpdate = true;
   }
+  // A flood keeps its height over the border and lies on the drawn land. The
+  // solver's own floor falls away there, and took it under the grass in a line.
+  const high = new Float32Array(size), stands = new Float32Array(size);
+  function overflow({ bed, depth: calm }: NonNullable<ReturnType<typeof surveyed>>, depth: Float32Array) {
+    if (!brim || !calm) return;
+    const data = brim.image.data as Float32Array;
+    let changed = false;
+    for (const side of sides) {
+      for (let j = 0; j < size; j++) {
+        const i = face(side, j), over = depth[i] - Math.max(0, calm[i]);
+        high[j] = Math.max(0, over) * smoothstep(over, 0.03, 0.12);
+        // It may follow the ground up a little, but never climbs a hill.
+        stands[j] = high[j] ? bed[i] + depth[i] + 0.15 : -1e4;
+      }
+      // Its sides thin out over a cell or two, and no farther: the ground there is dry.
+      for (let j = 1; j < size; j++) { high[j] = Math.max(high[j], Math.min(0.12, high[j - 1]) - 0.05); stands[j] = Math.max(stands[j], stands[j - 1] - 0.03); }
+      for (let j = size - 2; j >= 0; j--) { high[j] = Math.max(high[j], Math.min(0.12, high[j + 1]) - 0.05); stands[j] = Math.max(stands[j], stands[j + 1] - 0.03); }
+      for (let j = 0; j < size; j++) {
+        const i = face(side, j), k = 2 * (side * size + j);
+        // Without a flood its river may have drained, and nothing stands above it.
+        const level = high[j] ? stands[j] : calm[i] > 0.02 ? bed[i] + Math.max(0, depth[i]) : 1e4;
+        if (data[k] !== high[j] || Math.abs(data[k + 1] - level) > 0.01) changed = true;
+        data[k] = high[j];
+        data[k + 1] = level;
+      }
+    }
+    if (changed) brim.needsUpdate = true;
+  }
   return (depth: Float32Array, recorded?: Uint32Array) => {
-    const survey = draped ? undefined : surveyed(outlets);
+    const known = surveyed(outlets), survey = draped ? undefined : known;
+    if (known) overflow(known, depth);
     if (survey) {
       // The land takes longer to build than the first water. In calm weather no
       // second frame may follow it.
