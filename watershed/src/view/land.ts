@@ -23,6 +23,9 @@ import { filmSheet } from "./scene.ts";
 import { lightAir } from "./atmosphere.ts";
 import { createRanges } from "./ranges.ts";
 import { waterlines } from "./waterlines.ts";
+import { homesteads, treadPaths } from "./yard.ts";
+import type { Trodden } from "./footpaths.ts";
+import { valleyMatch } from "./place.ts";
 import { SHADOW_LAYER, type Allocation } from "./allocate.ts";
 import type { InstancedBatchData, ScenePrepCache } from "../engine/scenePrepCache.ts";
 import { makeRvtBakeMaterial } from "../engine/rvt.ts";
@@ -544,7 +547,30 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   let elapsed = 0;
   let drying = false;
   const saturation = new Float32Array(n * n);
+  // People keep to the same lines between their doors, their fields and the river.
+  // Work those out once, when the calm river, the woods and the homes are all there.
+  let trodden = film || study;
+  function tread() {
+    const level = valleyMatch?.level;
+    if (!level || !trees || !stones || !waterDepth || !footprints.laid() || homesteads.length < level.homes.length) return;
+    trodden = true;
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("./footpaths.worker.ts", import.meta.url), { type: "module" });
+    } catch { return; }
+    worker.onmessage = ({ data }: MessageEvent<Uint8Array>) => {
+      worker.terminate();
+      treadPaths(data);
+      landSvt?.invalidate(undefined, true);
+    };
+    worker.onerror = () => worker.terminate();
+    worker.postMessage({
+      n, heights, depth: waterDepth, cover: footprints.copyData(), fields: level.farms.map(({ x, y }) => ({ x, y })),
+      homes: homesteads.map(({ home }) => home), doors: homesteads.map(({ door }) => door),
+    } satisfies Trodden);
+  }
   scene.userData.soak = (dt: number) => {
+    if (!trodden) tread();
     // The worker pauses during planning. A stroke away from the river
     // needs neither a full-grid soil pass nor another texture upload.
     if (!waterDepth || !depthTexture || (!drying && depthTexture.version === soakedVersion)) return;

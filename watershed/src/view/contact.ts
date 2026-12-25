@@ -9,7 +9,7 @@ export function contacts(n: number, cell: number) {
   const map = new THREE.DataTexture(data, size, size, THREE.RedFormat);
   map.minFilter = map.magFilter = THREE.LinearFilter;
   map.needsUpdate = true;
-  let count = 0;
+  let count = 0, whole = false;
 
   function stamp(
     mesh: THREE.InstancedMesh,
@@ -58,9 +58,12 @@ export function contacts(n: number, cell: number) {
   return {
     map,
     copyData: () => data.slice(),
+    /** Whether every tree and stone has been stamped. */
+    laid: () => whole,
     restore(src: Uint8Array, totalCount: number) {
       data.set(src);
       count = totalCount;
+      whole = true;
       map.needsUpdate = true;
     },
     *updateAsync(trees: THREE.InstancedMesh, brush: THREE.InstancedMesh, stones: THREE.InstancedMesh) {
@@ -78,6 +81,7 @@ export function contacts(n: number, cell: number) {
           yield;
         }
       }
+      whole = true;
       map.needsUpdate = true;
     },
     update(trees: THREE.InstancedMesh, brush: THREE.InstancedMesh, stones: THREE.InstancedMesh) {
@@ -87,6 +91,7 @@ export function contacts(n: number, cell: number) {
       stamp(trees, 0.71, 189);
       stamp(brush, 0.89, 104);
       stamp(stones, 1.84, 215);
+      whole = true;
       map.needsUpdate = true;
     },
     patch(rect: Rect, trees: THREE.InstancedMesh, brush: THREE.InstancedMesh, stones: THREE.InstancedMesh) {

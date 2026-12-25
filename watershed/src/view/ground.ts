@@ -409,14 +409,6 @@ function evalGroundSurface(
     land = mix(land, gritColor.mul(0.4), frayed.sub(0.66).mul(4).clamp().mul(damper));
     cut = vec3(...sunward).mul(washed.y.sub(128 / 255).mul(damper).mul(4.5));
   }
-  if (contact) {
-    const yard = texture(yardMap, vec2(uv().x, uv().y.oneMinus()));
-    const worn = yard.r.mul(smoothstep(.78, .98, n.y)).mul(dirt.b.mul(1.35).add(.86)).clamp();
-    const path = basin ? vec3(.65, .40, .21) : vec3(.38, .285, .17);
-    land = mix(land, path.mul(variation).mul(fineGrain.b.add(1)), worn.mul(.81)).mul(yard.g.oneMinus());
-    const shade = contact.mul(dirt.b.mul(0.83).add(1)).clamp();
-    land = land.mul(mix(vec3(1), vec3(0.18, 0.21, 0.23), shade));
-  }
   // Flatten exposed benches and steepen the lip below them without
   // changing any positions, including where the two meshes meet.
   const lip = smoothstep(11, 37, p.y).mul(smoothstep(0.59, 0.94, n.y).sub(0.43));
@@ -535,6 +527,15 @@ function evalGroundSurface(
     }
     land = mix(land, ground.mul(stormFactor.mul(-0.3).add(1)), open.mul(0.9));
   }
+  // After the meadow and the desert floor take their colour, or they bury it.
+  if (contact) {
+    const yard = texture(yardMap, vec2(uv().x, uv().y.oneMinus()));
+    const worn = yard.r.mul(smoothstep(.78, .98, n.y)).mul(dirt.b.mul(1.35).add(.86)).clamp();
+    const path = basin ? vec3(.65, .40, .21) : vec3(.38, .285, .17);
+    land = mix(land, path.mul(variation).mul(fineGrain.b.add(1)), worn.mul(.81)).mul(yard.g.oneMinus());
+    const shade = contact.mul(dirt.b.mul(0.83).add(1)).clamp();
+    land = land.mul(mix(vec3(1), vec3(0.18, 0.21, 0.23), shade));
+  }
   let bounce: THREE.Node<"vec3"> = vec3(0);
   if (occlusion && !beyond) {
     const site = texture(habitat,p.xz.div(256).add(.5));
@@ -556,9 +557,9 @@ function evalGroundSurface(
     // Uniform mineral response at the join. Retain world-space gravel,
     // bedding and normal detail even as the inner survey runs out.
     const edge = smoothstep(118, 127.5, p.x.abs().max(p.z.abs()));
-    const bed = mix(shingle.mul(1.33),stone,rock);
+    const bed = mix(shingle.mul(basin ? vec3(.62,.6,.56) : vec3(.44,.55,.47)),stone.mul(.7),rock);
     land = mix(land,bed,riverbed.mul(.73));
-    roughness = mix(mix(roughness,float(.8),edge),float(.54),riverbed);
+    roughness = mix(mix(roughness,float(.8),edge),float(.95),riverbed);
   }
   // Last, so no soil or gravel shows through it.
   if (snow) land = mix(land, snow.drift, snow.cover);

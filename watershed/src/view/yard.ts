@@ -1,8 +1,9 @@
 import * as THREE from "three/webgpu";
+import { treadSize, type Spot } from "./footpaths.ts";
 
 // Ground wear and contact shade are part of the terrain material. They
 // share its grain, slope, wetness and shadows, even on a perfectly flat pad.
-const size = 1024;
+const size = treadSize;
 const data = new Uint8Array(size * size * 2);
 export const yardMap = new THREE.DataTexture(data, size, size, THREE.RGFormat);
 yardMap.minFilter = yardMap.magFilter = THREE.LinearFilter;
@@ -15,8 +16,18 @@ type Yard = {
   supports: Point[];
 };
 
+/** Every home marked so far, and the cell where its own stones end. */
+export const homesteads: { home: Spot; door: Spot }[] = [];
+
+/** Adds the paths people have worn from door to door. */
+export function treadPaths(wear: Uint8Array) {
+  for (let i = 0; i < wear.length; i++) if (wear[i] > data[2 * i]) data[2 * i] = wear[i];
+  yardMap.needsUpdate = true;
+}
+
 export function markYards(n: number, cell: number, basin: boolean) {
   data.fill(0);
+  homesteads.length = 0;
   const scale = (n - 1) * cell / size;
   const { smoothstep } = THREE.MathUtils;
   return (x: number, y: number, angle: number, { foot, walk, supports }: Yard) => {
@@ -48,5 +59,7 @@ export function markYards(n: number, cell: number, basin: boolean) {
       }
     }
     yardMap.needsUpdate = true;
+    const { x: u, z: v } = walk[walk.length - 1], out = Math.max(v, 3.2);
+    homesteads.push({ home: { x, y }, door: { x: x + (cos * u + sin * out) / cell, y: y + (cos * out - sin * u) / cell } });
   };
 }
