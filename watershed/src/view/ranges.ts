@@ -33,6 +33,8 @@ export function createRanges(
   allocation?: Allocation,
   landFiller?: { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial } | (() => { mesh: THREE.Mesh; bakeMat: THREE.NodeMaterial } | undefined),
   landRange?: readonly [number, number],
+  /** The bed and banks as the calm river leaves them. */
+  calm?: THREE.DataTexture,
 ) {
   const resolveLandFiller = () => (typeof landFiller === "function" ? landFiller() : landFiller);
   const half = (n - 1) * cell / 2;
@@ -254,7 +256,9 @@ export function createRanges(
   const p = positionWorld.xz;
   const beyond = p.x.abs().max(p.y.abs()).sub(half);
   const damp = texture(soil, p.div(n * cell).add(0.5)).rg.mul(smoothstep(0, 9, beyond).oneMinus());
-  const mesh = new THREE.Mesh(geometry, ground(damp.r, damp.g, beyond, undefined, sheet, !!allocation));
+  const settled = calm && texture(calm, p.div(calm.image.width * cell).add(0.5));
+  const riverbed = settled?.r, banks = settled ? settled.g.mul(smoothstep(0, 9, beyond).oneMinus()) : damp.g;
+  const mesh = new THREE.Mesh(geometry, ground(damp.r, banks, beyond, undefined, activeSheet, !!allocation, riverbed));
   const surface = surfaces.get(mesh.material);
   if (surface?.kind === "ranges") surface.moisture = soil.image.data as Uint8Array;
   mesh.receiveShadow = !!outerBed;
@@ -278,7 +282,7 @@ export function createRanges(
       const submerged = sampleSubmerged(activeSheet, attribute<"float">("riverbed", "float").max(0));
       const liveWet = soaked(damp.r, submerged, beyond);
       rangesRvtMat = createRangesRvtMaterial(rangesRvt, liveWet, grit());
-      rangeBakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), damp.g, beyond, undefined, activeSheet));
+      rangeBakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), banks, beyond, undefined, activeSheet, riverbed));
       allocation.onDispose(() => {
         rangesRvt?.dispose();
         rangeBakeMat?.dispose();

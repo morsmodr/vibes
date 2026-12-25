@@ -18,6 +18,7 @@ import { groves, grovesAsync, grovesFromCache } from "./groves.ts";
 import { copyCanopyData } from "./reflection.ts";
 import { attachOpaqueShadowProxy, talus, talusAsync, talusFromCache } from "./stone.ts";
 import { ground, groundRvtBake } from "./ground.ts";
+import { film } from "./quality.ts";
 import { filmSheet } from "./scene.ts";
 import { lightAir } from "./atmosphere.ts";
 import { createRanges } from "./ranges.ts";
@@ -430,9 +431,20 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   wet.needsUpdate = true;
   const soilUV = vec2(uv().x, float(1).sub(uv().y)).mul((n - 1) / n).add(0.5 / n);
   const wetness = sample(wet, soilUV);
+  // The bed and banks as the calm river leaves them. A flood wets the meadow; it
+  // does not turn it to shingle while it passes. Tiles shaded live used to follow
+  // the flood, and met pages baked before or after it along straight edges.
+  // It reaches as far as the river's own sheet, so a bend crosses the border whole.
+  const sheet = filmSheet, reach: number = sheet?.image.width ?? n, inset = (reach - n) / 2;
+  const calm = new THREE.DataTexture(new Uint8Array(2 * reach * reach), reach, reach, THREE.RGFormat);
+  calm.minFilter = calm.magFilter = THREE.LinearFilter;
+  calm.needsUpdate = true;
   const footprints = contacts(n, cell);
   const contact = sample(footprints.map, soilUV).r;
-  const material = ground(wetness.r, wetness.g, undefined, contact);
+  // A film opens in the middle of its storm, so it has no calm river to read.
+  const settled = sample(calm, soilUV.mul(n).add(inset).div(reach));
+  const riverbed = film ? undefined : settled.r, banks = film ? wetness.g : settled.g;
+  const material = ground(wetness.r, banks, undefined, contact, filmSheet, false, riverbed);
   if (survey) {
     // Fade only sub-cell displacement as the wet margin moves. Lattice
     // vertices have zero residual and stay on the hydraulic bed.
@@ -463,7 +475,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     landSvt = createSparseVirtualTerrain(((n - 1) * cell) * 0.5);
     landRvtMat = createPlayableSvtMaterial(landSvt, wetness.r);
     lightAir(scene, landRvtMat);
-    const bakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), wetness.g, undefined, contact, activeSheet));
+    const bakeMat = makeRvtBakeMaterial(() => groundRvtBake(float(0), banks, undefined, contact, activeSheet, riverbed));
     if (material.positionNode) {
       bakeMat.positionNode = material.positionNode;
     }
@@ -554,6 +566,37 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
     // Only invalidate once after initial river warmup so permanent channel gravel
     // bars bake into the RVT; live flood wetness darkening runs per-pixel at zero bake cost.
     if (firstSoak) {
+      // The bank fell from full to nothing inside one cell, so a pool ending
+      // on the grid had a square beach. Spread it for the shingle to break up.
+      const kept = calm.image.data as Uint8Array, bank = new Float32Array(reach * reach);
+      const water = (sheet?.image.data ?? waterDepth) as Float32Array;
+      const inside = (x: number, y: number) => x >= inset && y >= inset && x < n + inset && y < n + inset;
+      for (let y = 0; y < reach; y++)
+        for (let x = 0; x < reach; x++) {
+          const i = y * reach + x;
+          if (inside(x, y)) { bank[i] = moisture[2 * ((y - inset) * n + x - inset) + 1]; continue; }
+          // Past the border a film of water lies all over the solver's floor.
+          const deep = smoothstep(water[i], 0.1, 0.35);
+          bank[i] = Math.max(bank[i], 255 * deep);
+          if (!outerBed || !deep) continue;
+          for (let v = Math.max(0, y - 1); v <= Math.min(reach - 1, y + 1); v++)
+            for (let u = Math.max(0, x - 1); u <= Math.min(reach - 1, x + 1); u++) {
+              const j = v * reach + u;
+              if (!inside(u, v)) bank[j] = Math.max(bank[j], deep * Math.min(255, (outerBed[i] + water[i] + 0.48 - outerBed[j]) * 430));
+            }
+        }
+      const held = (i: number) => Math.max(0, Math.min(reach - 1, i));
+      for (let y = 0; y < reach; y++)
+        for (let x = 0; x < reach; x++) {
+          let sum = 0;
+          for (let v = -1; v <= 1; v++)
+            for (let u = -1; u <= 1; u++)
+              sum += bank[held(y + v) * reach + held(x + u)] * (2 - Math.abs(u)) * (2 - Math.abs(v));
+          const i = y * reach + x;
+          kept[2 * i] = 255 * (inside(x, y) ? smoothstep(water[i], 0.014, 0.19) : smoothstep(water[i], 0.1, 0.35));
+          kept[2 * i + 1] = sum / 16;
+        }
+      calm.needsUpdate = true;
       landSvt?.refreshBounds(n, cell, heights, normal);
       landSvt?.invalidate();
       ranges.invalidateRvt();
@@ -563,7 +606,7 @@ export function createLand(scene: THREE.Scene, n: number, cell: number, heights:
   mesh.castShadow = !webglShadow;
   const landRange = scene.userData.landRange as readonly [number, number] | undefined;
   delete scene.userData.landRange;
-  const ranges = createRanges(n, cell, heights, colors, normal, wet, outerBed, original, outlets, undefined, allocation, () => landFiller, landRange);
+  const ranges = createRanges(n, cell, heights, colors, normal, wet, outerBed, original, outlets, undefined, allocation, () => landFiller, landRange, film ? undefined : calm);
   scene.userData.invalidateRangesRvt = ranges.invalidateRvt;
   scene.userData.persistRanges = ranges.persist;
   scene.userData.disposeRanges = ranges.dispose;

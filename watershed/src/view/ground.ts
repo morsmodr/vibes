@@ -82,6 +82,8 @@ function evalGroundSurface(
   sheet: THREE.DataTexture | undefined,
   forRvtBake: boolean,
   besideCache = forRvtBake,
+  /** Where the river lies when it is calm. */
+  calm?: THREE.Node<"float">,
 ) {
   const p = positionWorld, n = normalWorldGeometry;
   // RVT bakes must be strictly clear-sky (storm = 0) so scissored patches during rain
@@ -111,10 +113,18 @@ function evalGroundSurface(
     !forRvtBake && occlusion && !beyond ? plantBreeze(p.xz, clock, storm).length() : float(0),
   ));
   const submerged = sampleSubmerged(sheet, beyond ? broad.z.max(0) : undefined);
+  // The sheet is the live flood. A film shoots its bed as it stands, but in play
+  // that laid shingle over the meadow wherever the storm had reached.
+  const riverbed = !calm ? submerged : beyond ? mix(calm, broad.z.max(0), smoothstep(0, 5, beyond)) : calm;
   if (sheet || beyond) {
     if (!forRvtBake) wet = soaked(wet, submerged, beyond);
-    shore = shore.max(submerged);
+    shore = shore.max(riverbed);
   }
+  // Water passing over the ground darkens it and gives it a gloss, no more.
+  // Its colour is laid dry, as the cache lays it, so that tiles shaded live and
+  // tiles read from the cache agree while a flood drains off them.
+  const soaking = wet;
+  wet = float(0);
   const valley = broad.xy;
   const wash = valley.x, spur = valley.y;
   const reach = p.xz.add(valley.mul(17));
@@ -388,7 +398,7 @@ function evalGroundSurface(
   const wallNormal = normalize(mix(normal, faceNormal.mul(dot(faceNormal, n).sign()), scarp.mul(0.49)));
   const tangent = detail.sub(wallNormal.mul(dot(wallNormal, detail)));
   const mapped = surfaces(bedrock, sedimentMaps);
-  const saturation = forRvtBake ? float(0) : wet.max(stain).max(rock.mul(stormFactor));
+  const saturation = forRvtBake ? float(0) : soaking.max(rock.mul(stormFactor));
   const incident = basin ? groundLight.mul(vec3(0.81, 0.96, 1.13)) : groundLight;
   let pores: THREE.Node<"float"> = float(1);
   let roughness: THREE.Node<"float"> = float(0.8);
@@ -504,12 +514,12 @@ function evalGroundSurface(
     // bedding and normal detail even as the inner survey runs out.
     const edge = smoothstep(118, 127.5, p.x.abs().max(p.z.abs()));
     const bed = mix(shingle.mul(1.33),stone,rock);
-    land = mix(land,bed,submerged.mul(.73));
-    roughness = mix(mix(roughness,float(.8),edge),float(.54),submerged);
+    land = mix(land,bed,riverbed.mul(.73));
+    roughness = mix(mix(roughness,float(.8),edge),float(.54),riverbed);
   }
   // Last, so no soil or gravel shows through it.
   if (snow) land = mix(land, snow.drift, snow.cover);
-  const base = forRvtBake ? land : land.mul(wet.max(stain).mul(-0.47).add(1));
+  const base = forRvtBake ? land : land.mul(soaking.mul(-0.47).add(1));
   if(raking){
     const warmth=basin?vec3(1,.62,.44):vec3(.86,1,.96);
     const floor=float(30).sub(p.y).div(25).clamp().mul(R.bounceFloor);
@@ -547,16 +557,17 @@ export function groundRvtBake(
   beyond?: THREE.Node<"float">,
   contact?: THREE.Node<"float">,
   sheet: THREE.DataTexture | undefined = filmSheet,
+  calm?: THREE.Node<"float">,
 ) {
-  const { pigment: rawPigment, normalDelta, roughness, pores } = evalGroundSurface(wet, shore, beyond, contact, sheet, true);
+  const { pigment: rawPigment, normalDelta, roughness, pores } = evalGroundSurface(wet, shore, beyond, contact, sheet, true, true, calm);
   const pigment = photographic ? applyRecipePigment(rawPigment).styled : rawPigment;
   return { pigment, normalDelta, roughness, pores };
 }
 
 // Shading only. The surface used for picking and flow stays at the simulated height.
-export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">, sheet: THREE.DataTexture | undefined = filmSheet, besideCache = false) {
+export function ground(wet: THREE.Node<"float">, shore: THREE.Node<"float">, beyond?: THREE.Node<"float">, contact?: THREE.Node<"float">, sheet: THREE.DataTexture | undefined = filmSheet, besideCache = false, calm?: THREE.Node<"float">) {
   const { base, pigment, incident, normalWorld, roughness, pores, bounce, saturation, mapped } =
-    evalGroundSurface(wet, shore, beyond, contact, sheet, false, besideCache);
+    evalGroundSurface(wet, shore, beyond, contact, sheet, false, besideCache, calm);
   const viewNormal = transformNormalToView(normalWorld);
   const kind = beyond ? "ranges" : "terrain";
   // Live WebGPU gameplay applies constant surfaceRecipe directly here (no runtime trial.js
