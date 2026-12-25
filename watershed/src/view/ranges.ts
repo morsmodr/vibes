@@ -261,7 +261,7 @@ export function createRanges(
 
   let rangesRvt: TerrainRvtCache | undefined;
   let rangeBakeMat: THREE.NodeMaterial | undefined;
-  let rangesRvtMat: THREE.MeshStandardNodeMaterial | undefined;
+  let rangesRvtMat: ReturnType<typeof createRangesRvtMaterial> | undefined;
   let rangesCulleBoundsDirty = false;
 
   function initCullingAndRvt(sorted?: CompactedBucketData) {

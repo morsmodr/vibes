@@ -419,6 +419,13 @@ Each stream writes only under its own heading (see "Three streams" in `BRIEF.md`
 - **Desert floor (24 Dec 2026).** Basin had the same fault, pale mottling over an even beige floor.
   - **Floods draw the ground.** Pale sand lies in narrow washes, taken from the contour lines of a field stretched down the valley. Dark varnished stone paves the benches between them, sagebrush keeps to the banks, and the rest is iron-red sand. The washes are paint: they do not follow the solver or mark where it will flood.
   - **Paid for by what it covers.** A first version cost up to 4% in the corner view. The washes now share the `blades` read, and the silt meanders and soil tints under them are gone. Basin measures level with `4cab9d9` in both modes.
+- **No repeated tile, and rock above the meadows.** From straight above, the ground looked woven: the fine grain and the live grit repeated every 5 to 11 units.
+  - **Bend, do not blend.** Slow waves slide each copy of a tile against its neighbours. It is still one read. The ground takes its waves from noise it already has; the live grit has one pair of sines. Blending two shifted reads scored no better and cost 2 to 4% of a frame, nearly all of it in reads with explicit gradients, and one more value passed per vertex costs 0.5 to 1%. Flowers and sagebrush do blend (`wandering()`), because they are baked into the cache.
+  - **How it was measured.** Shift a picture against itself and look for a peak. The worst views fell from 4.6 (Alpine) and 6.3% (Basin) to 3% or less over four valleys.
+  - **High ground sorts by slope.** Heath holds the ledges until the cold thins it, broken stone lies below the faces, and the faces are clean, cool rock. One tan soil used to cover all three.
+  - **Slim light for the mountains.** `earth.ts` keeps the diffuse light and the broad glint of each lamp, and drops the reflections and metals of the standard model, which rock never shows. It matches to about 1% in brightness. Plain Lambert was faster still, but 3 to 6% darker with up to 12% less blue near the camera.
+  - **Cost against `5880948`** (RTX 2080 SUPER, `frame-ab.mjs`): Performance 4 to 6% faster in wide views and level close up, Cinematic 1 to 4% faster.
+  - **Forest litter fades at the border.** It was painted only inside the map, and stopped on a straight line under the trees.
 
 ### Stream 3: interface
 

@@ -4,7 +4,7 @@ import { detailed, mode } from "./studyMode.ts";
 import { habitat, surfaces } from "./topsoil.ts";
 import { occlusion } from "./studyMode.ts";
 import { sandstonePixels, sectionHeight } from "./materials.ts";
-import { rockSurface, debris } from "./strata.ts";
+import { rockSurface, debris, wandering } from "./strata.ts";
 import { basin, key, integrated } from "./place.ts";
 import * as THREE from "three/webgpu";
 import { textureLoad, ivec2, attribute, cameraPosition, cross, dFdx, dFdy, dot, float, Fn, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture, transformNormalToView, uniform, uv, varying, vec2, vec3, vec4 } from "three/tsl";
@@ -313,7 +313,7 @@ function evalGroundSurface(
   }
   detail = detail.add(vec3(0.78, 0, 0.63).mul(runnel.g.sub(0.5)).mul(scarp).mul(2.8));
   const bedrock = rockSurface(valley);
-  const sedimentMaps = debris(valley);
+  const sedimentMaps = debris(valley, vec2(noise, grain));
   const { dirt, fineGrain } = sedimentMaps;
   const weathering = smoothstep(0.06, 0.36, n.y.oneMinus().add(noise.mul(0.44)).add(bedrock.tone.mul(0.39)));
   // Turf holds on level ground. Without a slope or a river to strip it, noise
@@ -413,6 +413,20 @@ function evalGroundSurface(
     // and sunny shoulders ripen to straw, and mown and grazed ground lies
     // between. The soil's own blotches, all of one size, looked like mould.
     // The low flats count too, right down to the gravel at the waterline.
+    const high = smoothstep(17, 31, p.y.add(noise.mul(7)).add(spur.mul(9))).mul(shore.max(wet).oneMinus());
+    // Above the meadows the ground sorts itself by slope. Heath holds the
+    // ledges until the cold thins it, broken stone lies below the faces, and
+    // the faces are clean rock. One tan soil over all three looked like mud.
+    const shelf = smoothstep(0.7, 0.88, n.y.add(grain.mul(0.24)).add(noise.mul(0.12)));
+    const apron = smoothstep(0.5, 0.68, n.y.add(grain.mul(0.3)).add(wash.mul(0.2)));
+    const crag = mix(land, vec3(0.98, 1, 1.03).mul(dot(land, vec3(0.2126, 0.7152, 0.0722))), 0.6);
+    const scree = vec3(0.196, 0.2, 0.206).mul(chip.b.mul(1.35).add(0.18)).mul(fineGrain.b.mul(1.5).add(1).clamp(0.5, 1.5));
+    const heath = mix(vec3(0.062, 0.118, 0.044), vec3(0.122, 0.141, 0.066),
+      smoothstep(-0.16, 0.22, spur.add(noise.mul(0.7)).add(grain.mul(0.4))))
+      .mul(fineGrain.b.mul(1.7).add(dirt.b.mul(0.9)).add(1).clamp(0.45, 1.7));
+    const cold = smoothstep(33, 52, p.y.add(noise.mul(14)));
+    const upland = mix(mix(crag, scree, apron.mul(0.72)), heath, shelf.mul(cold.oneMinus()).mul(0.86));
+    land = mix(land, upland.mul(stormFactor.mul(-0.2).add(1)), high.mul(0.94));
     const turfed = smoothstep(12, 28, p.y.add(profile.mul(5))).oneMinus()
       .mul(smoothstep(0.6, 0.88, n.y.add(shelter.mul(0.1)))).mul(bare.oneMinus())
       .mul(smoothstep(0.06, 0.42, shore.max(wet).max(stain).add(grain.mul(0.4))).oneMinus()).clamp();
@@ -432,7 +446,7 @@ function evalGroundSurface(
     // Flowers come in drifts, thickest where the grass is neither rank nor parched.
     // Past the map they are too far away to see, so they thin out before its edge.
     if (!beyond) {
-      const speck = texture(fractures, axis.mul(0.77).add(noise.mul(0.7))).a;
+      const speck = wandering(axis.mul(0.77).add(noise.mul(0.7)))(fractures).a;
       const drift = smoothstep(0.02, 0.2, blades.r.sub(0.5).add(spur.mul(0.6)).add(grain.mul(0.5)))
         .mul(ripe.mul(ripe.oneMinus()).mul(4));
       const bloom = smoothstep(0.54, 0.74, speck).mul(drift).mul(0.5)
@@ -460,7 +474,7 @@ function evalGroundSurface(
     let ground = mix(mix(sand, vec3(0.185, 0.098, 0.068), paved.mul(0.66)), vec3(0.6, 0.43, 0.285), bed.mul(0.66)).mul(grains);
     if (!beyond) {
       // Sagebrush too small to plant thickens along the margins of a wash.
-      const speck = texture(fractures, axis.mul(0.53).add(noise.mul(0.7))).a;
+      const speck = wandering(axis.mul(0.53).add(noise.mul(0.7)))(fractures).a;
       const brush = smoothstep(0.56, 0.72, speck).mul(bank.sub(bed).max(0).add(0.03))
         .mul(smoothstep(0.45, 0.495, border.x.max(border.y)).oneMinus());
       ground = mix(ground, vec3(0.142, 0.15, 0.078), brush.mul(0.8));
@@ -470,7 +484,9 @@ function evalGroundSurface(
   let bounce: THREE.Node<"vec3"> = vec3(0);
   if (occlusion && !beyond) {
     const site = texture(habitat,p.xz.div(256).add(.5));
-    const cover = site.b.mul(dry).mul(quiet.add(.32).clamp());
+    const edge = integrated ? smoothstep(0.445, 0.5, border.x.max(border.y)).oneMinus() : float(1);
+    // The land outside has no litter under its trees, so this thins out too.
+    const cover = site.b.mul(dry).mul(quiet.add(.32).clamp()).mul(edge);
     // Below blade resolution, carry the same gust through open meadows
     // and the low scrub beside the river. Keep bare rock and water still.
     const wave = broad.w.mul(site.a);
@@ -478,7 +494,6 @@ function evalGroundSurface(
     const sheen = wave.mul(foliage).mul(cover.oneMinus()).mul(daylight.mul(sunshine).add(.22));
     land = land.mul(sheen.mul(vec3(.42,.38,.14)).add(1));
     land = mix(land,(basin ? vec3(.125,.071,.031) : vec3(.088,.079,.041)).mul(variation),cover.mul(basin ? .58 : .5));
-    const edge = integrated ? smoothstep(0.445, 0.5, border.x.max(border.y)).oneMinus() : float(1);
     land = land.mul(site.g.mul(edge).mul(-.66).add(1)).mul(site.r.mul(edge).mul(-.37).add(1));
     bounce = land.mul(basin ? vec3(.16,.075,.043) : vec3(.046,.063,.080))
       .mul(site.r).mul(edge).mul(storm.mul(-.82).add(1));

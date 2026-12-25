@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import { cameraPosition, dFdx, dFdy, dot, length, mix, normalWorldGeometry, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
+import { cameraPosition, dFdx, dFdy, dot, length, mix, normalWorldGeometry, positionWorld, sin, smoothstep, texture, uniform, vec2, vec3 } from "three/tsl";
 import { seededRandom } from "../random.ts";
 import { basin, key } from "./place.ts";
 import {
@@ -262,6 +262,24 @@ function projection(uv: THREE.Node<"vec2">) {
   };
 }
 
+// A photograph laid edge to edge shows as woven cloth from the air. Slide it
+// to a new origin along the contours of a slow, wandering field, and blend
+// from each origin into the next. The mip choice follows the unbroken
+// coordinates, so the slides leave no seams. Two reads, no third for the field.
+export function wandering(uv: THREE.Node<"vec2">) {
+  const dx = dFdx(uv), dy = dFdy(uv);
+  const course = sin(uv.x.mul(2.13).add(sin(uv.y.mul(1.31)).mul(1.9)))
+    .add(sin(uv.y.mul(1.71).add(sin(uv.x.mul(1.13)).mul(2.3)).add(2))).mul(4.4).add(12);
+  const step = course.floor(), t = course.fract().smoothstep(0.22, 0.78);
+  const origin = (i: THREE.Node<"float">) => uv.add(vec2(i.mul(0.6180), i.mul(0.7549)).add(patchSeed).fract());
+  const a = origin(step), b = origin(step.add(1));
+  return (map: THREE.Texture, centered = false) => {
+    const value = mix(texture(map, a).grad(dx, dy), texture(map, b).grad(dx, dy), t);
+    // Two blended photographs lose contrast half way. Give it back.
+    return centered ? value.sub(0.5).div(t.mul(t).add(t.oneMinus().mul(t.oneMinus())).sqrt()) : value;
+  };
+}
+
 // Soil has distinctive large patches. Mix three independent origins.
 function patches(uv: THREE.Node<"vec2">) {
   const dx = dFdx(uv), dy = dFdy(uv);
@@ -322,7 +340,10 @@ export function rockSurface(drift: THREE.Node<"vec2">) {
 export function grit() {
   const p = positionWorld.xz, rate = basin ? 0.112 : 0.088;
   const near = smoothstep(170, 460, length(positionWorld.sub(cameraPosition))).oneMinus();
-  const t = texture(soil, vec2(p.x.mul(0.83).add(p.y.mul(0.56)), p.y.mul(0.83).sub(p.x.mul(0.56))).mul(rate)).rgb.sub(0.5);
+  const uv = vec2(p.x.mul(0.83).add(p.y.mul(0.56)), p.y.mul(0.83).sub(p.x.mul(0.56))).mul(rate);
+  // Drawn in every frame, so one plain read. Slow waves slide each copy of the
+  // tile against its neighbours, too gently to see the grains stretch.
+  const t = texture(soil, uv.add(sin(uv.yx.mul(vec2(0.61, 0.47)).add(uv.mul(0.23))).mul(1.1))).rgb.sub(0.5);
   const slope = vec2(t.x.mul(0.83).sub(t.y.mul(0.56)), t.y.mul(0.83).add(t.x.mul(0.56)));
   return vec3(slope.mul(1.1), t.b.mul(1.5).clamp(-0.45, 0.6)).mul(near);
 }
@@ -330,15 +351,17 @@ export function grit() {
 // Paint smaller patches than a source tile. Neighbouring triangles use
 // the same random offsets along their shared edge. Derivatives come from
 // the continuous projection so the mip choice ignores the offset jumps.
-export function debris(drift: THREE.Node<"vec2">) {
+export function debris(drift: THREE.Node<"vec2">, bend: THREE.Node<"vec2">) {
   const p = positionWorld.xz;
   const rate = basin ? 0.066 : 0.052;
   const uv = p.add(drift.mul(5)).mul(rate);
   const sample = patches(uv);
   const dirt = sample(soil, true).rgb;
-  const q = p.sub(drift.yx.mul(8));
+  // The bend slides each copy of the tile against its neighbours, or from the
+  // air they line up like cloth.
+  const q = p.sub(drift.yx.mul(8)).add(bend.mul(11));
   const rotated = vec2(q.x.mul(0.8).add(q.y.mul(0.6)), q.y.mul(0.8).sub(q.x.mul(0.6)));
-  const t = projection(rotated.mul(rate * 3.21))(soil, true);
+  const t = texture(soil, rotated.mul(rate * 3.21)).sub(0.5);
   const fineGrain = vec3(t.x.mul(0.8).sub(t.y.mul(0.6)), t.y.mul(0.8).add(t.x.mul(0.6)), t.b);
   return { dirt, fineGrain, sample };
 }

@@ -10,7 +10,8 @@
 // just 2 RVT taps + live groundLight cloud shadows + live wallNormal faceted ridges + live shadows.
 
 import * as THREE from "three/webgpu";
-import { dFdx, dFdy, dot, float, Fn, If, mix, normalWorldGeometry, outputStruct, positionWorld, smoothstep, texture, transformNormalToView, uv, vec2, vec3, vec4, normalize } from "three/tsl";
+import { EarthMaterial } from "./earth.ts";
+import { dFdx, dFdy, dot, float, Fn, If, mat4, mix, normalWorldGeometry, outputStruct, positionWorld, smoothstep, texture, transformNormalToView, uv, vec2, vec3, vec4, normalize } from "three/tsl";
 import { groundLight, storm } from "../view/atmosphere.ts";
 import { computeWallNormal } from "../view/ground.ts";
 import { active as raking, look as R } from "../view/high-water/preview.ts";
@@ -349,7 +350,7 @@ export function createRangesRvtMaterial(
   liveWet: THREE.Node<"float">,
   /** Slopes and tone of relief finer than the cache's texels. */
   grain: THREE.Node<"vec3"> = vec3(0),
-): THREE.MeshStandardNodeMaterial {
+): EarthMaterial {
   const inner = cache.layers[0];
   const outer = cache.layers[1];
   const h0 = inner.halfExtent, inv0 = 1 / (2 * h0);
@@ -358,29 +359,24 @@ export function createRangesRvtMaterial(
   const p = positionWorld;
   const uv0 = vec2(p.x.add(h0).mul(inv0), p.z.add(h0).mul(inv0));
   const uv1 = vec2(p.x.add(h1).mul(inv1), p.z.add(h1).mul(inv1));
-  const dx0 = dFdx(uv0), dy0 = dFdy(uv0);
-  const dx1 = dFdx(uv1), dy1 = dFdy(uv1);
-
   const inInner = p.x.abs().max(p.z.abs()).lessThan(h0 - 8);
-  const albedoSample = Fn(() => {
-    const out = vec4(0).toVar();
+  // One branch and one pair of derivatives serve both reads.
+  const samples = Fn(() => {
+    const dx = dFdx(p.xz).toVar(), dy = dFdy(p.xz).toVar();
+    const albedo = vec4(0).toVar(), relief = vec4(0.5, 0.5, 0.5, 1.0).toVar();
     If(inInner, () => {
-      out.assign(texture(inner.albedoTexture, uv0).grad(dx0, dy0));
+      const gx = dx.mul(inv0), gy = dy.mul(inv0);
+      albedo.assign(texture(inner.albedoTexture, uv0).grad(gx, gy));
+      relief.assign(texture(inner.normalTexture, uv0).grad(gx, gy));
     }).Else(() => {
-      out.assign(texture(outer.albedoTexture, uv1).grad(dx1, dy1));
+      const gx = dx.mul(inv1), gy = dy.mul(inv1);
+      albedo.assign(texture(outer.albedoTexture, uv1).grad(gx, gy));
+      relief.assign(texture(outer.normalTexture, uv1).grad(gx, gy));
     });
-    return out;
-  })();
-
-  const normalSample = Fn(() => {
-    const out = vec4(0.5, 0.5, 0.5, 1.0).toVar();
-    If(inInner, () => {
-      out.assign(texture(inner.normalTexture, uv0).grad(dx0, dy0));
-    }).Else(() => {
-      out.assign(texture(outer.normalTexture, uv1).grad(dx1, dy1));
-    });
-    return out;
-  })();
+    return mat4(albedo, relief, vec4(0), vec4(0));
+  })().toVar();
+  const rows = samples as unknown as { element(i: number): THREE.Node<"vec4"> };
+  const albedoSample = rows.element(0), normalSample = rows.element(1);
 
   const rockMask = smoothstep(0.08, 0.35, normalWorldGeometry.y.oneMinus());
   const stormMul = mix(float(1), storm.mul(-0.32).add(1), rockMask);
@@ -400,7 +396,7 @@ export function createRangesRvtMaterial(
     bounce = pigment.mul(warmth).mul(floor).mul(storm.mul(-0.6).add(1));
   }
 
-  const material = new THREE.MeshStandardNodeMaterial();
+  const material = new EarthMaterial();
   material.normalNode = transformNormalToView(finalNormal);
   material.colorNode = pigment.mul(incident);
   material.roughnessNode = roughness;
